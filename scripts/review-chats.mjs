@@ -17,6 +17,7 @@ import {
   cleanReviewRules,
   getReviewStatus,
 } from '../src/review.js';
+import { scheduleKbGiteeBackup } from '../src/kbbackup.js';
 
 const args = process.argv.slice(2);
 function optValue(name, def) {
@@ -46,14 +47,18 @@ if (applyIdx >= 0) {
     const abs = path.resolve(process.cwd(), file);
     const payload = JSON.parse(fs.readFileSync(abs, 'utf8'));
     const reviewer = String(optValue('--reviewer', 'MainAgent') || 'MainAgent').slice(0, 40);
-    out(applyAgentReview(payload, { reviewer }), 0);
+    const res = applyAgentReview(payload, { reviewer });
+    const gb = await scheduleKbGiteeBackup('review');
+    out({ ...res, giteeBackup: gb }, 0);
   } catch (e) {
     out({ ok: false, error: (e && e.message) || String(e) }, 1);
   }
 }
 
 if (has('--clean-rules') || has('--purge-rules')) {
-  out(cleanReviewRules({ all: has('--purge-rules'), reviewer: String(optValue('--reviewer', 'MainAgent') || 'MainAgent').slice(0, 40) }), 0);
+  const res = cleanReviewRules({ all: has('--purge-rules'), reviewer: String(optValue('--reviewer', 'MainAgent') || 'MainAgent').slice(0, 40) });
+  const gb = await scheduleKbGiteeBackup('review');
+  out({ ...res, giteeBackup: gb }, 0);
 }
 
 const wantCollectOnly = has('--collect-only');

@@ -186,7 +186,7 @@ add('AI 出站语言硬守卫 + 前端直接发送按钮 + 设置/占位文案',
   assert(app.includes("id=\"btnSendDirect\"") || html.includes('id="btnSendDirect"'), '直接发送按钮缺失');
   assert(app.includes("sendMessage(false)") && app.includes("sendMessage(true)"), '发送/直接发送未区分');
   assert(app.includes("direct: !!direct"), '发送请求未带 direct 参数');
-  assert(html.includes('输入中文自动翻译成客户语言发送'), '输入框占位文案未更新');
+  assert(html.includes('输入中文自动翻译发送'), '输入框占位文案未更新');
   assert(css.includes('.cmp-btn.send-direct'), '直接发送按钮样式缺失');
   assert(app.includes('const kbEl') && app.includes('知识库最后更新时间'), '设置页未显示知识库更新时间');
 });

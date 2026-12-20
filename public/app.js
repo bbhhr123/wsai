@@ -492,9 +492,12 @@ function renderKbItems() {
     $('#kbCatTitle').textContent = '未选择分类';
     $('#kbCatCount').textContent = '';
     $('#btnKbAdd').disabled = true;
+    const dl = $('#btnKbDownload'); if (dl) dl.disabled = true;
     wrap.innerHTML = '<div class="kb-empty">暂无分类，请点击刷新重新读取知识库。</div>';
     return;
   }
+  const dlBtn = $('#btnKbDownload'); if (dlBtn) dlBtn.disabled = false;
+  const dlLibBtn = $('#btnKbDownloadLib'); if (dlLibBtn) dlLibBtn.disabled = !(state.kb.lib === 'general' || state.kb.lib === 'industry');
   const q = String(state.kb.search || '').trim().toLowerCase();
   const list = (sec.items || []).filter((it) => !q || `${it.text || ''} ${it.meta || ''}`.toLowerCase().includes(q));
   $('#kbCatTitle').textContent = sec.label;
@@ -548,6 +551,20 @@ async function loadKbManage(showToast = false) {
     if (wrap) wrap.innerHTML = `<div class="kb-empty">知识库加载失败：${esc(e.message)}</div>`;
     toast('知识库加载失败：' + e.message);
   }
+}
+let kbBackupPollTimers = [];
+// 知识库保存接口立即返回时异步 git 备份可能还没完成：稍后静默刷新备份状态（不改动正在编辑/搜索的列表）
+function refreshKbBackupStatusSoon() {
+  for (const t of kbBackupPollTimers) clearTimeout(t);
+  kbBackupPollTimers = [1100, 3200].map((ms) => setTimeout(async () => {
+    try {
+      const d = await api('/api/kb/manage');
+      if (d && d.general && d.industry) {
+        state.kb.data = d;
+        refreshKbStats();
+      }
+    } catch {}
+  }, ms));
 }
 async function loadKbNotes(force = false) {
   if (state.kb.notesLoaded && !force) return;
@@ -630,7 +647,8 @@ async function saveKbEditor() {
     $('#kbEditModal').classList.add('hidden');
     state.kb.sectionId = ed.section;
     await loadKbManage();
-    toast(`${ed.action === 'add' ? '已新增条目' : '已保存修改'}，知识库更新于 ${r?.updatedAt || ''}，下一条回复生效`);
+    toast(`${ed.action === 'add' ? '已新增条目' : '已保存修改'}，知识库更新于 ${r?.updatedAt || ''}，下一条回复生效${r?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : ''}`);
+    refreshKbBackupStatusSoon();
   } catch (e) {
     msg.textContent = e.message || '保存失败';
   } finally {
@@ -649,7 +667,8 @@ async function deleteKbItem(index) {
   try {
     const r = await api('/api/kb/manage', { method: 'POST', body: { library: state.kb.lib, section: sec.id, action: 'delete', index: Number(index), expectHash: item.hash || '' } });
     await loadKbManage();
-    toast(`已删除，知识库更新于 ${r?.updatedAt || ''}`);
+    toast(`已删除，知识库更新于 ${r?.updatedAt || ''}${r?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : ''}`);
+    refreshKbBackupStatusSoon();
   } catch (e) { toast('删除失败：' + e.message); }
   finally { state.kb.busy = false; }
 }
@@ -697,6 +716,22 @@ $('#kbSearch').addEventListener('input', (e) => {
   kbSearchTimer = setTimeout(renderKbItems, 80);
 });
 $('#btnKbAdd').addEventListener('click', () => openKbEditor('add'));
+function downloadKb(section = '') {
+  const lib = state.kb.lib;
+  if (lib !== 'general' && lib !== 'industry') return;
+  const q = new URLSearchParams({ library: lib });
+  if (section) q.set('section', section);
+  window.location.href = `/api/kb/manage/download?${q.toString()}`;
+}
+$('#btnKbDownload').addEventListener('click', () => {
+  const sec = kbCurrentSection();
+  if (!sec) return toast('请先选择分类');
+  downloadKb(sec.id);
+});
+$('#btnKbDownloadLib').addEventListener('click', () => {
+  if (!(state.kb.lib === 'general' || state.kb.lib === 'industry')) return;
+  downloadKb('');
+});
 $('#kbItems').addEventListener('click', (e) => {
   const editBtn = e.target.closest('[data-kbedit]');
   if (editBtn) { openKbEditor('update', editBtn.dataset.kbedit); return; }
@@ -724,9 +759,11 @@ $('#btnSaveKbNotes').addEventListener('click', async () => {
     const res = await api('/api/settings', { method: 'POST', body: { kb_notes: notes, extra_prompt: extra } });
     state.settings = { ...state.settings, ...res.settings };
     state.kb.notesLoaded = true;
-    $('#kbNotesMsg').textContent = '已保存，下一条 AI 回复生效';
-    toast('补充资料与提示词已保存');
+    const backupNote = res?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : '';
+    $('#kbNotesMsg').textContent = '已保存，下一条 AI 回复生效' + backupNote;
+    toast('补充资料与提示词已保存' + (res?.giteeBackupQueued ? '，已开始备份' : ''));
     refreshKbStats();
+    refreshKbBackupStatusSoon();
   } catch (e) { $('#kbNotesMsg').textContent = e.message || '保存失败'; }
   finally { btn.disabled = false; btn.textContent = oldTxt; }
 });
@@ -751,7 +788,7 @@ function renderCustomers() {
     return true;
   });
   const st = state.stats || {};
-  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
+  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.grade_manual, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
   if (csig === state.customersSig) return;
   state.customersSig = csig;
   $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
@@ -777,7 +814,7 @@ function renderCustomers() {
       <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}</div></div></div></td>
       <td>${cc || '<span class="muted">-</span>'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
       <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
-      <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
+      <td><div class="cust-grade-cell"><span class="grade-pick"><select class="grade-ctl grade-ctl-sm ${gradeColorClass(c.grade)}" data-grade-jid="${esc(c.jid)}" aria-label="手动更改 ${esc(displayName(c))} 的客户等级" title="${c.grade_manual ? '人工锁定等级，AI 不自动覆盖；点击可更改' : '点击手动更改客户等级 A/B/C'}">${gradeOptionsHtml(c.grade || '')}</select></span><span class="grade-manual ${c.grade_manual ? '' : 'hidden'}" data-grade-manual="${esc(c.jid)}" title="人工设置等级，AI 不会自动覆盖">手动</span></div><div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
       <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
       <td>${tg || '<span class="muted">-</span>'}</td>
       <td class="cust-sum"><div class="cust-sum-txt" title="${esc(sumText)}">${esc(sumText)}</div>${noteText ? `<div class="cust-note-txt muted sm" title="${esc(noteText)}">${esc(noteText)}</div>` : ''}</td>
@@ -801,11 +838,86 @@ $('#btnExportCust').addEventListener('click', () => { window.location.href = '/a
 $('#btnCustBack').addEventListener('click', () => setView('chats'));
 $('#btnDocsBack').addEventListener('click', () => setView('chats'));
 $('#custBody').addEventListener('click', (e) => {
+  if (e.target.closest('.grade-pick, select[data-grade-jid], .grade-manual')) return;
   const tr = e.target.closest('tr');
   if (!tr) return;
   if (e.target.closest('.avatar')) { openProfileModal(tr.dataset.jid); return; }
   setView('chats');
   openChat(tr.dataset.jid);
+});
+
+// ---------- 客户等级手动修改（A/B/C 人工锁定，AI 自动评级不覆盖；选未评恢复自动评级） ----------
+function gradeOptionsHtml(selected = '') {
+  return `<option value="">未评</option>` + ['A', 'B', 'C'].map((g) => `<option value="${g}" ${selected === g ? 'selected' : ''}>${g} 类</option>`).join('');
+}
+function gradeColorClass(grade = '') {
+  return ['A', 'B', 'C'].includes(grade) ? `g${grade}` : 'gU';
+}
+function syncGradeControls(jid, c) {
+  if (!jid) return;
+  const g = ['A', 'B', 'C'].includes(c?.grade) ? c.grade : '';
+  const manual = !!c?.grade_manual;
+  document.querySelectorAll('select[data-grade-jid]').forEach((sel) => {
+    if (sel.dataset.gradeJid !== jid) return;
+    sel.value = g;
+    const base = sel.classList.contains('grade-ctl-sm') ? 'grade-ctl grade-ctl-sm' : 'grade-ctl';
+    sel.className = `${base} ${gradeColorClass(g)}`;
+    sel.title = manual ? '人工锁定等级，AI 不自动覆盖；点击可更改' : '点击手动更改客户等级 A/B/C';
+  });
+  document.querySelectorAll('[data-grade-manual]').forEach((el) => {
+    if (el.dataset.gradeManual !== jid) return;
+    el.classList.toggle('hidden', !manual);
+  });
+  if (state.currentJid === jid) {
+    const wrap = $('#chatGradeWrap');
+    if (wrap) wrap.title = manual ? '客户等级：人工设置（AI 不自动覆盖），点击可更改' : '点击手动更改客户等级 A/B/C';
+    const gt = $('#infoGradeText');
+    if (gt) gt.textContent = g ? `${g} 类${manual ? '（人工锁定）' : '（AI 自动）'}` : '未评（AI 自动评级）';
+  }
+  if (state.profileJid === jid) {
+    const pb = $('#pmGradeBadge');
+    if (pb) { pb.className = `badge ${g} ${g ? '' : 'hidden'}`; pb.textContent = g ? `${g} 类` : ''; }
+  }
+}
+async function setContactGrade(jid, rawGrade) {
+  if (!jid) return null;
+  const grade = ['', 'A', 'B', 'C'].includes(rawGrade) ? rawGrade : '';
+  try {
+    const r = await api(`/api/contacts/${encodeURIComponent(jid)}/grade`, { method: 'POST', body: { grade } });
+    const c = r.contact || { jid, grade, grade_manual: grade ? 1 : 0 };
+    for (const key of ['contacts', 'customers']) {
+      if (!Array.isArray(state[key])) continue;
+      const i = state[key].findIndex((x) => x.jid === jid);
+      if (i >= 0) state[key][i] = { ...state[key][i], ...c };
+    }
+    if (state.contact && state.contact.jid === jid) {
+      state.contact = { ...state.contact, ...c };
+      const tc = state.threadCache?.get?.(jid);
+      if (tc) tc.contact = state.contact;
+    }
+    if (state.profileContact && state.profileContact.jid === jid) state.profileContact = { ...state.profileContact, ...c };
+    toast(grade ? `已手动设为 ${grade} 类（AI 不再自动改等级）` : '已清空等级，恢复 AI 自动评级');
+    state.headerSig = ''; state.infoSig = ''; state.infoRenderSig = ''; state.contactsSig = ''; state.customersSig = '';
+    state.contactsEtag = ''; state.customersEtag = '';
+    syncGradeControls(jid, c);
+    if (state.currentJid === jid) renderChatHeader();
+    renderContacts();
+    if (state.view === 'customers') renderCustomers();
+    // 后台刷新列表与统计（A/B/C 数量），不重建正在编辑的资料面板
+    loadContacts(true);
+    if (state.view === 'customers') loadCustomers();
+    return c;
+  } catch (e) {
+    toast(e.message || '等级更新失败');
+    const cur = state.contact && state.contact.jid === jid ? state.contact : (state.contacts || state.customers || []).find((x) => x.jid === jid);
+    if (cur) syncGradeControls(jid, cur);
+    return null;
+  }
+}
+document.addEventListener('change', (e) => {
+  const sel = e.target?.closest?.('select[data-grade-jid]');
+  if (!sel) return;
+  setContactGrade(sel.dataset.gradeJid, sel.value);
 });
 
 async function loadWa() {
@@ -1189,11 +1301,11 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
-    state.threadSig = `${msig}|${c.status}|${c.grade}|${c.needs_human}`;
+    state.threadSig = `${msig}|${c.status}|${c.grade}|${c.grade_manual}|${c.needs_human}`;
     // 同步写入内存缓存（最多 12 个会话，省内存）；再切回来瞬时显示
     state.threadCache.delete(jid);
     state.threadCache.set(jid, {
@@ -1224,8 +1336,8 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const idx = state.contacts.findIndex((x) => x.jid === jid);
     if (idx >= 0) {
       const old = state.contacts[idx];
-      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.wa_saved !== c.wa_saved || old.wa_confirmed !== c.wa_confirmed || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
-        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, wa_saved: c.wa_saved, wa_confirmed: c.wa_confirmed, tags: c.tags, auto_translate: c.auto_translate };
+      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.grade_manual !== c.grade_manual || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.wa_saved !== c.wa_saved || old.wa_confirmed !== c.wa_confirmed || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
+        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, grade_manual: c.grade_manual, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, wa_saved: c.wa_saved, wa_confirmed: c.wa_confirmed, tags: c.tags, auto_translate: c.auto_translate };
         renderContacts();
         scheduleSaveContactsCache();
       }
@@ -1254,16 +1366,25 @@ function renderChatHeader() {
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
-  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}`;
+  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}`;
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
   const av = $('#chatAvatar');
   if (av) av.innerHTML = avatarHtml(c, 'lg');
   $('#chatName').textContent = displayName(c);
   const b = $('#chatBadge');
-  b.className = 'badge ' + (c.grade || '');
-  b.textContent = c.grade ? `${c.grade} 类` : '';
-  b.style.display = c.grade ? 'inline-block' : 'none';
+  if (b && b.tagName === 'SELECT') {
+    b.dataset.gradeJid = c.jid;
+    b.innerHTML = gradeOptionsHtml(c.grade || '');
+    b.value = c.grade || '';
+    b.className = `grade-ctl ${gradeColorClass(c.grade)}`;
+    const wrap = $('#chatGradeWrap');
+    if (wrap) wrap.title = c.grade_manual ? '客户等级：人工设置（AI 不自动覆盖），点击可更改' : '点击手动更改客户等级 A/B/C';
+  } else if (b) {
+    b.className = 'badge ' + (c.grade || '');
+    b.textContent = c.grade ? `${c.grade} 类` : '';
+    b.style.display = c.grade ? 'inline-block' : 'none';
+  }
   $('#chatSub').textContent = sub;
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
@@ -1404,7 +1525,7 @@ function renderInfoPanel() {
   const renderSig = JSON.stringify([
     c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
     c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
-    c.summary, c.score, c.grade, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at,
+    c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at,
     c.phone, s, (state.events || []).length, (state.events || [])[0]?.id || '', (state.events || []).map((ev) => `${ev.id}:${ev.ts}`).slice(0, 3).join(','),
     (state.starred || []).map((m) => m.id).join(','),
     (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(','), adTitle,
@@ -1427,10 +1548,15 @@ function renderInfoPanel() {
   const hero = `<div class="info-hero">
     ${avatarHtml(c, 'xl clickable')}
     <div class="info-hero-txt">
-      <div class="info-hero-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
+      <div class="info-hero-name">${esc(displayName(c))}</div>
       <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
       <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || c.status)}</div>
       <div class="info-hero-actions">
+        <label class="info-grade-edit" title="${c.grade_manual ? '人工锁定等级，AI 不会自动覆盖；点击可更改' : '手动更改客户等级 A/B/C；选未评恢复 AI 自动评级'}">
+          <span class="muted sm">等级</span>
+          <span class="grade-pick"><select id="infoGradeSelect" class="grade-ctl ${gradeColorClass(c.grade)}" data-grade-jid="${esc(c.jid)}" aria-label="手动更改客户等级">${gradeOptionsHtml(c.grade || '')}</select></span>
+          <span class="grade-manual ${c.grade_manual ? '' : 'hidden'}" data-grade-manual="${esc(c.jid)}">人工锁定</span>
+        </label>
         ${isWaAdded(c) ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 添加联系人</button>`}
       </div>
     </div>
@@ -1458,12 +1584,7 @@ function renderInfoPanel() {
       ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
       ${kv('下次跟进', c.follow_up_at ? fmtDateTime(c.follow_up_at) + (c.follow_up_note ? ' · ' + c.follow_up_note : '') : '-')}
       <span class="kv"><span class="k">标签</span><span class="v">${tagsOf(c).length ? tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join(' ') : '-'}</span></span>
-      <span class="kv"><span class="k">等级</span>
-        <select id="gradeSelect">
-          <option value="">未评</option>
-          ${['A', 'B', 'C'].map((g) => `<option value="${g}" ${c.grade === g ? 'selected' : ''}>${g} 类</option>`).join('')}
-        </select>
-      </span>
+      <span class="kv"><span class="k">等级</span><span class="v" id="infoGradeText">${c.grade ? `${c.grade} 类${c.grade_manual ? '（人工锁定）' : '（AI 自动）'}` : '未评（AI 自动评级）'}</span></span>
       ${kv('分数', String(c.score ?? 0))}
       ${kv('阶段', STAGE_LABEL[stage] || stage)}
       ${kv('意向金额', Number(c.deal_value) > 0 ? '$' + Number(c.deal_value).toLocaleString('en-US') : '-')}
@@ -1623,16 +1744,6 @@ function renderInfoPanel() {
     else toast('这条消息在更早的历史记录里，先向上加载或搜索');
   }));
 
-  const sel = $('#gradeSelect');
-  if (sel) sel.addEventListener('change', async () => {
-    try {
-      await api(`/api/contacts/${encodeURIComponent(c.jid)}/grade`, { method: 'POST', body: { grade: sel.value } });
-      toast('等级已更新');
-      state.threadSig = ''; state.infoSig = '';
-      loadThread(true);
-    } catch (e) { toast(e.message); }
-  });
-
   const setFollow = (ts) => { const el = $('#pfFollowAt'); if (el) { el.value = ts ? toLocalInput(ts) : ''; state.infoDirty = true; } };
   $('#fuTom')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
   $('#fu3d')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
@@ -1720,6 +1831,59 @@ function receiptHtml(m) {
   return '';
 }
 
+// 判断消息是否已有“真正译文”：人工直发/原样发送的消息把原文同时写进了 translated，不能当成已有译文
+function msgHasMeaningfulTranslation(m) {
+  const raw = String(m?.text || '').trim();
+  const tr = String(m?.translated || '').trim();
+  if (!tr) return false;
+  if (tr !== raw) return true;
+  const mj = parseJsonSafe(m?.meta);
+  if (m?.dir === 'out' && m?.sender === 'human' && !(mj && typeof mj === 'object' && mj.translated)) return false;
+  return true;
+}
+function msgIsHumanOriginal(m) {
+  if (!(m?.dir === 'out' && m?.sender === 'human')) return false;
+  const mj = parseJsonSafe(m?.meta);
+  if (mj && typeof mj === 'object' && mj.manualTranslated) return false;
+  return true;
+}
+function markMsgManualTranslated(m) {
+  if (!m) return;
+  let mj = parseJsonSafe(m.meta);
+  if (!mj || typeof mj !== 'object' || Array.isArray(mj)) mj = (m.meta === 'orig' ? { orig: 1 } : {});
+  if (m.dir === 'out' && m.sender === 'human') mj.human = 1;
+  mj.manualTranslated = 1;
+  m.meta = JSON.stringify(mj);
+}
+function markMsgNoTranslate(m) {
+  if (!m) return;
+  let mj = parseJsonSafe(m.meta);
+  if (!mj || typeof mj !== 'object' || Array.isArray(mj)) mj = (m.meta === 'orig' ? { orig: 1 } : {});
+  if (m.dir === 'out' && m.sender === 'human') mj.human = 1;
+  mj.noTranslate = 1;
+  m.meta = JSON.stringify(mj);
+}
+// 判断消息本身是否已经是中文且不需要再翻译：客户来向纯中文；我方发给中文客户的中文
+function msgLooksAlreadyZh(m, raw) {
+  if (!/[\u3400-\u9fff]/.test(raw)) return false;
+  if (m?.dir === 'out') return /^zh\b/i.test(String(state.contact?.lang || ''));
+  const nonZhLetters = raw.replace(/[\u3400-\u9fff]/g, '').match(/\p{L}/gu);
+  return !nonZhLetters;
+}
+function msgCanTranslate(m) {
+  if (!m) return false;
+  if (msgHasMeaningfulTranslation(m)) return false;
+  const mj = parseJsonSafe(m.meta);
+  if (mj && typeof mj === 'object' && mj.noTranslate) return false;
+  const raw = String(m.text || '').trim();
+  if (raw.length < 2 || raw.startsWith('[')) return false;
+  if (!/\p{L}/u.test(raw)) return false;
+  if (msgLooksAlreadyZh(m, raw)) return false;
+  const isMediaType = m.type && m.type !== 'text';
+  if (isMediaType && (!raw || PLACEHOLDER_TEXTS.has(raw))) return false;
+  return true;
+}
+
 function renderMessages() {
   const box = $('#messages');
   if (!box) return;
@@ -1776,23 +1940,22 @@ function renderMessages() {
         }
       }
     }
-    // 译文行：客户/AI 消息显示译文或按需翻译按钮；我自己发的消息不翻译，翻译行直接显示我输入的原文（不耗 token）
+    // 译文行：有真正译文才显示第二行；没有译文（包含我方直发中文/英文）显示「立即翻译」按钮
     let trHtml = '';
     const raw = String(m.text || '').trim();
     const isHumanOut = m.dir === 'out' && m.sender === 'human';
     const trText = String(m.translated || '').trim();
-    if (trText && trText !== raw) {
-      // 只有译文与气泡正文不同才显示第二行；人工直发（原文=正文）不再重复显示一条“原文”
-      const mj = parseJsonSafe(m.meta);
-      const isOrig = isHumanOut || (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
+    const hasMeaningfulTr = msgHasMeaningfulTranslation(m);
+    const isMediaType = m.type && m.type !== 'text';
+    const isPlaceholderText = isMediaType && (!raw || PLACEHOLDER_TEXTS.has(raw));
+    if (hasMeaningfulTr && trText !== raw) {
+      const isOrig = msgIsHumanOriginal(m);
       trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(trText)}</span></div>`;
-    } else if (!m.translated && !isHumanOut && raw.length >= 2 && !raw.startsWith('[')) {
+    } else if (msgCanTranslate(m)) {
       const busy = state.translating.has(m.id);
       trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
     }
     const who = m.sender === 'ai' ? 'AI 销售' : m.sender === 'human' ? '我' : '';
-    const isMediaType = m.type && m.type !== 'text';
-    const isPlaceholderText = isMediaType && (!raw || PLACEHOLDER_TEXTS.has(raw));
     let bodyText = '';
     if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     else if (!mediaHtml && isMediaType) {
@@ -1882,7 +2045,11 @@ $('#messages').addEventListener('click', async (e) => {
   try {
     const r = await api(`/api/messages/${encodeURIComponent(id)}/translate`, { method: 'POST' });
     const m = state.messages.find((x) => x.id === id);
-    if (m && r.translated) m.translated = r.translated;
+    if (m && r.translated) {
+      if (m.dir === 'out' && r.manual) markMsgManualTranslated(m);
+      if (r.noNeed && m.dir === 'out') markMsgNoTranslate(m);
+      m.translated = r.translated;
+    }
     state.threadSig = '';
     renderMessages();
   } catch (err) {
@@ -1959,10 +2126,18 @@ function openMsgMenu(id, x, y) {
   const m = state.messages.find((z) => z.id === id);
   if (!m) return;
   const menu = $('#msgMenu');
-  const canTrans = !(m.dir === 'out' && m.sender === 'human') && !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[');
+  const rawText = String(m.text || '').trim();
+  const trText = String(m.translated || '').trim();
+  const hasAltText = msgHasMeaningfulTranslation(m) && !!trText && trText !== rawText;
+  const canTrans = msgCanTranslate(m);
+  // 人工直发的中文消息由服务器人工翻译后，译文是客户语言而不是中文；人工直发的英文消息译文才是中文
+  let altLabel = '📋 复制译文（中文）';
+  if (msgIsHumanOriginal(m)) altLabel = '📋 复制原文（中文）';
+  else if (m.dir === 'out' && /[\u3400-\u9fff]/.test(rawText)) altLabel = '📋 复制译文（客户语言）';
   const items = [
     ['reply', '↩️ 回复'],
     ['copy', '📋 复制'],
+    ...(hasAltText ? [['copy_alt', altLabel]] : []),
     ...(canTrans ? [['translate', '🌐 立即翻译']] : []),
     ['forward', '➡️ 转发'],
     [m.pinned ? 'unpin' : 'pin', m.pinned ? '📌 取消置顶' : '📌 置顶'],
@@ -1992,15 +2167,24 @@ function openMsgMenu(id, x, y) {
       } catch (err) { toast(err.message); }
     } else if (act === 'reply') {
       state.replyTo = m; renderReplyBar(); $('#msgInput')?.focus();
-    } else if (act === 'copy') {
-      const txt = String(m.text || m.translated || '').trim();
-      if (!txt) return toast('没有可复制的文字');
-      try { await navigator.clipboard.writeText(txt); toast('已复制'); }
-      catch { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('已复制'); } catch {} ta.remove(); }
+    } else if (act === 'copy' || act === 'copy_alt') {
+      const txt = String((act === 'copy_alt' ? m.translated : (m.text || m.translated)) || '').trim();
+      if (!txt) return toast(act === 'copy_alt' ? '没有可复制的第二行文字' : '没有可复制的文字');
+      const doneMsg = act === 'copy_alt' ? (msgIsHumanOriginal(m) ? '已复制原文' : '已复制译文') : '已复制';
+      try { await navigator.clipboard.writeText(txt); toast(doneMsg); }
+      catch { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(doneMsg); } catch {} ta.remove(); }
     } else if (act === 'translate') {
       if (state.translating.has(id)) return;
       state.translating.add(id); renderMessages();
-      try { const r = await api(`/api/messages/${encodeURIComponent(id)}/translate`, { method: 'POST' }); m.translated = r.translated || m.translated; state.threadSig = ''; }
+      try {
+        const r = await api(`/api/messages/${encodeURIComponent(id)}/translate`, { method: 'POST' });
+        if (r.translated) {
+          if (m.dir === 'out' && r.manual) markMsgManualTranslated(m);
+          if (r.noNeed && m.dir === 'out') markMsgNoTranslate(m);
+          m.translated = r.translated;
+        }
+        state.threadSig = '';
+      }
       catch (err) { toast(err.message || '翻译失败'); }
       finally { state.translating.delete(id); renderMessages(); }
     } else if (act === 'forward') {
@@ -2083,7 +2267,18 @@ $('#messages').addEventListener('touchend', () => { clearTimeout(lpTimer); lpSta
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#msgMenu') && !e.target.closest('.msg-more') && !e.target.closest('.reaction-chip')) closeMsgMenu();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMsgMenu(); closePops(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  closeMsgMenu(); closePops();
+  const modals = [...document.querySelectorAll('.modal:not(.hidden)')];
+  if (!modals.length) return;
+  const top = modals[modals.length - 1];
+  if (top.id === 'kbEditModal') {
+    if (state.kb.busy) return;
+    state.kb.editing = null;
+  }
+  hideModal(top.id);
+});
 window.addEventListener('scroll', () => closeMsgMenu(), true);
 
 // ---------- AI 聊天建议 ----------
@@ -2467,13 +2662,17 @@ function renderProfileModal() {
     <div class="pm-hero">
       ${avatarHtml(c, 'xl')}
       <div class="pm-id">
-        <div class="pm-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
+        <div class="pm-name">${esc(displayName(c))} <span id="pmGradeBadge" class="badge ${c.grade || ''} ${c.grade ? '' : 'hidden'}">${c.grade ? c.grade + ' 类' : ''}</span></div>
         <div class="pm-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
         <div class="pm-sub">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
       </div>
     </div>
     <div class="pm-grid">
       <div><span class="k">客户编号</span><span class="v">${esc(c.code || '-')}</span></div>
+      <div class="wide"><span class="k">客户等级（可手动更改）</span><span class="v pm-grade-ctl">
+        <span class="grade-pick"><select id="pmGrade" class="grade-ctl ${gradeColorClass(c.grade)}" data-grade-jid="${esc(c.jid)}" aria-label="手动更改客户等级">${gradeOptionsHtml(c.grade || '')}</select></span>
+        <span class="grade-manual ${c.grade_manual ? '' : 'hidden'}" data-grade-manual="${esc(c.jid)}">人工锁定（AI 不覆盖）</span>
+      </span></div>
       <div><span class="k">手机号</span><span class="v">${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}</span></div>
       ${cc || lt ? `<div><span class="k">国家 / 地区</span><span class="v">${cc || '-'}</span></div>` : ''}
       ${lt ? `<div><span class="k">客户当地当前时间</span><span class="v">${lt}${c.tz ? `（${esc(c.tz)}）` : ''}</span></div>` : ''}
@@ -3001,8 +3200,23 @@ async function refreshKbStats() {
     const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
     const ind = pb.industry || {};
     const indText = ind.name ? ` · 行业技能库 ${ind.name}${ind.version ? '（' + ind.version + '）' : ''} · 行业复盘规则 ${ind.reviewRules || 0} 条` : '';
-    const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
-    const shortText = `通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）`;
+    const gb = state.kb.data?.giteeBackup;
+    let gbText = '';
+    if (gb) {
+      if (!gb.enabled) gbText = ' · Gitee 备份未启用';
+      else if (gb.mode === 'bridge') {
+        if (gb.lastError) gbText = ' · 知识库备份失败（已保留上一次备份）';
+        else if (gb.lastCommit) {
+          const synced = gb.lastGiteeCommit && (gb.lastCommit.startsWith(gb.lastGiteeCommit) || gb.lastGiteeCommit.startsWith(gb.lastCommit));
+          gbText = ` · 知识库已备份 ${gb.lastSuccessAt || gb.lastAttemptAt || ''}（${gb.lastCommit}）` + (synced ? ` · Gitee 已同步 ${gb.lastGiteeSyncAt || ''}` : ' · 等待自动同步 Gitee');
+        } else gbText = ' · 知识库备份等待首次同步';
+      }
+      else if (gb.lastError) gbText = ` · Gitee 备份失败（已保留本地备份）`;
+      else if (gb.lastSuccessAt) gbText = ` · Gitee 备份 ${gb.lastSuccessAt}${gb.lastCommit ? '（' + gb.lastCommit + '）' : ''}`;
+      else gbText = ' · Gitee 备份等待首次同步';
+    }
+    const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}${gbText}`;
+    const shortText = `通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）${gbText}`;
     kbEl.innerHTML = `<span class="kb-stat-full">${esc(fullText)}</span><span class="kb-stat-short">${esc(shortText)}</span>`;
   } catch { kbEl.textContent = '知识库状态读取失败'; }
 }
@@ -3945,7 +4159,7 @@ fillCurSelects();
   const apply = () => {
     el.placeholder = mq600.matches
       ? '输入中文，自动翻译发送'
-      : (mq900.matches ? '输入中文自动翻译；原样发点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」');
+      : (mq900.matches ? '输入中文自动翻译；原样发点「直接发送」' : '输入中文自动翻译发送');
   };
   apply();
   const bind = (mq) => {

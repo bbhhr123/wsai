@@ -143,6 +143,7 @@ const NEW_CONTACT_COLS = [
   ['ai_next_followup_at', 'INTEGER DEFAULT 0'], // AI 计划下次跟进时间（ms，0=未安排）
   ['ai_last_followup_at', 'INTEGER DEFAULT 0'],
   ['note_manual', 'INTEGER DEFAULT 0'],  // 备注是否被人工改过（1=人工锁定，AI 不覆盖）
+  ['grade_manual', 'INTEGER DEFAULT 0'], // 客户等级是否人工设置（1=人工锁定，AI 自动评级不覆盖）
 ];
 for (const [col, def] of NEW_CONTACT_COLS) {
   if (!contactCols.has(col)) {
@@ -466,6 +467,10 @@ export function mergeContactJid(fromJid, toJid) {
           .run(toJid, phone || b?.phone || '', geo.country || a.country || '', geo.country_code || a.country_code || '', geo.tz || a.tz || '', fromJid);
       } else {
         const name = bestName(b.name, a.name);
+        // 人工设置的等级 / 人工备注优先保留，避免合并 LID 与手机号会话时被另一条 AI 自动数据覆盖
+        const bManualGrade = (Number(b.grade_manual) && ['A', 'B', 'C'].includes(b.grade)) ? b.grade : '';
+        const aManualGrade = (Number(a.grade_manual) && ['A', 'B', 'C'].includes(a.grade)) ? a.grade : '';
+        const mergedNote = (Number(b.note_manual) && b.note) ? b.note : ((Number(a.note_manual) && a.note) ? a.note : (b.note || a.note || ''));
         const merged = {
           code: b.code || a.code || '',
           phone: b.phone || phone,
@@ -474,7 +479,7 @@ export function mergeContactJid(fromJid, toJid) {
           country_code: b.country_code || geo.country_code || a.country_code || '',
           tz: b.tz || geo.tz || a.tz || '',
           lang: b.lang || a.lang || 'en',
-          grade: b.grade || a.grade || '',
+          grade: bManualGrade || aManualGrade || b.grade || a.grade || '',
           score: Math.max(Number(b.score) || 0, Number(a.score) || 0),
           summary: b.summary || a.summary || '',
           slots: (() => { try { return JSON.stringify({ ...safeParse(a.slots, {}), ...safeParse(b.slots, {}) }); } catch { return '{}'; } })(),
@@ -484,7 +489,7 @@ export function mergeContactJid(fromJid, toJid) {
           unread: Math.max(Number(b.unread) || 0, Number(a.unread) || 0),
           bot_turns: Math.max(Number(b.bot_turns) || 0, Number(a.bot_turns) || 0),
           last_ts: Math.max(Number(b.last_ts) || 0, Number(a.last_ts) || 0),
-          note: (b.note || a.note || ''),
+          note: mergedNote,
           tags: [b.tags, a.tags].filter(Boolean).join(',').split(',').map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).join(','),
           follow_up_at: Math.max(Number(b.follow_up_at) || 0, Number(a.follow_up_at) || 0),
           follow_up_note: b.follow_up_note || a.follow_up_note || '',
@@ -497,6 +502,7 @@ export function mergeContactJid(fromJid, toJid) {
           stage: (b.stage && b.stage !== 'new') ? b.stage : (a.stage || b.stage || 'new'),
           deal_value: Math.max(Number(b.deal_value) || 0, Number(a.deal_value) || 0),
           note_manual: b.note_manual || a.note_manual || '',
+          grade_manual: b.grade_manual || a.grade_manual || 0,
           ai_followups: Math.max(Number(b.ai_followups) || 0, Number(a.ai_followups) || 0),
           ai_last_followup_at: Math.max(Number(b.ai_last_followup_at) || 0, Number(a.ai_last_followup_at) || 0),
           ai_next_followup_at: (() => {
@@ -552,17 +558,18 @@ export function contactsVersion() {
   try {
     const r = db.prepare(`SELECT COUNT(*) c, COALESCE(MAX(last_ts),0) m, COALESCE(SUM(unread),0) u,
       COALESCE(SUM(COALESCE(bot_turns,0)+COALESCE(ai_followups,0)+COALESCE(needs_human,0)+COALESCE(saved,0)),0) n,
-      COALESCE(SUM(COALESCE(deal_value,0)+COALESCE(score,0)+COALESCE(note_manual,0)+COALESCE(auto_translate,0)+COALESCE(follow_up_at,0)+COALESCE(ai_next_followup_at,0)),0) v,
+      COALESCE(SUM(COALESCE(deal_value,0)+COALESCE(score,0)+COALESCE(note_manual,0)+COALESCE(grade_manual,0)+COALESCE(auto_translate,0)+COALESCE(follow_up_at,0)+COALESCE(ai_next_followup_at,0)),0) v,
+      COALESCE(SUM(COALESCE(unicode(substr(grade,1,1)),0)+COALESCE(unicode(substr(status,1,1)),0)*3+COALESCE(unicode(substr(stage,1,1)),0)*5),0) q,
       COALESCE(SUM(length(COALESCE(name,''))+length(COALESCE(first_name,''))+length(COALESCE(last_name,''))+length(COALESCE(summary,''))+length(COALESCE(note,''))+length(COALESCE(tags,''))+length(COALESCE(grade,''))+length(COALESCE(status,''))+length(COALESCE(stage,''))+length(COALESCE(source_ad,''))+length(COALESCE(country,''))+length(COALESCE(country_code,''))+length(COALESCE(tz,''))+length(COALESCE(phone,''))+length(COALESCE(lang,''))+length(COALESCE(code,''))+length(COALESCE(follow_up_note,''))+length(COALESCE(slots,''))),0) l
       FROM contacts`).get();
-    return `${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}`;
+    return `${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}:${r.q}`;
   } catch { return String(Date.now()); }
 }
 
 /** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
 export function threadVersion(jid) {
   try {
-    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
+    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,grade_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(meta,''))),0) ml2,

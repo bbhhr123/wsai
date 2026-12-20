@@ -191,7 +191,7 @@ add('前端 HTML：无输入框立即翻译按钮，输入框原样发送文案�
   html = read('public/index.html');
   assert(!html.includes('btnTranslateInput'), '仍存在 btnTranslateInput');
   assert(!/composer[\s\S]{0,400}<button[^>]*>[^<]*翻译/.test(html), '输入区仍有翻译按钮');
-  assert(/<textarea id="msgInput"[^>]*placeholder="[^"]*自动翻译成客户语言发送[^"]*"/.test(html), '输入框占位文案未更新');
+  assert(/<textarea id="msgInput"[^>]*placeholder="[^"]*自动翻译[^"]*发送[^"]*"/.test(html), '输入框占位文案未更新');
   const vers = [...html.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
   assert(vers.length >= 2 && vers.every((v) => v >= 25), `静态资源版本过低 ${vers.join(',')}`);
 });
@@ -243,12 +243,12 @@ add('回执刷新关键：消息签名包含 ack/ack_ts，乐观消息带 ack=1�
   assert(/fastPollThread\(45000\)/.test(appJs), '发送后未启动回执快轮询');
 });
 
-add('人工消息不翻译：前端不显示人工外发翻译按钮/原文行正确', () => {
+add('人工消息可立即翻译：前端菜单支持人工外发翻译/原文行正确去重', () => {
   appJs = read('public/app.js');
-  assert(/const canTrans = !\(m\.dir === 'out' && m\.sender === 'human'\)/.test(appJs), '消息菜单未排除人工外发消息');
+  assert(appJs.includes('function msgCanTranslate') && appJs.includes('const canTrans = msgCanTranslate(m);'), '消息菜单未接入立即翻译判定');
   assert(/const isHumanOut = m\.dir === 'out' && m\.sender === 'human'/.test(appJs), '缺少人工外发识别');
-  assert(/if \(trText && trText !== raw\) \{/.test(appJs), '译文/原文行去重逻辑缺失');
-  assert(/const isOrig = isHumanOut/.test(appJs), '人工外发原文标记缺失');
+  assert(appJs.includes('if (hasMeaningfulTr && trText !== raw) {'), '译文/原文行去重逻辑缺失');
+  assert(appJs.includes('const isOrig = msgIsHumanOriginal(m);'), '人工外发原文标记缺失');
   assert(!appJs.includes('else if (isHumanOut && raw'), '人工直发仍重复显示原文行');
   assert(/translated: res\.original \|\| text/.test(appJs), '乐观消息 translated 未保存原文');
 });
@@ -271,9 +271,10 @@ add('humanSend：默认走翻译守卫（中文自动翻译/失败拦截），�
   assert(pipelineJs.includes('if (HAN_RE.test(out)) throw new Error('), '译文含中文未拦截');
 });
 
-add('translateMessageById：人工外发消息直接返回原文，不调翻译模型', () => {
+add('translateMessageById：人工外发消息不再提前短路，已有人工/自动译文可直接缓存返回', () => {
   pipelineJs = read('src/pipeline.js');
-  assert(/if \(m\.dir === 'out' && m\.sender === 'human'\) return \{ translated: String\(m\.text \|\| ''\), cached: true \};/.test(pipelineJs), '缺少人工外发翻译短路');
+  assert(!pipelineJs.includes("if (m.dir === 'out' && m.sender === 'human') return { translated: String(m.text || ''), cached: true };"), '仍存在旧的人工外发短路');
+  assert(pipelineJs.includes('const hasMeaningfulTr = !!cachedTr &&') && pipelineJs.includes("manual: m.dir === 'out'"), '立即翻译缓存/人工标记缺失');
 });
 
 add('ackFromWaStatus：数字与字符串状态均可映射（含 READ/DELIVERY_ACK/SERVER_ACK/PLAYED/ERROR）', async () => {
@@ -305,13 +306,13 @@ add('数据库回执竞态：回执早于消息落库时暂存并在 addMessage 
   assert(row.ack === 3, `暂存回执未补写，实际 ${row.ack}`);
 });
 
-add('运行时：translateMessageById 对人工外发消息零网络直接返回原文', async () => {
+add('运行时：translateMessageById 对人工资讯消息已有译文时缓存直接返回原文', async () => {
   const db = await import(modUrl('src/db.js'));
   const p = await import(modUrl('src/pipeline.js'));
   const jid = 'qa-ack@s.whatsapp.net';
-  db.addMessage({ id: 'qa-human-out', jid, dir: 'out', sender: 'human', type: 'text', text: '你好，这是人工消息', translated: '你好，这是人工消息', ts: Date.now(), ack: 1 });
+  db.addMessage({ id: 'qa-human-out', jid, dir: 'out', sender: 'human', type: 'text', text: 'Please confirm the quantity', translated: '请确认数量', meta: JSON.stringify({ human: 1, translated: 1, srcLang: 'zh', tgtLang: 'en' }), ts: Date.now(), ack: 1 });
   const r = await p.translateMessageById('qa-human-out');
-  assert(r.cached === true && r.translated === '你好，这是人工消息', '人工外发翻译短路异常');
+  assert(r.cached === true && r.translated === '请确认数量' && r.manual === true, '人工外发译文缓存返回异常: ' + JSON.stringify(r));
 });
 
 // 41-50 提示词 / 设置 / 性能 / 回归

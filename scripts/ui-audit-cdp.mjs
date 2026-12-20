@@ -97,7 +97,7 @@ const auditExpr = `(() => {
     // 被 overflow 裁切/滚动容器遮住的不算覆盖（比如滚动到上方的消息操作按钮）
     const clipAncestor = (el) => { let p = el.parentElement; while (p && p !== document.body) { const cs = getComputedStyle(p); const scrollX = (cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'hidden') && p.scrollWidth > p.clientWidth + 1; const scrollY = (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'hidden') && p.scrollHeight > p.clientHeight + 1; if ((scrollX || scrollY) && p !== document.querySelector('#appView')) return p; p = p.parentElement; } return null; };
     const ca = clipAncestor(a), cb = clipAncestor(b);
-    if (ca && ca !== cb) continue;
+    if (ca !== cb) continue;
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     const iw = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
     const ih = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);

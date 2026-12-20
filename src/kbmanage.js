@@ -377,3 +377,51 @@ export function mutateKb(input = {}) {
 }
 
 export const _kbFiles = { playbookFile: PLAYBOOK_FILE, industryFile };
+/** 当前生效的知识库原始文件路径（供 Gitee 备份同步读取） */
+export function getKbRawFiles() {
+  return { general: PLAYBOOK_FILE, industry: industryFile(), industryKey: activeIndustryKey() };
+}
+
+/** 导出知识库（整库或单个分类，原始条目结构）供网页分类下载 */
+export function exportKbDownload(library, section = '') {
+  const lib = String(library || '').trim();
+  const sec = String(section || '').trim();
+  const stamp = bjMinute().replace(/[-: ]/g, '').slice(0, 12) || String(Date.now());
+  const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\s/]+/g, '_').slice(0, 60) || '分类';
+  if (lib === 'general') {
+    const pb = loadGeneralRaw();
+    const libName = '通用销售谈判库';
+    if (!sec) {
+      return { filename: `${libName}_sales_playbook_${stamp}.json`, data: pb };
+    }
+    const target = resolveSection('general', sec);
+    const meta = buildGeneralSections(pb).find((s) => s.id === target.section);
+    return {
+      filename: `${libName}_${safeName(meta?.label || target.section)}_${target.arr.length}条_${stamp}.json`,
+      data: {
+        library: 'general', libraryName: libName, version: pb.version || '', updatedAt: pb.updatedAt || '',
+        category: { id: target.section, label: meta?.label || target.section, path: target.section, count: target.arr.length },
+        exportedAt: new Date().toISOString(), items: target.arr,
+      },
+    };
+  }
+  if (lib === 'industry') {
+    const ind = loadIndustryRaw();
+    const libName = `行业技能库（${ind.name || ind.industry || activeIndustryKey()}）`;
+    const key = ind.industry || activeIndustryKey();
+    if (!sec) {
+      return { filename: `${libName}_${safeName(key)}_${stamp}.json`, data: ind };
+    }
+    const target = resolveSection('industry', sec);
+    const meta = buildIndustrySections(ind).find((s) => s.id === sec);
+    return {
+      filename: `${libName}_${safeName(meta?.label || sec)}_${target.arr.length}条_${stamp}.json`,
+      data: {
+        library: 'industry', libraryName: libName, industry: key, version: ind.version || '', updatedAt: ind.updatedAt || '',
+        category: { id: sec, label: meta?.label || sec, path: sec, count: target.arr.length },
+        exportedAt: new Date().toISOString(), items: target.arr,
+      },
+    };
+  }
+  throw new Error('知识库类型不合法');
+}

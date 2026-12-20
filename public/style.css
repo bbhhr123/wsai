@@ -245,6 +245,22 @@ input, textarea, select { font: inherit; color: inherit; }
 .badge.A { background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #2b1a00; }
 .badge.B { background: rgba(251, 191, 36, .16); color: var(--amber); border: 1px solid rgba(251, 191, 36, .5); }
 .badge.C { background: rgba(147, 163, 194, .14); color: var(--muted); border: 1px solid rgba(147, 163, 194, .35); }
+/* v0.7.30 客户等级手动修改控件（A/B/C；与旧 badge 配色一致） */
+.grade-pick { position: relative; display: inline-flex; align-items: center; flex: none; }
+.grade-pick::after { content: '▾'; position: absolute; right: 6px; top: 50%; transform: translateY(-52%); font-size: 10px; line-height: 1; pointer-events: none; opacity: .72; }
+.grade-pick .grade-ctl { appearance: none; -webkit-appearance: none; cursor: pointer; font-weight: 700; border-radius: 7px; padding: 3px 19px 3px 8px; font-size: 12px; line-height: 1.35; letter-spacing: .2px; border: 1px solid transparent; outline: none; width: auto; min-width: 0; max-width: 84px; font-family: inherit; }
+.grade-pick .grade-ctl.gA { background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #2b1a00; border-color: transparent; }
+.grade-pick .grade-ctl.gB { background: rgba(251, 191, 36, .16); color: var(--amber); border-color: rgba(251, 191, 36, .5); }
+.grade-pick .grade-ctl.gC { background: rgba(147, 163, 194, .14); color: var(--muted); border-color: rgba(147, 163, 194, .35); }
+.grade-pick .grade-ctl.gU { background: rgba(147, 163, 194, .08); color: var(--muted); border-color: var(--line); }
+.grade-pick .grade-ctl option { background: #141d35; color: #e5eefc; }
+.grade-pick .grade-ctl:focus-visible { box-shadow: 0 0 0 2px rgba(99, 102, 241, .45); }
+.grade-pick .grade-ctl.grade-ctl-sm { padding: 2px 17px 2px 7px; font-size: 12px; }
+.grade-manual { font-size: 10.5px; line-height: 1.5; color: #93c5fd; border: 1px solid rgba(96, 165, 250, .45); background: rgba(96, 165, 250, .1); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.cust-grade-cell { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.info-grade-edit { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pm-grade-ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chat-name .grade-pick { flex: none; }
 .tag { font-size: 12px; border-radius: 7px; padding: 2px 7px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .tag.todo { color: var(--amber); border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .08); }
 .tag.ai { color: #93c5fd; border-color: rgba(96, 165, 250, .5); background: rgba(96, 165, 250, .1); }
@@ -503,7 +519,7 @@ input, textarea, select { font: inherit; color: inherit; }
   .chat-head { padding: 10px 10px; gap: 6px; }
   .chat-avatar .avatar.lg { width: 38px; height: 38px; font-size: 14px; }
   .chat-name { font-size: 16px; gap: 6px; }
-  .chat-name .badge { display: none; }
+  .chat-name .badge, .chat-name .grade-pick { display: none; }
   .chat-sub { font-size: 12px; }
   .chat-actions { gap: 4px; }
   .chat-actions .btn { padding: 6px 8px; font-size: 12.5px; }
@@ -1380,7 +1396,7 @@ input, textarea, select { box-sizing: border-box; }
   .docs-view .doc-ops .btn { padding: 5px 9px; font-size: 12.5px; }
   .docs-view .doc-status-sel { max-width: 100%; }
 
-  .chat-name .badge { display: none !important; }
+  .chat-name .badge, .chat-name .grade-pick { display: none !important; }
   /* 客户列表底部：备注预览占满一行（两行截断），标签另起一行，不再被挤成“备…” */
   .ci-bottom { flex-direction: column; align-items: flex-start; gap: 5px; }
   .ci-snippet { flex: none; width: 100%; -webkit-line-clamp: 2; }

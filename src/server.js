@@ -17,7 +17,8 @@ import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, se
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
-import { getKbManageData, mutateKb } from './kbmanage.js';
+import { getKbManageData, mutateKb, exportKbDownload } from './kbmanage.js';
+import { getKbGiteeBackupStatus, scheduleKbGiteeBackup } from './kbbackup.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { getFx } from './fx.js';
@@ -533,8 +534,10 @@ app.post('/api/contacts/:jid/grade', async (c) => {
   try { body = await c.req.json(); } catch {}
   const grade = ['A', 'B', 'C', ''].includes(body.grade) ? body.grade : null;
   if (grade === null) return c.json({ error: 'grade 不合法' }, 400);
-  db.updateContact(jid, { grade });
-  db.addEvent(jid, 'grade', `等级手动改为：${grade || '未评'}`);
+  // A/B/C 为人工设置并锁定，后续 AI 自动评分不再覆盖；选「未评」恢复 AI 自动评级
+  const grade_manual = grade ? 1 : 0;
+  db.updateContact(jid, { grade, grade_manual });
+  db.addEvent(jid, 'grade', grade ? `等级手动改为：${grade} 类（人工锁定，AI 不再自动覆盖）` : '等级清空为未评（恢复 AI 自动评级）');
   pushContact(jid);
   return c.json({ ok: true, contact: db.getContact(jid) });
 });
@@ -669,8 +672,26 @@ app.get('/api/kb/stats', (c) => {
 
 // ---------- 知识库分类管理（网页端独立选项卡：查看 + 增删改） ----------
 app.get('/api/kb/manage', (c) => {
-  try { return c.json(getKbManageData()); }
+  try { return c.json({ ...getKbManageData(), giteeBackup: getKbGiteeBackupStatus() }); }
   catch (e) { return c.json({ error: e.message || '知识库读取失败' }, 500); }
+});
+
+// 知识库分类/整库导出下载（原始条目结构，带中文文件名）
+app.get('/api/kb/manage/download', (c) => {
+  try {
+    const r = exportKbDownload(c.req.query('library') || 'general', c.req.query('section') || '');
+    const body = JSON.stringify(r.data, null, 2) + '\n';
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="kb-export.json"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } catch (e) {
+    return c.json({ error: e.message || '导出失败' }, Number(e.status) || 400);
+  }
 });
 
 app.post('/api/kb/manage', async (c) => {
@@ -684,7 +705,10 @@ app.post('/api/kb/manage', async (c) => {
       library: body.library, section: body.section, action: body.action,
       index: body.index, text: body.text, expectHash: body.expectHash,
     });
-    return c.json(r);
+    // 每次知识库更新后异步排队备份到 Gitee（失败不影响本次保存，状态记录在 giteeBackup）
+    scheduleKbGiteeBackup('kb-edit');
+    const gb = getKbGiteeBackupStatus();
+    return c.json({ ...r, giteeBackupQueued: gb.enabled, giteeBackup: gb });
   } catch (e) {
     return c.json({ error: e.message || '知识库保存失败' }, Number(e.status) || 400);
   }
@@ -816,7 +840,11 @@ app.post('/api/settings', async (c) => {
   if (body.moq_style !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
   else if (body.moq !== undefined) db.setSetting('moq_style', db.getSetting('moq'));
   else if (body.moq_order !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
-  return c.json({ ok: true, settings: publicSettings() });
+  // 知识库「补充资料与提示词」也属于知识库内容：每次网页保存后自动备份到 Gitee kb-backup（异步排队，不阻塞保存）
+  const kbNotesChanged = body.kb_notes !== undefined || body.extra_prompt !== undefined;
+  if (kbNotesChanged) scheduleKbGiteeBackup('kb-notes');
+  const gb = kbNotesChanged ? getKbGiteeBackupStatus() : null;
+  return c.json({ ok: true, settings: publicSettings(), ...(gb ? { giteeBackupQueued: !!gb.enabled, giteeBackup: gb } : {}) });
 });
 
 // ---------- 模型服务：目录 / 测试 ----------

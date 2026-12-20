@@ -199,7 +199,7 @@ add('pipeline：媒体引用走 protoQuoted、humanSendMedia mid 已定义、转
 // 8. 前端：原文行去重 / 发送去重 / 单证类型防漂移与防连点 / 通知去重
 add('前端：人工直发不再重复原文行；SSE 先到不重复 push；保存单证锁定类型防连点；通知去重与标题定时器统一', () => {
   const app = read('public/app.js');
-  assert(app.includes('if (trText && trText !== raw) {') && !app.includes('else if (isHumanOut && raw'), '原文行仍会重复');
+  assert(app.includes('function msgHasMeaningfulTranslation') && app.includes('if (hasMeaningfulTr && trText !== raw) {') && app.includes('const isOrig = msgIsHumanOriginal(m);') && !app.includes('else if (isHumanOut && raw'), '原文行仍会重复');
   assert(app.includes('const existing = res.id ? state.messages.find((x) => x.id === res.id) : null;') && app.includes('else state.messages.push(optMsg);'), '乐观消息未按 id 去重');
   assert(app.includes('state.editingDocType = isPI ? \'pi\' : \'quotation\';') && app.includes('type: state.editingDocType || (state.docsTab === \'pi\' ? \'pi\' : \'quotation\')'), '单证保存类型仍随 tab 漂移');
   assert(app.includes('if (state.savingDoc) return null;') && app.includes('finally { state.savingDoc = false; }'), '单证保存缺少防连点');

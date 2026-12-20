@@ -1358,7 +1358,11 @@ export async function aiRespond(jid, sendWithPacing) {
   const lang = customerOutLang(cFresh, parsed.lang, history);
   const lead = scoreLead({ ...(cFresh.slots || {}), ...(parsed.slots || {}) }, settings);
   const slots = lead.slots;
-  const { grade, score, allCore } = lead;
+  const { grade: aiGrade, score, allCore } = lead;
+  // 人工手动设置的 A/B/C 等级优先：AI 仍更新分数/摘要，但不覆盖 grades_manual 锁定的等级，并按该等级执行销售动作
+  const manualGrade = cFresh.grade_manual && ['A', 'B', 'C'].includes(cFresh.grade) ? cFresh.grade : '';
+  const grade = manualGrade || aiGrade;
+  const leadEff = manualGrade ? { ...lead, grade: manualGrade } : lead;
 
   let action = ['continue', 'handoff', 'finish', 'close'].includes(parsed.action) ? parsed.action : 'continue';
   const modelAction = action;
@@ -1592,7 +1596,7 @@ export async function aiRespond(jid, sendWithPacing) {
   const now = Date.now();
   const quoteHandoff = quoteReady && (cFresh.status !== 'human' || !cFresh.needs_human);
   const handoffNow = status === 'human' && (cFresh.status !== 'human' || !cFresh.needs_human);
-  const patch = applyAiProfile(jid, cFresh, parsed, lead);
+  const patch = applyAiProfile(jid, cFresh, parsed, leadEff);
   const followupMin = Math.max(0, Math.min(4320, Number(parsed.next_followup_minutes) || 0));
   const nextAt = (status === 'ai' && followupMin >= 5) ? now + followupMin * 60000 : 0;
   db.updateContact(jid, {
@@ -1726,7 +1730,8 @@ export async function aiFollowup(jid, sendWithPacing) {
   fuFailCount.delete(jid);
   const now = Date.now();
   const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
-  const patch = applyAiProfile(jid, cNow, parsed, lead);
+  const manualGrade = cNow.grade_manual && ['A', 'B', 'C'].includes(cNow.grade) ? cNow.grade : '';
+  const patch = applyAiProfile(jid, cNow, parsed, manualGrade ? { ...lead, grade: manualGrade } : lead);
   const fMin = Math.max(15, Math.min(4320, Number(parsed.next_followup_minutes) || 180));
   const count = (cNow.ai_followups || 0) + 1;
   db.updateContact(jid, {

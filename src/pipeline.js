@@ -1552,10 +1552,16 @@ export async function translateMessageById(id) {
   if (!mid) throw new Error('缺少消息 ID');
   const m = db.getMessage(mid);
   if (!m) throw new Error('消息不存在');
-  if (m.translated) return { translated: m.translated, cached: true };
-  // 我自己发出的消息不走翻译模型：直接返回我输入的原文（界面原文行已直接展示）
-  if (m.dir === 'out' && m.sender === 'human') return { translated: String(m.text || ''), cached: true };
   const text = String(m.text || '').trim();
+  const cachedTr = String(m.translated || '').trim();
+  let cachedMeta = null;
+  try { cachedMeta = JSON.parse(m.meta || ''); } catch {}
+  // 已有真正译文则直接返回缓存；人工直发/原样发送的消息把原文也存进了 translated，需要视为“未翻译”
+  const hasMeaningfulTr = !!cachedTr && (cachedTr !== text || !(m.dir === 'out' && m.sender === 'human' && !(cachedMeta && typeof cachedMeta === 'object' && cachedMeta.translated)));
+  if (cachedMeta && typeof cachedMeta === 'object' && cachedMeta.noTranslate) {
+    return { translated: text, cached: true, noNeed: true, manual: m.dir === 'out' };
+  }
+  if (hasMeaningfulTr) return { translated: cachedTr, cached: true, manual: m.dir === 'out' };
   if (!text || text.length < 2 || text.startsWith('[')) throw new Error('该消息无需翻译');
   if (!manualCanCall(60)) throw new Error('翻译请求太频繁，请稍后再试');
   manualCalls.push(Date.now());
@@ -1584,7 +1590,29 @@ export async function translateMessageById(id) {
   }
   zh = String(zh || '').trim();
   if (!zh) throw new Error('翻译失败，请稍后重试');
-  if (zh === text) throw new Error('该消息无需翻译');
+  // 与原文相同（例如客户本来就发中文、或中文客户消息）：不是失败，标记无需翻译并正常返回，避免按钮点击后反复报错
+  if (zh === text) {
+    if (m.dir === 'in') {
+      db.setTranslated(mid, text);
+    } else {
+      let mj = {};
+      if (cachedMeta && typeof cachedMeta === 'object' && !Array.isArray(cachedMeta)) mj = { ...cachedMeta };
+      if (m.meta === 'orig') mj.orig = 1;
+      if (m.sender === 'human') mj.human = 1;
+      mj.noTranslate = 1;
+      db.updateMessage(mid, { meta: JSON.stringify(mj) });
+    }
+    return { translated: text, cached: true, noNeed: true, manual: m.dir === 'out' };
+  }
   if (zh !== text) db.setTranslated(mid, zh);
-  return { translated: zh, cached: false };
+  // 我方气泡手动翻译：标记 manualTranslated，界面据此显示「译」而不是误标成「原文」
+  if (m.dir === 'out') {
+    let mj = {};
+    if (cachedMeta && typeof cachedMeta === 'object' && !Array.isArray(cachedMeta)) mj = { ...cachedMeta };
+    if (m.meta === 'orig') mj.orig = 1;
+    if (m.sender === 'human') mj.human = 1;
+    mj.manualTranslated = 1;
+    db.updateMessage(mid, { meta: JSON.stringify(mj) });
+  }
+  return { translated: zh, cached: false, manual: m.dir === 'out' };
 }
