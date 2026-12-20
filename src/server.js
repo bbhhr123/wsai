@@ -10,8 +10,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
-import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber } from './wa.js';
-import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName } from './pipeline.js';
+import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow } from './wa.js';
+import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
@@ -269,19 +269,15 @@ app.get('/api/contacts/:jid/about', async (c) => {
   return c.json({ about });
 });
 
-// 「添加联系人 / 加好友」：真正写入 WhatsApp 通讯录（协议层 addOrEditContact + saveOnPrimaryAddressbook=true），同时保存本地客户库（昵称/备注/标签）
+// 「添加联系人」：添加到 WhatsApp 联系人（与 WhatsApp 网页版行为一致，立即生效；可选同步到手机系统通讯录），同时保存本地客户库（昵称/备注/标签）
 app.post('/api/contacts/:jid/add', async (c) => {
   const jid = c.req.param('jid');
   const old = db.getContact(jid);
   if (!old) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
   try { body = await c.req.json(); } catch {}
+  // 是否已在 WhatsApp 通讯录只由手机同步确认（wa_confirmed），这里只保存本地客户库，不再自动贴「已加好友」标签
   const patch = { saved: 1 };
-  let oldTagsRaw = String(old.tags || '').trim();
-  if (oldTagsRaw.startsWith('[')) { try { const a = JSON.parse(oldTagsRaw); if (Array.isArray(a)) oldTagsRaw = a.join(','); } catch {} }
-  const tags = oldTagsRaw.split(/[,，]/).map((s) => s.trim().replace(/^["'\[]+|["'\]]+$/g, '')).filter(Boolean);
-  if (!tags.includes('已加好友')) tags.push('已加好友');
-  patch.tags = tags.slice(0, 16).join(',');
   const first = String(body.first_name || '').trim().slice(0, 40);
   const last = String(body.last_name || '').trim().slice(0, 40);
   const nameArg = String(body.name || '').trim().slice(0, 80);
@@ -311,19 +307,32 @@ app.post('/api/contacts/:jid/add', async (c) => {
     if (country && country !== (old.country || '')) patch.country = country;
   }
   db.updateContact(jid, patch);
-  // 真正写入 WhatsApp 通讯录：有昵称用昵称，实在拿不到按用户要求写手机号
-  const wa = await saveContactToWa(jid);
+  // 添加 WhatsApp 联系人：有昵称用昵称，拿不到按用户要求写手机号；默认与 WhatsApp 网页版一致立即添加，不强制同步手机系统通讯录
+  const syncPhone = !!body.sync_phone;
+  const wa = await saveContactToWa(jid, undefined, { syncPhone });
   const saved = db.getContact(jid);
   const hasNick = !!saved.name && !db.isNumericName(saved.name);
   const shown = hasNick ? saved.name : (saved.phone ? `+${String(saved.phone).replace(/\D/g, '')}` : '');
   db.addEvent(jid, 'note', wa.ok
-    ? `已写入 WhatsApp 通讯录${shown ? `：${shown}` : ''}`
-    : `已保存到客户库，但写入 WhatsApp 通讯录失败：${wa.error || '未知错误'}`);
-  // 仍没有昵称：后台低频再试一次（用户名 + 按需历史同步）；拿到后会自动把 WhatsApp 通讯录里的名字改成真实昵称
+    ? `已添加联系人${shown ? `：${shown}` : ''}${syncPhone ? '（已请求同步到手机通讯录）' : ''}`
+    : `浏览器里保存成功，但添加 WhatsApp 联系人失败：${wa.error || '未知错误'}`);
+  // 仍没有昵称：后台低频再试一次（只查 USync 用户名，不额外拉历史，省流量和省手机资源）；拿到后会自动更新联系人名字
   if (!hasNick) {
-    setTimeout(() => { refreshContactName(jid, { skipQuick: true }).catch(() => {}); }, 150);
+    setTimeout(() => { refreshContactName(jid, { skipQuick: false, skipHistory: true }).catch(() => {}); }, 150);
   }
   return c.json({ ok: true, waSaved: !!wa.ok, waError: wa.ok ? '' : (wa.error || '未知错误'), contact: saved, events: db.listEvents(jid, 80) });
+});
+
+/** 刷新客户资料：请手机刷新联系人资料（60 秒节流）+ 查 WhatsApp 用户名 + 按需补全昵称（用户主动触发，低频安全） */
+app.post('/api/contacts/:jid/refresh', async (c) => {
+  const jid = c.req.param('jid');
+  const c0 = db.getContact(jid);
+  if (!c0) return c.json({ error: '联系人不存在' }, 404);
+  const pdo = await requestWaContactRefresh();
+  const nameRes = await refreshContactName(jid, { skipQuick: false });
+  try { await syncContactsNow(false); } catch {}
+  const contact = db.getContact(jid);
+  return c.json({ ok: true, pdo, name: nameRes, contact, events: db.listEvents(jid, 80) });
 });
 
 // 客户资料管理：昵称/名字/姓氏 / 备注 / 标签 / 跟进计划 / 销售阶段 / 意向金额 / 自动翻译开关（只改人工字段，不碰 AI 槽位）
@@ -802,12 +811,12 @@ try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `
 try { const n = db.ensureContactCodes(); if (n) console.log(new Date().toISOString(), `[code] 为 ${n} 个老客户补发客户编号`); } catch (e) { console.warn('[code] 生成编号失败:', e.message); }
 try { const n = db.repairLastTs(); if (n) console.log(new Date().toISOString(), `[last_ts] 修正 ${n} 个客户的最近联系时间（按最后一条消息计算）`); } catch (e) { console.warn('[last_ts] 修正失败:', e.message); }
 try {
-  if (db.getSetting('migration_saved_named_v1') !== '1') {
-    const n = db.backfillSavedNamedContacts();
-    db.setSetting('migration_saved_named_v1', '1');
-    if (n) console.log(new Date().toISOString(), `[contacts] 已将 ${n} 个已有 WhatsApp 昵称的老联系人补标为已保存联系人`);
+  if (db.getSetting('migration_wa_confirmed_v2') !== '1') {
+    const n = db.resetWaSavedFlags();
+    db.setSetting('migration_wa_confirmed_v2', '1');
+    if (n) console.log(new Date().toISOString(), `[contacts] 已清理 ${n} 个旧的误标通讯录/好友状态，等待手机应用状态同步重新确认`);
   }
-} catch (e) { console.warn('[contacts] 已保存联系人迁移失败:', e.message); }
+} catch (e) { console.warn('[contacts] 清理通讯录误标失败:', e.message); }
 
 // ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
 function maintenance() {

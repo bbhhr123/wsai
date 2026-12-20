@@ -181,6 +181,11 @@ function displayName(c) {
   return id ? `客户 ${id.slice(-6)}` : '未命名客户';
 }
 function hasRealName(c) { return !!c && !isNumericName(c.name); }
+function isWaAdded(c) { return Number(c?.wa_saved) === 1 || Number(c?.wa_confirmed) === 1; }
+function isWaConfirmed(c) { return Number(c?.wa_confirmed) === 1; }
+function waStatusHtml(c) {
+  return isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : '';
+}
 function codeChip(c) {
   return c && c.code ? `<span class="code-chip">${esc(c.code)}</span>` : '';
 }
@@ -202,11 +207,31 @@ function avatarHtml(c, cls = '') {
 }
 
 // ---------- 登录 ----------
+function resetUiSigs() {
+  state.contactsSig = '';
+  state.customersSig = '';
+  state.headerSig = '';
+  state.infoSig = '';
+  state.threadSig = '';
+  state.threadMsgSig = '';
+  state.addBarSig = '';
+}
 function showLogin() {
+  timers.forEach(clearInterval); timers = [];
+  resetUiSigs();
+  $('#bootView')?.classList.add('hidden');
   $('#appView').classList.add('hidden');
   $('#loginView').classList.remove('hidden');
+  setTimeout(() => { try { $('#loginPassword')?.focus(); } catch {} }, 30);
+}
+function showBoot() {
+  $('#loginView').classList.add('hidden');
+  $('#appView').classList.add('hidden');
+  $('#bootView')?.classList.remove('hidden');
+  $('#bootRetry')?.classList.add('hidden');
 }
 function showApp() {
+  $('#bootView')?.classList.add('hidden');
   $('#loginView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
 }
@@ -251,19 +276,15 @@ function saveSuggestCache() {
 }
 async function boot() {
   loadSuggestCache();
-  // 先用本地缓存秒开界面，再后台拉最新数据（弱网/刷新不白屏）
+  // 注意：先验证登录态，再显示主界面。旧版先读本地缓存 showApp()，刷新时未登录会闪一下对话页，这里彻底杜绝。
+  showBoot();
+  // 缓存只用于后台预填数据（不渲染），登录验证通过后首屏直接出内容，仍然秒开
   const cached = readContactsCache();
   if (cached) {
     state.contacts = cached.contacts || [];
     state.stats = cached.stats || {};
     state.settings = cached.settings || state.settings;
     state.wa = cached.wa || state.wa;
-    showApp();
-    applySettings();
-    renderWaPill();
-    renderContacts();
-    renderBell();
-    startTimers();
   }
   try {
     const data = await api('/api/bootstrap');
@@ -274,6 +295,7 @@ async function boot() {
     state.outToday = data.outToday || 0;
     state.maxOut = data.maxOutPerDay || 300;
     state.contactsEtag = '';
+    resetUiSigs();
     showApp();
     applySettings();
     renderWaPill();
@@ -283,9 +305,15 @@ async function boot() {
     renderBell();
     pollNotify();
   } catch (e) {
-    if (e.message !== '未登录') console.warn(e);
+    if (e.message !== '未登录') {
+      console.warn(e);
+      // 网络/服务器异常：停在启动页并给重试按钮，不显示主界面也不误跳登录页
+      $('#bootRetry')?.classList.remove('hidden');
+      const p = $('#bootView p'); if (p) p.textContent = '连接服务器失败，请检查网络后重试';
+    }
   }
 }
+$('#bootRetry')?.addEventListener('click', () => { boot(); });
 
 let timers = [];
 let visibilityBound = false;
@@ -367,7 +395,7 @@ function renderCustomers() {
   list = list.filter((c) => {
     if (f === 'followup' && !followDue(c)) return false;
     if (f === 'tagged' && !tagsOf(c).length) return false;
-    if (f === 'saved' && !c.saved) return false;
+    if (f === 'saved' && !isWaAdded(c)) return false;
     if (['A', 'B', 'C'].includes(f) && c.grade !== f) return false;
     if (['ai', 'human', 'closed'].includes(f) && c.status !== f) return false;
     if (stage && (c.stage || 'new') !== stage) return false;
@@ -378,7 +406,7 @@ function renderCustomers() {
     return true;
   });
   const st = state.stats || {};
-  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.phone, c.country, c.country_code, c.lang, c.grade, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
+  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
   if (csig === state.customersSig) return;
   state.customersSig = csig;
   $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
@@ -399,7 +427,7 @@ function renderCustomers() {
     const cc = countryChip(c);
     const dv = Number(c.deal_value) > 0 ? ` <span class="deal-val">$${Number(c.deal_value).toLocaleString('en-US')}</span>` : '';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${c.saved ? '<span class="tag saved">已加好友</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
       <td>${cc || '<span class="muted">-</span>'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
       <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
       <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
@@ -471,7 +499,7 @@ function renderContacts() {
     return;
   }
   // 列表签名：数据没变化绝不重建 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
-  const csig = state.contacts.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.saved, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~')).join('|');
+  const csig = state.contacts.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~')).join('|');
   if (csig === state.contactsSig) { syncActiveContact(); return; }
   state.contactsSig = csig;
   list.innerHTML = state.contacts.map((c) => {
@@ -480,7 +508,7 @@ function renderContacts() {
     const tags = [];
     if (followDue(c)) tags.push('<span class="tag due">⏰待跟进</span>');
     if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
-    if (c.saved) tags.push('<span class="tag saved">好友</span>');
+    if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
     if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
     if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
     else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
@@ -685,7 +713,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     state.pinned = data.pinned || [];
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}`;
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -719,8 +747,8 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const idx = state.contacts.findIndex((x) => x.jid === jid);
     if (idx >= 0) {
       const old = state.contacts[idx];
-      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
-        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, tags: c.tags, auto_translate: c.auto_translate };
+      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.wa_saved !== c.wa_saved || old.wa_confirmed !== c.wa_confirmed || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
+        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, wa_saved: c.wa_saved, wa_confirmed: c.wa_confirmed, tags: c.tags, auto_translate: c.auto_translate };
         renderContacts();
         saveContactsCache();
       }
@@ -745,10 +773,11 @@ function renderChatHeader() {
   parts.push(c.phone ? fmtPhone(c.phone) : '号码待同步');
   parts.push(STAGE_LABEL[c.stage || 'new'] || '新询盘');
   parts.push(STATUS_LABEL[c.status] || c.status);
+  if (isWaAdded(c)) parts.push('已添加联系人');
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
-  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.source_ad}`;
+  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}`;
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
   const av = $('#chatAvatar');
@@ -761,7 +790,7 @@ function renderChatHeader() {
   $('#chatSub').textContent = sub;
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
-  const fav = $('#btnFavContact'); if (fav) fav.classList.toggle('on', !!c.saved);
+  const fav = $('#btnFavContact'); if (fav) fav.classList.toggle('on', isWaAdded(c));
 }
 
 // 对话页默认提示：未保存为联系人的会话显示「是否添加此联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
@@ -769,16 +798,16 @@ function renderAddContactBar() {
   const bar = $('#addContactBar');
   if (!bar) return;
   const c = state.contact;
-  const show = !!(c && c.jid && !c.saved && !state.threadLoading && !state.addPromptDismissed.has(c.jid));
-  const sig = `${c?.jid || ''}|${show ? 1 : 0}|${c?.name || ''}|${c?.phone || ''}|${c?.code || ''}|${c?.country || ''}`;
+  const show = !!(c && c.jid && !isWaAdded(c) && !state.threadLoading && !state.addPromptDismissed.has(c.jid));
+  const sig = `${c?.jid || ''}|${show ? 1 : 0}|${c?.wa_saved || 0}|${c?.wa_confirmed || 0}|${c?.name || ''}|${c?.phone || ''}|${c?.code || ''}|${c?.country || ''}`;
   if (sig === state.addBarSig) return;
   state.addBarSig = sig;
   if (!show) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
   const nm = displayName(c);
   const phone = c.phone ? fmtPhone(c.phone) : '';
   const sub = hasRealName(c)
-    ? `将写入 WhatsApp 通讯录（同步到手机通讯录）：${nm}${phone ? ' · ' + phone : ''}`
-    : `WhatsApp 暂未公开昵称，将先用手机号 ${phone || '号码'} 写入通讯录；之后拿到昵称会自动更新`;
+    ? `将直接添加到 WhatsApp 联系人（同网页版，立即生效）：${nm}${phone ? ' · ' + phone : ''}`
+    : `WhatsApp 暂未公开昵称，将先用手机号 ${phone || '号码'} 添加为联系人；之后拿到昵称会自动更新`;
   bar.innerHTML = `
     <div class="add-contact-ic">👤</div>
     <div class="add-contact-txt">
@@ -818,6 +847,8 @@ function mergeContactUpdate(jid, contact, events) {
     if (state.infoOpen) renderInfoPanel();
   }
   renderContacts();
+  state.customersSig = '';
+  if (state.view === 'customers') renderCustomers();
   saveContactsCache();
   return c;
 }
@@ -832,8 +863,8 @@ async function quickAddContact(jid) {
     const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: {} });
     const c = mergeContactUpdate(jid, r.contact, r.events);
     const nm = displayName(c);
-    if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${nm}`, 4200);
-    else toast(`已保存到客户库，但写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
+    if (r.waSaved) toast(`已添加联系人：${nm}`, 3600);
+    else toast(`已保存到客户库，但添加 WhatsApp 联系人失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
     setTimeout(() => { if (!state.contactsBusy) loadContacts(true); }, 400);
     if (state.view === 'customers') { state.customersEtag = ''; loadCustomers(); }
     // 昵称异步补全后自动刷新页面显示（无需手动刷新）
@@ -910,10 +941,10 @@ function renderInfoPanel() {
     ${avatarHtml(c, 'xl clickable')}
     <div class="info-hero-txt">
       <div class="info-hero-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
-      <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${c.saved ? '<span class="tag saved">已保存联系人</span>' : ''}</div>
+      <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
       <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || c.status)}</div>
       <div class="info-hero-actions">
-        ${c.saved ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 写入 WhatsApp 通讯录</button>`}
+        ${isWaAdded(c) ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 添加联系人</button>`}
       </div>
     </div>
   </div>`;
@@ -976,7 +1007,7 @@ function renderInfoPanel() {
     ${s.notes ? `<div class="info-summary"><span class="k">AI 对话备注</span>${esc(s.notes)}</div>` : ''}
   `;
 
-  const TAGS_PRESET = ['已加好友', '高意向', '待报价', '已报价', '要样品', '价格敏感', '大客户', '老客户', '已成交', '无效'];
+  const TAGS_PRESET = ['重点客户', '高意向', '待报价', '已报价', '要样品', '价格敏感', '大客户', '老客户', '已成交', '无效'];
   const profileTabHtml = `
     <div class="info-sec">联系人资料 <span class="muted sm">名字优先显示昵称；无昵称显示手机号</span></div>
     <div class="pf-grid2">
@@ -985,8 +1016,8 @@ function renderInfoPanel() {
     </div>
     <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="WhatsApp 昵称或自定义称呼" value="${esc(hasRealName(c) ? c.name : '')}"></label>
     <div class="pf-top-actions">
-      <button class="btn sm ${c.saved ? 'primary-ghost' : 'primary'}" id="pfAddContact">${c.wa_saved ? '✓ 已写入 WhatsApp 通讯录（编辑资料）' : c.saved ? '✓ 已加为联系人（编辑资料）' : '＋ 写入 WhatsApp 通讯录'}</button>
-      ${c.saved ? `<button class="btn sm" id="pfSyncWa" title="把已保存的昵称写入 WhatsApp 通讯录">${c.wa_saved ? '更新 WhatsApp 通讯录' : '写入 WhatsApp 通讯录'}</button>` : ''}
+      <button class="btn sm ${isWaAdded(c) ? 'primary-ghost' : 'primary'}" id="pfAddContact">${isWaAdded(c) ? '✓ 已添加联系人（编辑）' : '＋ 添加联系人'}</button>
+      ${isWaAdded(c) ? `<button class="btn sm" id="pfSyncWa" title="用当前昵称更新 WhatsApp 联系人">更新联系人资料</button>` : ''}
       ${c.phone ? `<span class="muted sm">${esc(fmtPhone(c.phone))}</span>` : ''}
     </div>
 
@@ -1049,8 +1080,9 @@ function renderInfoPanel() {
     try {
       const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/add`, { method: 'POST', body });
       mergeContactUpdate(c.jid, r.contact, r.events);
-      if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${displayName(r.contact)}`, 4200);
-      else toast(`写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
+      if (r.waSaved) toast(`已添加联系人：${displayName(r.contact)}`, 3600);
+      else toast(`添加 WhatsApp 联系人失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
+      btn.disabled = false; btn.textContent = oldTxt;
     } catch (err) {
       toast(err.message || '写入失败');
       btn.disabled = false; btn.textContent = oldTxt;
@@ -1817,7 +1849,7 @@ function renderProfileModal() {
   const body = $('#profileModalBody');
   if (!c || !body) return;
   const lt = localTimeStr(c.tz);
-  const isFriend = !!c.saved || tagsOf(c).includes('已加好友');
+  const isFriend = isWaAdded(c);
   const cc = countryChip(c);
   const ad = parseAd(c, []);
   body.innerHTML = `
@@ -1825,7 +1857,7 @@ function renderProfileModal() {
       ${avatarHtml(c, 'xl')}
       <div class="pm-id">
         <div class="pm-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
-        <div class="pm-sub">${codeChip(c)} ${cc || ''} ${isFriend ? '<span class="tag saved">已加好友</span>' : ''}</div>
+        <div class="pm-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
         <div class="pm-sub">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
       </div>
     </div>
@@ -1845,23 +1877,24 @@ function renderProfileModal() {
     <div class="pm-tags">${tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('') || '<span class="muted sm">暂无标签</span>'}</div>
     <div class="modal-foot">
       <button class="btn" id="pmOpen">打开对话</button>
-      <button class="btn ${isFriend ? 'primary-ghost' : 'primary'}" id="pmAdd">${isFriend ? '编辑联系人 / 资料' : '＋ 添加为客户'}</button>
+      <button class="btn ${isFriend ? 'primary-ghost' : 'primary'}" id="pmAdd">${isFriend ? '编辑联系人 / 更新资料' : '＋ 添加联系人'}</button>
     </div>`;
   $('#pmSyncName').onclick = async (e) => {
     const b = e.currentTarget; if (b.disabled) return;
     b.disabled = true; b.textContent = '正在向 WhatsApp 获取…';
     try {
-      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/refresh-name`, { method: 'POST' });
-      if (r.updated && r.name) {
-        c.name = r.name; state.profileContact = c;
-        if (state.contact && state.contact.jid === c.jid) { state.contact.name = r.name; state.headerSig = ''; renderChatHeader(); }
-        const lc = state.contacts.find((x) => x.jid === c.jid); if (lc) { lc.name = r.name; renderContacts(); }
-        toast('已同步昵称：' + r.name);
-        renderProfileModal();
-      } else {
-        toast('对方未公开昵称/用户名（可手动填写，或在手机通讯录保存后自动同步）');
-        b.disabled = false; b.textContent = '🔄 同步 WhatsApp 昵称';
-      }
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/refresh`, { method: 'POST' });
+      const nc = r.contact || c;
+      const gotNewName = nc.name && !isNumericName(nc.name) && nc.name !== c.name;
+      state.profileContact = nc;
+      if (state.contact && state.contact.jid === c.jid) { state.contact = { ...state.contact, ...nc }; state.headerSig = ''; state.infoSig = ''; renderChatHeader(); }
+      const lc = state.contacts.find((x) => x.jid === c.jid);
+      if (lc) { Object.assign(lc, nc); state.contactsSig = ''; renderContacts(); saveContactsCache(); }
+      if (gotNewName) toast('已同步昵称：' + nc.name);
+      else if ((r.name && r.name.updated)) toast('已同步最新资料');
+      else toast('已向手机请求刷新资料；若对方未公开昵称，可手动填写或先写入通讯录');
+      renderProfileModal();
+      if (state.infoOpen) { state.infoSig = ''; renderInfoPanel(); }
     } catch (err) { toast(err.message || '同步失败'); b.disabled = false; b.textContent = '🔄 同步 WhatsApp 昵称'; }
   };
   $('#pmOpen').onclick = () => {
@@ -1896,7 +1929,7 @@ function openContactAdd(jid, pre = {}) {
     first = parts[0] || '';
     last = parts.slice(1).join(' ');
   }
-  if (!first && pre.name && !c.saved) {
+  if (!first && pre.name && !isWaAdded(c)) {
     const parts = String(pre.name || '').trim().split(/\s+/).filter(Boolean);
     first = parts[0] || '';
     if (!last) last = parts.slice(1).join(' ');
@@ -1917,12 +1950,19 @@ function openContactAdd(jid, pre = {}) {
       <button type="button" class="btn sm" id="caVerify">验证该号码是否注册 WhatsApp</button>
       <span id="caVerifyMsg" class="muted sm">${c.phone ? '' : '匿名号无法验证'}</span>
     </div>
+    <div class="ca-sync-row">
+      <div class="ca-sync-txt">
+        <div class="ca-sync-title">将联系人信息同步到手机</div>
+        <div class="muted sm">关闭时仅添加到 WhatsApp 联系人（与 WhatsApp 网页版默认一致，立即生效）；开启后会同时尝试写入手机系统通讯录（需手机在线并允许通讯录权限）。</div>
+      </div>
+      <label class="switch sm" title="同步到手机系统通讯录"><input type="checkbox" id="caSyncPhone"><i></i></label>
+    </div>
     <label class="pf-row col"><span>客户备注（可选）</span><textarea id="caNote" rows="2" maxlength="1500" placeholder="客户需求、来源、注意事项…">${esc(pre.note ?? c.note ?? '')}</textarea></label>
-    <p class="muted sm ca-tip">保存后会真正写入你的 WhatsApp 通讯录（同步到手机通讯录）：有昵称时用昵称写入；暂时拿不到昵称时先用手机号写入，之后获取到真实昵称会自动更新。昵称和姓名为空时点保存也会用手机号写入。</p>
+    <p class="muted sm ca-tip">和 WhatsApp 网页版一样：点保存立即添加到 WhatsApp 联系人。有昵称自动沿用昵称，拿不到昵称时先用手机号；之后获取到真实昵称会自动更新联系人名字。</p>
     <div class="modal-foot">
       <span id="caMsg" class="muted sm"></span>
       <button class="btn" id="caCancel">取消</button>
-      <button class="btn primary" id="caSave">保存并写入 WhatsApp 通讯录</button>
+      <button class="btn primary" id="caSave">✓ 保存联系人</button>
     </div>`;
   showModal('contactAddModal');
   $('#caCancel').onclick = () => hideModal('contactAddModal');
@@ -1944,15 +1984,16 @@ function openContactAdd(jid, pre = {}) {
     const lastV = ($('#caLast')?.value || '').trim();
     const country = ($('#caCountry')?.value || '').trim();
     const note = $('#caNote')?.value || '';
-    btn.disabled = true; btn.textContent = '写入中…';
+    const syncPhone = !!$('#caSyncPhone')?.checked;
+    btn.disabled = true; btn.textContent = '添加中…';
     $('#caMsg').textContent = '';
     try {
-      const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: { first_name: firstV, last_name: lastV, country, note } });
+      const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: { first_name: firstV, last_name: lastV, country, note, sync_phone: syncPhone } });
       const merged = mergeContactUpdate(jid, r.contact, r.events);
       state.profileContact = merged;
       hideModal('contactAddModal');
-      if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${displayName(merged)}`, 4200);
-      else toast(`已保存到客户库，但写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
+      if (r.waSaved) toast(`已添加联系人：${displayName(merged)}${syncPhone ? '（已请求同步到手机）' : ''}`, 4200);
+      else toast(`已保存到客户库，但添加 WhatsApp 联系人失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
       state.threadSig = ''; state.infoSig = '';
       renderChatHeader();
       renderAddContactBar();
@@ -1964,7 +2005,7 @@ function openContactAdd(jid, pre = {}) {
       }
     } catch (e) {
       $('#caMsg').textContent = e.message || '保存失败';
-      btn.disabled = false; btn.textContent = '保存并写入 WhatsApp 通讯录';
+      btn.disabled = false; btn.textContent = '✓ 保存联系人';
     }
   };
 }

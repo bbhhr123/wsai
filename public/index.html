@@ -5,10 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=18">
+  <link rel="stylesheet" href="/style.css?v=19">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
+  <!-- 启动校验：登录态确认前只显示这里，杜绝先闪出主界面再跳登录页 -->
+  <div id="bootView" class="boot-view">
+    <div class="boot-card">
+      <div class="brand-lg">wsai</div>
+      <p class="muted">正在验证登录状态…</p>
+      <div class="boot-spin"><i></i><i></i><i></i></div>
+      <button id="bootRetry" class="btn sm hidden" type="button">重新连接</button>
+    </div>
+  </div>
   <!-- 登录 -->
   <div id="loginView" class="login-view hidden">
     <form id="loginForm" class="login-card">
@@ -157,7 +166,7 @@
           <button data-cf="A" class="chip">A 类</button>
           <button data-cf="B" class="chip">B 类</button>
           <button data-cf="C" class="chip">C 类</button>
-          <button data-cf="saved" class="chip">已加好友</button>
+          <button data-cf="saved" class="chip">已加联系人</button>
           <button data-cf="followup" class="chip">待跟进(到期)</button>
           <button data-cf="ai" class="chip">AI 代聊中</button>
           <button data-cf="human" class="chip">人工跟进</button>
@@ -329,6 +338,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=18"></script>
+  <script src="/app.js?v=19"></script>
 </body>
 </html>

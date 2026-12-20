@@ -107,8 +107,9 @@ const NEW_CONTACT_COLS = [
   ['follow_up_note', "TEXT DEFAULT ''"], // 跟进事项
   ['first_name', "TEXT DEFAULT ''"],     // 名字（WhatsApp 联系人表单）
   ['last_name', "TEXT DEFAULT ''"],      // 姓氏
-  ['saved', 'INTEGER DEFAULT 0'],        // 是否已「添加为联系人 / 加好友」
-  ['wa_saved', 'INTEGER DEFAULT 0'],     // 是否已真正写入 WhatsApp 通讯录（1=已写入手机通讯录）
+  ['saved', 'INTEGER DEFAULT 0'],        // 本地客户库已保存（不代表已在手机 WhatsApp 通讯录）
+  ['wa_saved', 'INTEGER DEFAULT 0'],     // 已向 WhatsApp 提交写入通讯录（等待手机同步确认）
+  ['wa_confirmed', 'INTEGER DEFAULT 0'], // 手机 WhatsApp 通讯录已确认保存（以应用状态通讯录同步为准）
   ['auto_translate', 'INTEGER DEFAULT 1'], // 该客户是否自动翻译（1 开 0 关）
   ['stage', "TEXT DEFAULT 'new'"],       // 销售阶段：new / contacted / quoted / sampling / won / lost
   ['deal_value', 'REAL DEFAULT 0'],      // 意向金额（USD）
@@ -312,9 +313,9 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
     const autoSaved = opts.autoSaved === false ? 0 : 1;
     db.prepare(
       `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts, saved, tags)
-       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, ?)`
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, '')`
     ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0,
-      autoSaved, autoSaved ? '已加好友' : '');
+      autoSaved);
     return { contact: getContact(jid), isNew: true };
   }
   // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）
@@ -324,9 +325,9 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
     if (!exists.tz && geo.tz) patch.tz = geo.tz;
     updateContact(jid, patch);
   }
-  // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称；拿到真实昵称同时视为已知联系人
+  // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称；拿到昵称只更新名字，不代表已在 WhatsApp 通讯录
   if (isPn && isNumericName(exists.name)) {
-    db.prepare('UPDATE contacts SET name = ?, saved = 1, tags = ? WHERE jid = ?').run(realName, tagsWithSaved(exists.tags), jid);
+    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(realName, jid);
   }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
   // 注意：last_ts（最近联系时间）由消息落库时间决定，这里不再写"当前时间"，避免把老客户顶到最上面
@@ -357,31 +358,35 @@ function tagsWithSaved(raw) {
   return tags.slice(0, 16).join(',');
 }
 
-/** 仅当当前昵称为空或号码式时，写入真实昵称（同步通讯录/推送名用，不覆盖人工昵称）；拿到真实昵称即视为已知联系人（saved=1） */
+/** 仅当当前昵称为空或号码式时，写入真实昵称（同步通讯录/推送名用，不覆盖人工昵称）；只更新名字，不改通讯录状态 */
 export function setNameIfPlaceholder(jid, name) {
   const clean = String(name || '').trim();
   if (!jid || !clean || isNumericName(clean)) return false;
-  const row = db.prepare('SELECT name, tags FROM contacts WHERE jid = ?').get(jid);
+  const row = db.prepare('SELECT name FROM contacts WHERE jid = ?').get(jid);
   if (!row || !isNumericName(row.name)) return false;
-  db.prepare('UPDATE contacts SET name = ?, saved = 1, tags = ? WHERE jid = ?').run(clean, tagsWithSaved(row.tags), jid);
+  db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(clean, jid);
   return true;
 }
 
-/** 一次性迁移：已有真实 WhatsApp 昵称但 saved=0 的老联系人（手机通讯录已保存 / 历史已知联系人）补标为已保存联系人 */
+/** 兼容旧调用：不再把“有昵称”误判为“已在 WhatsApp 通讯录”，仅保留空实现 */
 export function backfillSavedNamedContacts() {
+  return 0;
+}
+
+/** 清理 v0.7.13 及以前“本地有昵称就自动标好友”的误标：通讯录状态只能由手机应用状态同步确认 */
+export function resetWaSavedFlags() {
   let n = 0;
   try {
-    const rows = db.prepare("SELECT jid, name, tags FROM contacts WHERE COALESCE(saved, 0) = 0").all();
-    if (!rows.length) return 0;
-    const upd = db.prepare('UPDATE contacts SET saved = 1, tags = ? WHERE jid = ?');
+    const rows = db.prepare("SELECT jid, tags FROM contacts WHERE COALESCE(wa_saved,0)=1 OR COALESCE(wa_confirmed,0)=1 OR tags LIKE '%已加好友%'").all();
+    const upd = db.prepare('UPDATE contacts SET wa_saved = 0, wa_confirmed = 0, tags = ? WHERE jid = ?');
     db.transaction(() => {
       for (const r of rows) {
-        if (isNumericName(r.name)) continue;
-        upd.run(tagsWithSaved(r.tags), r.jid);
+        const tags = normalizeTagList(r.tags).filter((t) => t !== '已加好友').slice(0, 16).join(',');
+        upd.run(tags, r.jid);
         n++;
       }
     })();
-  } catch (e) { console.warn('[db] backfillSavedNamedContacts:', e.message); }
+  } catch (e) { console.warn('[db] resetWaSavedFlags:', e.message); }
   return n;
 }
 
@@ -427,6 +432,7 @@ export function mergeContactJid(fromJid, toJid) {
           last_name: b.last_name || a.last_name || '',
           saved: Math.max(Number(b.saved) || 0, Number(a.saved) || 0),
           wa_saved: Math.max(Number(b.wa_saved) || 0, Number(a.wa_saved) || 0),
+          wa_confirmed: Math.max(Number(b.wa_confirmed) || 0, Number(a.wa_confirmed) || 0),
           auto_translate: b.auto_translate === 0 || a.auto_translate === 0 ? 0 : 1,
           stage: (b.stage && b.stage !== 'new') ? b.stage : (a.stage || b.stage || 'new'),
           deal_value: Math.max(Number(b.deal_value) || 0, Number(a.deal_value) || 0),
@@ -489,7 +495,7 @@ export function contactsVersion() {
 /** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
 export function threadVersion(jid) {
   try {
-    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
+    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
@@ -510,7 +516,7 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   else if (filter === 'ai') where.push("status = 'ai'");
   else if (filter === 'closed') where.push("status = 'closed'");
   else if (filter === 'followup') { where.push('follow_up_at > 0 AND follow_up_at <= ?'); args.push(now); } // 到期/逾期待跟进
-  else if (filter === 'saved') where.push('saved = 1');
+  else if (filter === 'saved') where.push('wa_confirmed = 1');
   else if (filter.startsWith('stage:')) { where.push('stage = ?'); args.push(filter.slice(6)); }
   if (q) {
     where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ? OR code LIKE ? OR first_name LIKE ? OR last_name LIKE ?)');
@@ -534,7 +540,7 @@ export function contactStats() {
     if (st in out) out[st] += r.n;
   }
   try { out.followup = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ?').get(Date.now()).n || 0; } catch {}
-  try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE saved = 1').get().n || 0; } catch {}
+  try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE wa_confirmed = 1').get().n || 0; } catch {}
   return out;
 }
 

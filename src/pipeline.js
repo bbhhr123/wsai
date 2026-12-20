@@ -195,8 +195,8 @@ function markAddressBookSaved(jid) {
     if (!c) return false;
     const patch = {};
     if (!c.saved) patch.saved = 1;
-    const tags = normalizeTags(c.tags);
-    if (!tags.includes('已加好友')) { tags.push('已加好友'); patch.tags = tags.slice(0, 16).join(','); }
+    if (!c.wa_saved) patch.wa_saved = 1;
+    if (!c.wa_confirmed) patch.wa_confirmed = 1;
     if (!Object.keys(patch).length) return false;
     db.updateContact(jid, patch);
     return true;
@@ -219,13 +219,25 @@ export function updateContactsFromSync(list = []) {
     if (pn) targets.add(pn);
     if (lid) { targets.add(`${lid}@lid`); targets.add(`${lid}@hosted.lid`); const mapped = lidLookup(lid); if (mapped) targets.add(mapped); }
     if (name && !db.isNumericName(name)) {
-      for (const j of targets) if (db.setNameIfPlaceholder(j, name)) updated++;
+      for (const j of targets) {
+        if (db.setNameIfPlaceholder(j, name)) {
+          updated++;
+          // 已添加到 WhatsApp 联系人且之前是用手机号占位的：拿到真实推送昵称后，后台把联系人名字同步更新为昵称
+          const cur = db.getContact(j);
+          if (cur?.wa_saved) setTimeout(() => { saveContactToWa(j, name, { syncPhone: !!cur.wa_confirmed }).catch(() => {}); }, 300);
+        }
+      }
     }
     if (fromAddressBook) {
-      for (const j of targets) if (markAddressBookSaved(j)) savedMarked++;
+      let confirmed = 0;
+      for (const j of targets) if (markAddressBookSaved(j)) confirmed++;
+      if (confirmed) {
+        savedMarked += confirmed;
+        log(`[contacts] 手机 WhatsApp 已确认保存联系人: ${pn || [...targets][0]}${name && !db.isNumericName(name) ? ` (${name})` : ''}`);
+      }
     }
   }
-  if (updated || savedMarked) log(`[contacts] 通讯录同步：补全 ${updated} 个客户昵称，标记 ${savedMarked} 个手机通讯录已保存联系人`);
+  if (updated || savedMarked) log(`[contacts] 通讯录同步：补全 ${updated} 个客户昵称，确认 ${savedMarked} 个 WhatsApp 通讯录联系人`);
 }
 
 /** 解析一位客户在 WhatsApp 里的手机号 JID 与 LID 用户号（用于写通讯录 / 拉昵称） */
@@ -250,8 +262,9 @@ function applyContactName(jid, name) {
 }
 
 const contactSaveQueues = new Map();
-/** 真正写入 WhatsApp 通讯录：协议层 addOrEditContact + saveOnPrimaryAddressbook=true（同步到手机通讯录） */
-export async function saveContactToWa(jid, nameOverride) {
+/** 添加/更新 WhatsApp 联系人：默认与 WhatsApp 网页版一致只写入 WhatsApp 联系人（saveOnPrimaryAddressbook=false，立即生效）；
+ *  opts.syncPhone=true 时才尝试同步到手机系统通讯录（索引用 @c.us，并等待手机应用状态回传确认） */
+export async function saveContactToWa(jid, nameOverride, opts = {}) {
   const c = db.getContact(jid);
   if (!c) return { ok: false, error: '联系人不存在' };
   if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
@@ -265,15 +278,20 @@ export async function saveContactToWa(jid, nameOverride) {
     fullName = phone ? `+${phone}` : '';
   }
   if (!fullName) return { ok: false, error: '缺少联系人昵称和手机号' };
+  const firstName = fullName.split(/\s+/)[0].slice(0, 40) || fullName.slice(0, 40);
   const run = async () => {
-    const contact = { fullName: fullName.slice(0, 80), saveOnPrimaryAddressbook: true };
-    if (t.pn) contact.pnJid = t.pn;
+    const syncPhone = !!opts.syncPhone;
+    // 与 WhatsApp Web 的 WAWebSaveContactAction 对齐：默认 saveOnPrimaryAddressbook=false，立即写入 WhatsApp 联系人；
+    // 开启「同步到手机」时 saveOnPrimaryAddressbook=true，并沿用网页版的旧版 @c.us 索引让手机端落地到系统通讯录。
+    const indexJid = syncPhone ? targetJid.replace(/@s\.whatsapp\.net$/i, '@c.us') : targetJid;
+    const contact = { fullName: fullName.slice(0, 80), firstName, saveOnPrimaryAddressbook: syncPhone, pnJid: indexJid };
     if (t.lid) contact.lidJid = `${t.lid}@lid`;
     try {
-      await withTimeout(sockRef.addOrEditContact(targetJid, contact), 10000, '写入 WhatsApp 通讯录超时');
+      await withTimeout(sockRef.addOrEditContact(indexJid, contact), 10000, '添加 WhatsApp 联系人超时');
+      // 写入 WhatsApp 联系人集合成功即视为已添加（与 WhatsApp 网页版一致，网页上立刻显示联系人）
       try { db.updateContact(jid, { wa_saved: 1 }); } catch {}
-      log(`[contacts] 已写入 WhatsApp 通讯录: ${jid} -> ${targetJid} (${fullName})`);
-      return { ok: true, waJid: targetJid, name: fullName };
+      log(`[contacts] 已添加 WhatsApp 联系人: ${jid} -> ${indexJid} (${fullName})${syncPhone ? ' [已请求同步到手机通讯录]' : ''}`);
+      return { ok: true, waJid: indexJid, name: fullName, syncPhone };
     } catch (e) {
       const msg = String(e?.message || e).slice(0, 160);
       console.warn('[contacts] 写入 WhatsApp 通讯录失败:', jid, msg);
@@ -305,6 +323,24 @@ export async function resolveQuickName(jid) {
   return '';
 }
 
+/** 按需请手机刷新联系人资料（PDO CONTACT_REFRESH_REQUEST=14），全局 60 秒最多一次；结果通过通讯录/应用状态同步异步回写 */
+let pdoContactRefreshAt = 0;
+export async function requestWaContactRefresh() {
+  if (!waReady() || typeof sockRef.sendPeerDataOperationMessage !== 'function') return { ok: false, error: '当前协议版本不支持刷新联系人资料' };
+  const now = Date.now();
+  if (now - pdoContactRefreshAt < 60000) return { ok: true, throttled: true };
+  pdoContactRefreshAt = now;
+  try {
+    const r = await withTimeout(sockRef.sendPeerDataOperationMessage({ peerDataOperationRequestType: 14 }), 10000, '刷新联系人资料请求超时');
+    log(`[contacts] 已向手机发送联系人资料刷新请求: ${r || '-'}`);
+    return { ok: true, id: r || '' };
+  } catch (e) {
+    const msg = String(e?.message || e).slice(0, 160);
+    console.warn('[contacts] 刷新联系人资料请求失败:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
 const nameRefreshAt = new Map();
 let nameRefreshActive = 0;
 const NAME_REFRESH_MAX_ACTIVE = 2;
@@ -319,7 +355,7 @@ export async function refreshContactName(jid, opts = {}) {
     if (quick) updated = true;
   }
   const lastTry = nameRefreshAt.get(jid) || 0;
-  if (!updated && typeof sockRef.fetchMessageHistory === 'function' && Date.now() - lastTry > 60000 && nameRefreshActive < NAME_REFRESH_MAX_ACTIVE) {
+  if (!updated && !opts.skipHistory && typeof sockRef.fetchMessageHistory === 'function' && Date.now() - lastTry > 60000 && nameRefreshActive < NAME_REFRESH_MAX_ACTIVE) {
     nameRefreshAt.set(jid, Date.now());
     if (nameRefreshAt.size > 500) nameRefreshAt.delete(nameRefreshAt.keys().next().value);
     nameRefreshActive++;
@@ -339,8 +375,8 @@ export async function refreshContactName(jid, opts = {}) {
   const hasReal = !!after?.name && !db.isNumericName(after.name);
   let waSaved = null;
   // 只有之前确实由本工作台写入过 WhatsApp 通讯录（wa_saved=1）才自动更新通讯录名字，避免把未添加的老客户误写进手机通讯录
-  if (after?.wa_saved && hasReal && (!before.saved || before.name !== after.name)) {
-    waSaved = await saveContactToWa(jid, after.name);
+  if (after?.wa_saved && hasReal && before.name !== after.name) {
+    waSaved = await saveContactToWa(jid, after.name, { syncPhone: !!after.wa_confirmed });
   }
   return { ok: true, updated: updated || after.name !== before.name, name: after.name, numeric: !hasReal, waSaved };
 }

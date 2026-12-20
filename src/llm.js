@@ -235,7 +235,13 @@ export async function translateToZh(text, opts = {}) {
   if (hit !== undefined) return hit;
   const out = await chat(
     [
-      { role: 'system', content: 'You are a professional translator. Translate the user message into Simplified Chinese. Output ONLY the translation, no quotes, no explanation.' },
+      { role: 'system', content: `你是资深外贸商务翻译（箱包/皮具 B2B 出口，中国工厂与海外买家的 WhatsApp 日常沟通）。把用户消息准确、自然地翻译成简体中文。
+要求：
+1. 完整保留原意、语气强弱与礼貌程度，不增译、不漏译、不解释、不回答消息内容。
+2. 数字、价格、MOQ、数量、尺寸、材质、型号、交期、付款方式、贸易术语（FOB/CIF/DDP/DAP/EXW）、公司名、人名、地名、链接、@提及、emoji 原样保留；MOQ、OEM、ODM、pcs 等术语可按行业习惯保留或加简短中文说明。
+3. 口语、缩写与网络用语（u、pls、thx、asap、btw、kindly 等）按真实商务含义自然翻译，不生硬直译。
+4. 混合语言消息按整体语义翻译成通顺中文。
+5. 只输出简体中文译文本身，不要引号、语言标签、解释、备注或 Markdown。` },
       { role: 'user', content: t },
     ],
     { temperature: 0.1, maxTokens: 500, purpose: 'translate', priority: !!opts.priority }
@@ -257,7 +263,13 @@ export async function translateInbound(text, opts = {}) {
   try {
     const out = await chat(
       [
-        { role: 'system', content: 'You are a professional translator. Detect the language of the user message and translate it into Simplified Chinese. Output ONLY one JSON object: {"lang":"ISO 639-1 code, e.g. en/es/fr/ar/pt/ru","zh":"Simplified Chinese translation"}' },
+        { role: 'system', content: `你是资深外贸商务翻译（箱包/皮具 B2B 出口，WhatsApp 客户沟通）。先识别用户消息的主要语言，再翻译成准确、自然、通顺的简体中文。
+要求：
+1. 完整保留原意、语气强弱与礼貌程度，不增译、不漏译、不解释、不回答消息内容。
+2. 数字、价格、MOQ、数量、尺寸、材质、型号、交期、付款方式、贸易术语（FOB/CIF/DDP/DAP/EXW）、公司名、人名、地名、链接、@提及、emoji 原样保留；MOQ、OEM、ODM、pcs 等术语可按行业习惯保留或加简短中文说明。
+3. 口语、缩写与网络用语（u、pls、thx、asap、btw、kindly 等）按真实商务含义自然翻译，不生硬直译。
+4. 混合语言消息按整体语义翻译成通顺中文；原文若主要是中文，lang 填 "zh" 且 zh 原样返回。
+5. 只输出一个严格合法的 JSON 对象：{"lang":"ISO 639-1 语言代码，如 en/es/fr/ar/pt/ru/de/it/tr/id/vi/th","zh":"简体中文译文"}；不要 Markdown、不要代码块、不要额外说明。` },
         { role: 'user', content: t },
       ],
       { temperature: 0.1, maxTokens: 600, purpose: 'translate', jsonMode: true, priority: !!opts.priority }
@@ -291,7 +303,12 @@ export async function translateToLang(text, langCode, opts = {}) {
   if (hit !== undefined) return hit;
   const out = await chat(
     [
-      { role: 'system', content: `You are a professional business translator for a bag manufacturer. Translate the message into ${target}, keeping it natural, polite and concise for WhatsApp. Output ONLY the translated message, no quotes, no explanation.` },
+      { role: 'system', content: `你是 Orient Carry 的资深外贸业务翻译（箱包/皮具 OEM/ODM 出口），把销售消息翻译成 ${target}，用于 WhatsApp 商务沟通。
+要求：
+1. 准确传达原意、数字、价格、MOQ、数量、尺寸、材质、型号、交期、付款方式、贸易术语（FOB/CIF/DDP/DAP/EXW）、公司名、人名、链接、@提及、emoji，不增译、不漏译、不擅自添加承诺或营销话术。
+2. 使用 ${target} 中地道、礼貌、自然的商务 WhatsApp 语气；中文口语按母语习惯意译，不逐字硬译；篇幅与原文基本一致。
+3. 保留换行、列表、emoji 与 @ 格式；用户若已是 ${target} 原文则原样输出。
+4. 只输出翻译后的消息正文，不要引号、解释、语言标签、备注或 Markdown。` },
       { role: 'user', content: t },
     ],
     { temperature: 0.15, maxTokens: 500, purpose: 'translate', priority: !!opts.priority }

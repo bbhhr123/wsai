@@ -25,6 +25,18 @@ const st = { state: 'idle', qr: '', pairingCode: '', phone: '', me: '', lastErro
 export function getWaState() {
   return { state: st.state, pairingCode: st.pairingCode, phone: st.phone, me: st.me, lastError: st.lastError, hasQr: !!st.qr, since: st.since };
 }
+/** 主动拉一次通讯录应用状态增量（写入联系人/刷新资料后用来确认手机是否真的保存了） */
+export async function syncContactsNow(verbose = false) {
+  if (!sock || st.state !== 'connected' || typeof sock.resyncAppState !== 'function') return false;
+  try {
+    await sock.resyncAppState(['critical_unblock_low'], false);
+    if (verbose) console.log(new Date().toISOString(), '[wa] 通讯录应用状态已同步（确认已保存联系人 / 补全昵称）');
+    return true;
+  } catch (e) {
+    console.warn('[wa] 通讯录应用状态同步失败:', e?.message || e);
+    return false;
+  }
+}
 export function getQr() { return st.qr; }
 export function getSocket() { return sock; }
 
@@ -120,18 +132,14 @@ export async function startWa() {
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
         // 连接后读取协议层保存的 LID→手机号映射，把匿名客户归并到真实号码（不阻塞连接）
         setTimeout(() => { if (alive()) resolveLidContacts(newSock).catch(() => {}); }, 2500);
-        // 重新同步「通讯录」应用状态集合：WhatsApp 会把手机通讯录里保存的联系人姓名推下来（网页版资料卡里的名字），
-        // 同步链路同时会把这些联系人标记为「已保存联系人」，手机已加的联系人不再反复提示添加。
-        // 版本号已保存后只拉增量；每 10 分钟低频增量同步一次，手机上刚加的联系人也能自动同步过来。
-        const syncContactsAppState = (verbose = false) => {
-          if (!alive() || st.state !== 'connected' || typeof newSock.resyncAppState !== 'function') return;
-          newSock.resyncAppState(['critical_unblock_low'], false)
-            .then(() => { if (verbose) console.log(new Date().toISOString(), '[wa] 通讯录应用状态已同步（补全昵称 + 已保存联系人状态）'); })
-            .catch((e) => console.warn('[wa] 通讯录应用状态同步失败:', e?.message || e));
+        // 连接后自动做一次通讯录应用状态增量同步，确认手机通讯录已保存的联系人；之后每 10 分钟低频同步一次
+        const syncContactsAppState = () => {
+          if (!alive()) return;
+          syncContactsNow(false).catch(() => {});
         };
-        setTimeout(() => syncContactsAppState(true), 1200);
+        setTimeout(() => { if (alive()) syncContactsNow(true).catch(() => {}); }, 1200);
         if (contactsResyncTimer) clearInterval(contactsResyncTimer);
-        contactsResyncTimer = setInterval(() => syncContactsAppState(false), Number(process.env.WA_CONTACTS_SYNC_MS || 10 * 60 * 1000));
+        contactsResyncTimer = setInterval(syncContactsAppState, Number(process.env.WA_CONTACTS_SYNC_MS || 10 * 60 * 1000));
         if (contactsResyncTimer.unref) contactsResyncTimer.unref();
         // 低频率用 USync 给「名字还是数字」的客户补 WhatsApp 用户名/昵称（每批最多 25 个，温和限速）
         setTimeout(() => { if (alive()) enrichPlaceholderNames(newSock).catch(() => {}); }, 12000);
