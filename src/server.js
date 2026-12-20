@@ -25,7 +25,6 @@ import { buildQuoteText } from './quotetext.js';
 import { translateDocEnglish } from './docenglish.js';
 import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
-import { runReviewCycle, getReviewStatus } from './review.js';
 
 // 单证输出前准备：把用户填写的中文商品名/公司名/备注/国家等翻成英文（带缓存），并兜底清洗残留中文
 async function englishDocContext(doc) {
@@ -665,28 +664,6 @@ app.get('/api/kb/stats', (c) => {
     kbNotesLen: String(s.kb_notes || '').length,
     playbook: salesPlaybookStats(),
   });
-});
-
-// ---------- 对话存档与 AI 复盘（规则式对话训练） ----------
-app.get('/api/review/status', (c) => c.json(getReviewStatus()));
-
-app.post('/api/review/run', async (c) => {
-  let body = {};
-  try { body = await c.req.json(); } catch {}
-  if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
-  try {
-    const res = await runReviewCycle({
-      collect: body.collect !== false,
-      review: body.review !== false,
-      collectLimit: body.collectLimit,
-      reviewLimit: body.reviewLimit,
-    });
-    return c.json(res);
-  } catch (e) {
-    if (e && e.busy) return c.json({ error: e.message }, 409);
-    console.warn('[review] 复盘失败:', e && e.message);
-    return c.json({ error: `复盘失败：${(e && e.message) || '模型服务暂时不可用'}` }, 502);
-  }
 });
 
 // ---------- 设置 ----------

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=34">
+  <link rel="stylesheet" href="/style.css?v=35">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -338,12 +338,6 @@
         <div class="llm-box">
           <div class="llm-title">知识库（官网产品目录 + FAQ + 你的补充资料）</div>
           <div id="kbStats" class="kb-stats muted">加载中…</div>
-          <div class="review-train">
-            <div class="review-train-head"><b>AI 对话复盘（规则训练）</b><span id="reviewStatus" class="muted sm">读取中…</span></div>
-            <p class="muted sm">按客户会话归档未保存聊天记录 → AI 复盘找出答错、空承诺、乱报价、复读等问题 → 自动写成知识库复盘规则，后续 AI 回复与建议会自动遵守。也可以在对话里对我说暗语「天贸复盘」直接触发线上复盘。</p>
-            <button type="button" id="btnReviewChats" class="btn ghost">一键收集未保存聊天并 AI 复盘</button>
-            <div id="reviewResult" class="review-result muted sm"></div>
-          </div>
           <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="4" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
           <div class="grid3">
             <label>AI 自动跟进<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
@@ -380,6 +374,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=34"></script>
+  <script src="/app.js?v=35"></script>
 </body>
 </html>

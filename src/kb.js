@@ -6,7 +6,46 @@ import { ROOT } from './config.js';
 
 const KB_FILE = path.join(ROOT, 'data', 'kb', 'kb.json');
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
+const INDUSTRY_DIR = path.join(ROOT, 'data', 'kb', 'industry');
 let playbookCache = { mtime: 0, data: null };
+let industryCache = { key: '', mtime: 0, data: null };
+
+function activeIndustryKey() {
+  return String(process.env.WSAI_INDUSTRY || 'bags').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'bags';
+}
+
+/** 行业技能库（箱包/羊绒等可替换）：独立文件 data/kb/industry/<key>.json，不影响通用销售谈判库 */
+export function loadIndustryPlaybook(key = '') {
+  const k = key || activeIndustryKey();
+  const file = (process.env.WSAI_INDUSTRY_FILE && (!key || k === activeIndustryKey()))
+    ? process.env.WSAI_INDUSTRY_FILE
+    : path.join(INDUSTRY_DIR, `${k}.json`);
+  try {
+    const st = fs.statSync(file);
+    if (!industryCache.data || industryCache.key !== k || industryCache.mtime !== st.mtimeMs) {
+      industryCache = { key: k, mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+    }
+    return industryCache.data;
+  } catch {
+    if (!industryCache.data || industryCache.key !== k) {
+      industryCache = { key: k, mtime: 0, data: { industry: k, name: '', glossary: [], dialogue_tips: [], product_card_policy: [], review_rules: [] } };
+    }
+    return industryCache.data;
+  }
+}
+
+export function industryProfileInfo() {
+  const ind = loadIndustryPlaybook();
+  return {
+    key: ind.industry || activeIndustryKey(),
+    name: ind.name || '',
+    version: ind.version || '',
+    updatedAt: ind.updatedAt || '',
+    reviewRules: Array.isArray(ind.review_rules) ? ind.review_rules.length : 0,
+    glossary: Array.isArray(ind.glossary) ? ind.glossary.length : 0,
+    dialogueTips: Array.isArray(ind.dialogue_tips) ? ind.dialogue_tips.length : 0,
+  };
+}
 
 export function loadSalesPlaybook() {
   try {
@@ -33,11 +72,13 @@ export function salesPlaybookStats() {
     'dialogue_principles_v8', 'why_we_ask_v8', 'negotiation_dialogues_v8', 'price_objection_v8',
     'discovery_questions_v8', 'closing_dialogues_v8', 'followup_playbook_v8', 'payment_trust_v8',
     'trade_terms_v8', 'whatsapp_dialogues_v8', 'distributor_brand_v8', 'buyer_psychology_culture_v8',
-    'after_sales_growth_v8', 'ai_tone_guard_v8',
-    'product_cards_v9', 'review_rules',
+    'after_sales_growth_v8', 'ai_tone_guard_v8', 'review_rules',
   ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
+  const ind = loadIndustryPlaybook();
+  const indSections = ['glossary', 'dialogue_tips', 'product_card_policy', 'review_rules'].filter((k) => ind[k] && Object.keys(ind[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
-  return { loaded: !!pb.version, version: pb.version || '', updatedAt: pb.updatedAt || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length, reviewRules: Array.isArray(pb.review_rules) ? pb.review_rules.length : 0 };
+  const industry = industryProfileInfo();
+  return { loaded: !!pb.version, version: pb.version || '', updatedAt: pb.updatedAt || '', title: pb.title || '', sections: sections + indSections, bytes, sources: (pb.sources || []).length + ((ind.sources || []).length ? 1 : 0), reviewRules: Array.isArray(pb.review_rules) ? pb.review_rules.length : 0, industry };
 }
 
 const OBJECTION_TRIGGERS = {
@@ -134,20 +175,31 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     if (repeatV8) out.push(`- 对话原则（反复问/必须换说法）：${pickV8(pb.dialogue_principles_v8, seedV8 + 4)}`);
   }
   if (Array.isArray(pb.ai_tone_guard_v8) && pb.ai_tone_guard_v8.length) out.push(`- 回复红线：${pickV8(pb.ai_tone_guard_v8, 2)}`);
-  // 对话复盘沉淀的规则：永远排在最前面注入，最新复盘规则优先（最多 5 条，避免提示词膨胀）
+  const ind = loadIndustryPlaybook();
+  // 对话复盘沉淀的规则：通用销售/谈判规则与行业规则分开注入，最新复盘规则优先（最多 5 + 3 条，避免提示词膨胀）
   if (Array.isArray(pb.review_rules) && pb.review_rules.length) {
     const rules = pb.review_rules
       .map((x) => (typeof x === 'string' ? x : x && x.rule))
       .map((x) => String(x || '').trim())
       .filter(Boolean)
-      .slice(-5)
+      .slice(-6)
       .reverse();
-    for (const rule of rules) out.push(`- 复盘硬规则（必须遵守）：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
+    for (const rule of rules) out.push(`- 复盘硬规则（通用销售/谈判）：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
+  }
+  if (Array.isArray(ind.review_rules) && ind.review_rules.length) {
+    const irules = ind.review_rules
+      .map((x) => (typeof x === 'string' ? x : x && x.rule))
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .slice(-4)
+      .reverse();
+    for (const rule of irules) out.push(`- ${ind.name || '行业'}复盘规则：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
   }
   if (Array.isArray(pb.whatsapp_dialogues_v8) && pb.whatsapp_dialogues_v8.length) out.push(`- WhatsApp 对话：${pickV8(pb.whatsapp_dialogues_v8, 3)}`);
-  if (Array.isArray(pb.product_cards_v9) && pb.product_cards_v9.length
+  const cardPolicy = Array.isArray(ind.product_card_policy) && ind.product_card_policy.length ? ind.product_card_policy : (Array.isArray(pb.product_cards_v9) ? pb.product_cards_v9 : []);
+  if (cardPolicy.length
       && /cheapest|lowest|budget|affordable|best\s*value|show\s*me|these\s+(?:\w+\s+){0,2}(?:styles?|bags?|handbags?|backpacks?)|photo|picture|image|pitcher|styles?|catalog|款式|图片|照片|最便宜|最低|预算|看看|目录/i.test(hay)) {
-    for (const line of pb.product_cards_v9.slice(0, 3)) out.push(`- 产品卡片与兑现纪律：${line}`);
+    for (const line of cardPolicy.slice(0, 3)) out.push(`- 产品卡片与兑现纪律（${ind.name || '行业'}）：${line}`);
   }
   if (Array.isArray(pb.buyer_psychology_culture_v8) && pb.buyer_psychology_culture_v8.length) out.push(`- 买家心理/文化：${pickV8(pb.buyer_psychology_culture_v8, 5)}`);
   if (asksWhyV8 && Array.isArray(pb.why_we_ask_v8) && pb.why_we_ask_v8.length) {
@@ -339,6 +391,49 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   }
   const waLines = pb.whatsapp || [];
   for (const line of waLines.slice(0, 5)) out.push(`- WhatsApp：${line}`);
+  // 行业技能库只在实际涉及行业词/品类时按需注入少量术语与对话技巧（放在后段，提示词超预算时自动让位给核心销售规则）
+  const gRoutes = [
+    [/waterproof|water.?repellent|防水/i, /waterproof/i],
+    [/leather|pvc|\bpu\b|genuine|真皮|皮革/i, /PU leather/i],
+    [/oxford|polyester|nylon|canvas|fabric|material|面料|材质|牛津|帆布/i, /Oxford/i],
+    [/logo|oem|odm|embroidery|screen print|custom|定制|贴牌|丝印|刺绣/i, /logo 工艺/i],
+    [/sample|打样|样品/i, /sample =/i],
+    [/\bmoq\b|minimum\s*order|起订/i, /MOQ =/i],
+    [/packing|carton|cbm|packaging|包装|装箱|箱规/i, /packing =/i],
+    [/inspection|\baql\b|\bqc\b|验货|质检/i, /inspection =/i],
+    [/\bfob\b|\bcif\b|\bddp\b|\bdap\b|\bexw\b|trade\s*terms?|贸易术语/i, /trade terms/i],
+    [/backpack|handbag|tote|crossbody|luggage|suitcase|wallet|\bbags?\b|背包|女包|箱包/i, /backpack =/i],
+  ];
+  const gList = Array.isArray(ind.glossary) ? ind.glossary : [];
+  if (gList.length) {
+    for (const [hayRe, itemRe] of gRoutes) {
+      if (!hayRe.test(hay)) continue;
+      const line = gList.find((x) => itemRe.test(x));
+      if (line) { out.push(`- ${ind.name || '行业'}术语/知识：${line}`); break; }
+    }
+  }
+  const tRoutes = [
+    [/photo|picture|image|pitcher|show\s*me|these\s+(?:\w+\s+){0,2}(?:styles?|bags?|handbags?|backpacks?)|产品图|图片|照片/i, /picture|cheapest\/lowest/i],
+    [/cheapest|lowest|discount|too\s*high|expensive|price|价格|便宜|折扣|贵/i, /压价/i],
+    [/good\s*quality|high\s*quality|premium|质量|品质/i, /good quality/i],
+    [/leather|真皮|皮革/i, /leather/i],
+    [/waterproof|防水/i, /waterproof/i],
+    [/logo|oem|odm|定制|贴牌/i, /logo\/OEM/i],
+    [/sample|打样|样品/i, /样品/i],
+    [/\bmoq\b|minimum\s*order|起订/i, /MOQ/i],
+    [/packing|carton|packaging|包装|装箱/i, /包装\/装箱/i],
+    [/catalog|best\s*sellers?|目录|热卖/i, /catalog/i],
+    [/follow.?up|no\s*reply|still\s*interested|跟进|没回/i, /跟进/i],
+    [/reference\s*(?:photo|picture|image)|参考图/i, /参考图/i],
+  ];
+  const tList = Array.isArray(ind.dialogue_tips) ? ind.dialogue_tips : [];
+  if (tList.length) {
+    for (const [hayRe, itemRe] of tRoutes) {
+      if (!hayRe.test(hay)) continue;
+      const line = tList.find((x) => itemRe.test(x));
+      if (line) { out.push(`- ${ind.name || '行业'}对话技巧：${line}`); break; }
+    }
+  }
   // 样品优先：客户提样品且没直接问 MOQ 时，剔除上下文里其他 MOQ/起订量表述，避免模型被带偏去说起订量
   let rawLines = out.join('\n').split('\n');
   if (sampleMentioned && !asksMoqExplicit) rawLines = rawLines.filter((l) => !/MOQ|minimum\s*order|起订/i.test(l) || /样品|sample/i.test(l));

@@ -1,4 +1,4 @@
-// v0.7.27 专项回归：产品卡片/空承诺/图片请求修复 + 知识库 v9 + 对话归档/AI 复盘/规则回灌 + 设置页 UI 静态检查
+// v0.7.28 专项回归：MainAgent 亲自复盘（去站内 LLM/去设置页按钮）+ 通用销售库/箱包行业库分离 + 产品卡片/承诺修复回归
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,16 +6,25 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const qaData = fs.mkdtempSync(path.join(os.tmpdir(), 'wsai-qa727-'));
+const qaData = fs.mkdtempSync(path.join(os.tmpdir(), 'wsai-qa728-'));
 process.env.DATA_DIR = qaData;
 const tmpPb = path.join(qaData, 'sales_playbook.json');
+const tmpInd = path.join(qaData, 'bags.json');
 fs.copyFileSync(path.join(ROOT, 'data', 'kb', 'sales_playbook.json'), tmpPb);
+fs.copyFileSync(path.join(ROOT, 'data', 'kb', 'industry', 'bags.json'), tmpInd);
 process.env.WSAI_PLAYBOOK_FILE = tmpPb;
+process.env.WSAI_INDUSTRY_FILE = tmpInd;
+process.env.WSAI_INDUSTRY = 'bags';
 
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const modUrl = (rel) => pathToFileURL(path.join(ROOT, rel)).href;
 const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'assertion failed'); };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const bjMinuteRe = /^2026-\d{2}-\d{2} \d{2}:\d{2}$/;
+const minuteNow = () => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const g = (t) => parts.find((p) => p.type === t)?.value || '';
+  return `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`;
+};
 
 const [screen, db, kb, review] = await Promise.all([
   import(modUrl('src/screen.js')), import(modUrl('src/db.js')),
@@ -37,7 +46,7 @@ const PRODUCTS = [
 const checks = [];
 const add = (name, fn) => checks.push({ name, fn });
 
-add('语法与静态资源：全部 JS --check，index 静态资源同版本 v34', () => {
+add('语法与静态资源：全部 JS --check；静态资源 v35；去除站内复盘按钮/路由/LLM 依赖', () => {
   const files = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f));
   files.push(path.join('public', 'app.js'));
   for (const f of fs.readdirSync(path.join(ROOT, 'scripts')).filter((x) => x.endsWith('.mjs'))) files.push(path.join('scripts', f));
@@ -48,7 +57,22 @@ add('语法与静态资源：全部 JS --check，index 静态资源同版本 v34
   const html = read('public/index.html');
   const jsV = (html.match(/\/app\.js\?v=(\d+)/) || [])[1];
   const cssV = (html.match(/\/style\.css\?v=(\d+)/) || [])[1];
-  assert(jsV && cssV && jsV === cssV && Number(jsV) >= 34, `静态资源版本异常 js=${jsV} css=${cssV}`);
+  assert(jsV && cssV && jsV === cssV && Number(jsV) >= 35, `静态资源版本异常 js=${jsV} css=${cssV}`);
+  for (const id of ['reviewStatus', 'btnReviewChats', 'reviewResult']) assert(!html.includes(`id="${id}"`), `设置页不应再有 ${id}`);
+  assert(!html.includes('一键收集未保存聊天'), '设置页不应再有一键复盘按钮');
+  const app = read('public/app.js');
+  assert(!app.includes('/api/review/') && !app.includes('refreshReviewStatus') && !app.includes('btnReviewChats'), '前端仍残留复盘接口/按钮逻辑');
+  assert(app.includes('通用复盘规则') && app.includes('行业技能库') && app.includes('行业复盘规则'), '设置页未展示通用库/行业库统计');
+  const css = read('public/style.css');
+  assert(!css.includes('.review-train') && !css.includes('.review-result'), '样式仍残留复盘按钮样式');
+  const serverSrc = read('src/server.js');
+  assert(!serverSrc.includes('/api/review/') && !serverSrc.includes('runReviewCycle') && !serverSrc.includes('getReviewStatus'), '服务端仍残留复盘接口或旧 import');
+  const reviewSrc = read('src/review.js');
+  assert(!reviewSrc.includes("from './llm.js'") && !reviewSrc.includes('runReviewCycle') && !reviewSrc.includes('callReviewModel'), 'review.js 仍依赖站内 LLM/旧复盘函数');
+  assert(reviewSrc.includes('scope') && reviewSrc.includes('industry_rules') && reviewSrc.includes('WSAI_INDUSTRY'), 'review.js 未实现通用/行业规则分库');
+  const cli = read('scripts/review-chats.mjs');
+  for (const flag of ['--status', '--collect-only', '--list-pending', '--apply-review', '--clean-rules', '--purge-rules', '--limit']) assert(cli.includes(flag), `CLI 缺少 ${flag}`);
+  assert(!cli.includes('runReviewCycle'), 'CLI 仍调用旧站内模型复盘');
 });
 
 add('产品策略：Malick “Pitcher and price” 已知女包+50 触发发图；泛泛 catalog 不触发', () => {
@@ -81,20 +105,29 @@ add('链接错位回归：剥离 /p/ 产品链接后产品名不能配无关中�
   assert(out.length === 1 && !/\/p\//.test(out[0].t) && !/orientcarry|分类|产品总目录/.test(out[0].zh || ''), `剥离产品链接后中文译文仍错位: ${JSON.stringify(out)}`);
 });
 
-add('知识库 v9：product_cards_v9 注入 + review_rules 优先注入 + 更新时间精确到分钟', () => {
+add('知识库分库：通用销售库 sales_playbook.json 与箱包行业库 industry/bags.json 独立；术语/对话技巧/产品卡片按需注入', () => {
   const pb = JSON.parse(fs.readFileSync(tmpPb, 'utf8'));
+  const bags = JSON.parse(fs.readFileSync(tmpInd, 'utf8'));
   assert(/^2026-12-21-v9$/.test(pb.version), `version=${pb.version}`);
-  assert(/^2026-12-21 \d{2}:\d{2}$/.test(pb.updatedAt), `updatedAt=${pb.updatedAt}`);
-  assert(Array.isArray(pb.product_cards_v9) && pb.product_cards_v9.length >= 4, 'product_cards_v9 缺失');
+  assert(bjMinuteRe.test(pb.updatedAt), `updatedAt=${pb.updatedAt}`);
+  assert(pb.scope === 'general-sales-negotiation', '通用库缺少 scope 标识');
+  assert(!Array.isArray(pb.product_cards_v9), '通用库不应再混放箱包专属产品卡片规则');
+  assert(bags.industry === 'bags' && bags.name === '箱包' && bjMinuteRe.test(bags.updatedAt), '箱包行业库元信息异常');
+  assert(Array.isArray(bags.glossary) && bags.glossary.length >= 12, '箱包术语不足');
+  assert(Array.isArray(bags.dialogue_tips) && bags.dialogue_tips.length >= 10, '箱包对话技巧不足');
+  assert(Array.isArray(bags.product_card_policy) && bags.product_card_policy.length >= 4, '行业产品卡片纪律缺失');
   const st = kb.salesPlaybookStats();
-  assert(st.reviewRules === 0 && st.sections >= 49, JSON.stringify(st));
+  assert(st.reviewRules === 0 && st.sections >= 49 && st.industry && st.industry.name === '箱包', JSON.stringify(st));
   const cardCtx = kb.buildSalesPlaybookContext('Cheapest handbags 50 pcs, show me photo', { product: 'handbags', qty_num: 50 }, 'contacted');
-  assert(cardCtx.includes('产品卡片与兑现纪律：') && cardCtx.length <= 5600, '产品卡片规则未注入或超长');
+  assert(cardCtx.includes('产品卡片与兑现纪律（箱包）：') && cardCtx.length <= 5600, '箱包产品卡片规则未注入或超长');
   const normalCtx = kb.buildSalesPlaybookContext('hello, how are you', {}, 'new');
   assert(!normalCtx.includes('产品卡片与兑现纪律：'), '普通寒暄不应注入产品卡片规则');
+  const matCtx = kb.buildSalesPlaybookContext('Need waterproof PU leather bag with custom logo', { product: 'handbags' }, 'contacted');
+  assert(/箱包术语\/知识：/.test(matCtx) && /箱包对话技巧：/.test(matCtx), '涉及行业词时未注入箱包术语/对话技巧');
+  assert(matCtx.length <= 5600, `上下文超长 ${matCtx.length}`);
 });
 
-add('对话归档 + AI 复盘 + 规则回灌（假 LLM 隔离 E2E）：按会话保存、去重、幂等、新消息重新复盘、并发保护', async () => {
+add('归档收集 + MainAgent 规则导入：通用/行业分开落盘、清洗越权规则、去重、幂等、上下文注入', async () => {
   const jid = '923006905961@s.whatsapp.net';
   db.touchContact(jid, 'Malick Nasir');
   db.addMessage({ id: 'm1', jid, dir: 'in', sender: 'customer', type: 'text', text: 'Handbags 50 bags price, cheapest one', translated: '女包50个价格，最便宜的', ts: Date.now() - 60000 });
@@ -103,108 +136,103 @@ add('对话归档 + AI 复盘 + 规则回灌（假 LLM 隔离 E2E）：按会话
   const st0 = review.getReviewStatus();
   assert(st0.pendingChats === 1 && st0.pendingReviews === 0 && st0.archivedChats === 0, JSON.stringify(st0));
 
-  let calls = 0;
-  const fakeLlm = async (msgs, opts) => {
-    calls++;
-    assert(opts && opts.jsonMode === true && opts.timeoutMs === 32000, '复盘 LLM 参数异常');
-    assert(msgs[0].content.includes('空口承诺') && msgs[1].content.includes('Malick Nasir'), '复盘提示词缺少质检点或聊天记录');
-    return JSON.stringify({
-      reviews: [{
-        jid, customer: 'Malick Nasir', score: 52, summary: '空口承诺没发图，MOQ 说教',
-        issues: [
-          { type: 'empty_promise', severity: 'high', excerpt: 'Here you go 👍', why: '说了 Here you go 但没有给链接或产品图', rule: '客户接受款式推荐后必须真实发送1~2张产品图卡片，不能只回 Here you go 或产品标题。' },
-          { type: 'empty_promise', severity: 'medium', excerpt: 'Here you go 👍', why: '重复问题', rule: '客户接受款式推荐后必须真实发送1~2张产品图卡片，不能只回 Here you go 或产品标题！' },
-        ],
-      }],
-      global_rules: ['任何承诺发图或发链接都必须真实兑现，否则改成先问品类和数量。'],
-    });
-  };
-  const r1 = await review.runReviewCycle({ llmFn: fakeLlm });
-  assert(r1.ok && r1.collected === 1 && r1.reviewed === 1 && r1.rulesAdded === 2, `首次复盘结果异常: ${JSON.stringify(r1)}`);
-  assert(calls === 1 && r1.reviews.length === 1 && r1.reviews[0].issues.length === 2, '复盘结果解析异常');
-  assert(db.getArchive(jid)?.review_status === 'reviewed' && db.getArchive(jid).ai_issue_count === 2 && db.getArchive(jid).rules_added === 1, `归档状态未标记已复盘: ${JSON.stringify(db.getArchive(jid))}`);
+  const c1 = review.collectUnsavedChats({ limit: 200 });
+  assert(c1.collected === 1 && c1.remainingAfterCollect === 0, `归档失败: ${JSON.stringify(c1)}`);
   const archiveFile = path.join(qaData, 'chat_archive', fs.readdirSync(path.join(qaData, 'chat_archive'))[0]);
   assert(fs.existsSync(archiveFile), '按会话归档 JSON 文件未生成');
   const archDoc = JSON.parse(fs.readFileSync(archiveFile, 'utf8'));
   assert(archDoc.messages.length === 3 && archDoc.messages[0].id === 'm1', '归档文件内容不完整');
+  assert(db.getArchive(jid)?.review_status === 'pending', '新归档应为待复盘');
+  assert(review.collectUnsavedChats({ limit: 200 }).collected === 0, '无新消息时不应重复收集');
+  const pending = review.getPendingReviewTranscripts({ limit: 5 });
+  assert(pending.length === 1 && pending[0].customer === 'Malick Nasir' && pending[0].transcript.includes('Pitcher and price ?'), '待复盘会话文本异常');
+
+  // sanitizer 单元断言
+  assert(review.sanitizeRuleForKb('客户要报价时先给价格区间并标注币种') === '', '应拒绝价格区间规则');
+  assert(review.sanitizeRuleForKb('报价直接按 FOB 报价并写 USD') === '', '应拒绝 FOB 报价规则');
+  assert(review.sanitizeRuleForKb('收定金 deposit 后安排生产') === '', '应拒绝定金规则');
+  assert(review.sanitizeRuleForKb('每个品类各发 1~3 张卡片') === '', '应拒绝每品类各发/1~3卡规则');
+  const cleaned = review.sanitizeRuleForKb('客户问款式时发 1~3 张产品卡片并确认数量');
+  assert(cleaned.includes('1~2') && cleaned.includes('产品卡片'), `卡片数量未压缩: ${cleaned}`);
+
+  const payload = {
+    reviews: [{
+      jid, customer: 'Malick Nasir', score: 55, summary: '空口承诺没发图；箱包材质确认不足',
+      issues: [
+        { type: 'empty_promise', severity: 'high', excerpt: 'Here you go 👍', why: '说了 Here you go 但没有给链接或产品图', rule: '客户接受款式推荐后必须真实发送 1~2 张产品图卡片，不能只回 Here you go 或产品标题。' },
+        { type: 'empty_promise', severity: 'medium', excerpt: 'Here you go 👍', why: '重复问题', rule: '客户接受款式推荐后必须真实发送 1~2 张产品图卡片，不能只回 Here you go 或产品标题。' },
+        { type: 'industry_term', severity: 'high', excerpt: 'Pitcher and price ?', why: '客户拼写 Pitcher=Picture，需先发真实产品图再确认数量与目的港', scope: 'industry', rule: '客户说 Pitcher/picture/photo 并问价时，先发 1~2 张真实产品图或卡片，再问数量与目的港，不空口承诺。' },
+        { type: 'bad_policy', severity: 'high', excerpt: '', why: '与公司红线冲突', rule: '客户要报价时先给价格区间并标注 FOB 报价。' },
+      ],
+    }],
+    general_rules: [
+      '任何承诺发图或发链接都必须真实兑现，否则改成先问品类和数量。',
+      '发图后要用一句话确认数量和贸易术语，推动进入报价。',
+      '发图后要用一句话确认数量和贸易术语，推动进入报价。',
+    ],
+    industry_rules: [
+      '客户说 waterproof 时先确认是防泼水还是防雨，并确认面料涂层或防水拉链工艺，不笼统承诺完全防水。',
+      '客户说 leather 时先确认 PU leather 还是 genuine leather，并说明质感与预算差异。',
+      '客户说 leather 时先确认 PU leather 还是 genuine leather，并说明质感与预算差异。',
+      '收定金后才安排打样。',
+      '每个品类各发 3 张卡片。',
+    ],
+  };
+  const r1 = review.applyAgentReview(payload, { reviewer: 'MainAgent' });
+  assert(r1.ok && r1.reviewed === 1, `首次导入失败: ${JSON.stringify(r1)}`);
+  assert(r1.generalRulesAdded === 3, `通用规则数应为3，实际 ${r1.generalRulesAdded}`);
+  assert(r1.industryRulesAdded === 3, `行业规则数应为3，实际 ${r1.industryRulesAdded}`);
+  assert(r1.rulesAdded === 6 && r1.skippedRules.length >= 4, `新增/跳过数量异常: added=${r1.rulesAdded} skipped=${r1.skippedRules.length}`);
+  assert(db.getArchive(jid)?.review_status === 'reviewed' && db.getArchive(jid).ai_issue_count === 3, `归档状态未标记已复盘: ${JSON.stringify(db.getArchive(jid))}`);
+
+  const pb1 = JSON.parse(fs.readFileSync(tmpPb, 'utf8'));
+  const ind1 = JSON.parse(fs.readFileSync(tmpInd, 'utf8'));
+  assert(pb1.review_rules.length === 3 && pb1.review_rules.every((x) => x.scope === 'general' && x.source === 'main_agent_review' && x.reviewer === 'MainAgent'), '通用库规则落盘异常');
+  assert(ind1.review_rules.length === 3 && ind1.review_rules.every((x) => x.scope === 'industry' && x.industry === 'bags'), '行业库规则落盘异常');
+  assert(!JSON.stringify(pb1.review_rules).includes('waterproof'), '行业规则不应写入通用库');
+  assert(!JSON.stringify(ind1.review_rules).includes('任何承诺发图'), '通用规则不应写入行业库');
+  assert(bjMinuteRe.test(pb1.updatedAt) && bjMinuteRe.test(ind1.updatedAt), `更新时间需精确到分钟: ${pb1.updatedAt} / ${ind1.updatedAt}`);
+  assert(pb1.reviewStats.generalRules === 3 && pb1.reviewStats.industryRules === 3 && pb1.reviewStats.totalRules === 6, 'reviewStats 计数异常');
+  assert(pb1.sources.some((s) => s.includes('MainAgent 复盘 1 个会话') && s.includes('sales_playbook.json') && s.includes('industry/bags.json')), 'sources 未记录分库复盘来源');
   const reportDir = path.join(qaData, 'kb', 'reviews');
   assert(fs.readdirSync(reportDir).some((f) => f.endsWith('.json')), '复盘报告文件未生成');
-  const pb1 = JSON.parse(fs.readFileSync(tmpPb, 'utf8'));
-  assert(pb1.review_rules.length === 2 && /^2026-12-21 \d{2}:\d{2}$/.test(pb1.updatedAt), `规则未写入知识库或更新时间异常: ${JSON.stringify(pb1.reviewStats)}`);
-  assert(pb1.review_rules[0].rule.includes('产品图卡片') && pb1.review_rules[1].type === 'global', '规则内容/类型异常');
-  assert(pb1.sources.some((s) => s.includes('对话复盘 2026-12-21')), 'sources 未记录复盘来源');
+  const st1 = review.getReviewStatus();
+  assert(st1.pendingReviews === 0 && st1.reviewedChats === 1 && st1.totalReviewRules === 6 && st1.generalReviewRules === 3 && st1.industryReviewRules === 3, JSON.stringify(st1));
 
-  // 知识库上下文能读到复盘规则（强制刷新 mtime 避免文件系统同毫秒缓存）
+  // 刷新 mtime 让缓存重新读取，验证两类规则都注入 AI 上下文
   const future = new Date(Date.now() + 2000);
   fs.utimesSync(tmpPb, future, future);
-  const ctx = kb.buildSalesPlaybookContext('show me the cheapest handbags', { product: 'handbags', qty_num: 50 }, 'contacted');
-  assert(ctx.includes('复盘硬规则（必须遵守）：') && ctx.includes('产品图卡片'), '复盘规则未注入 AI 上下文');
-  const st1 = review.getReviewStatus();
-  assert(st1.pendingReviews === 0 && st1.reviewedChats === 1 && st1.totalReviewRules === 2, JSON.stringify(st1));
+  fs.utimesSync(tmpInd, future, future);
+  const ctx = kb.buildSalesPlaybookContext('Need waterproof PU leather bag, show me photos, 50 pcs price', { product: 'handbags', qty_num: 50 }, 'contacted');
+  assert(ctx.includes('复盘硬规则（通用销售/谈判）：') && ctx.includes('任何承诺发图或发链接都必须真实兑现'), `通用复盘规则未注入 AI 上下文 len=${ctx.length} label=${ctx.includes('复盘硬规则（通用销售/谈判）：')}`);
+  assert(ctx.includes('箱包复盘规则：') && ctx.includes('客户说 waterproof 时先确认'), '箱包复盘规则未注入 AI 上下文');
 
-  // 幂等：无新消息时再跑不调用模型、不重复收集/复盘
-  const r2 = await review.runReviewCycle({ llmFn: fakeLlm });
-  assert(r2.collected === 0 && r2.reviewed === 0 && r2.rulesAdded === 0 && calls === 1, `重复运行不幂等: ${JSON.stringify(r2)}`);
+  // 幂等：相同内容再次导入不重复加规则
+  const r2 = review.applyAgentReview(payload, { reviewer: 'MainAgent' });
+  assert(r2.generalRulesAdded === 0 && r2.industryRulesAdded === 0 && r2.rulesAdded === 0, `重复导入未去重: ${JSON.stringify(r2)}`);
+  assert(JSON.parse(fs.readFileSync(tmpPb, 'utf8')).review_rules.length === 3 && JSON.parse(fs.readFileSync(tmpInd, 'utf8')).review_rules.length === 3, '幂等后规则数变化');
 
-  // 新消息 → 重新归档 → 重新复盘；相似规则去重，仅新增新规则
+  // 新消息 → 重新归档为 pending
   db.addMessage({ id: 'm4', jid, dir: 'in', sender: 'customer', type: 'text', text: 'Send picture please', translated: '请发图片', ts: Date.now() });
-  const fakeLlm2 = async () => JSON.stringify({
-    reviews: [{ jid, customer: 'Malick Nasir', score: 70, summary: '仍然只承诺不兑现', issues: [
-      { type: 'empty_promise', severity: 'high', excerpt: 'Here you go 👍', why: '旧问题重复', rule: '客户接受款式推荐后必须真实发送1~2张产品图卡片，不能只回 Here you go 或产品标题。' },
-      { type: 'sales', severity: 'medium', excerpt: 'Send picture please', why: '没有推进价格确认', rule: '发图后要用一句话问客户目标数量和贸易术语，推动进入报价。' },
-    ] }], global_rules: [] });
-  const r3 = await review.runReviewCycle({ llmFn: fakeLlm2 });
-  assert(r3.collected === 1 && r3.reviewed === 1 && r3.rulesAdded === 1, `新消息复盘/去重异常: ${JSON.stringify(r3)}`);
-  const pb2 = JSON.parse(fs.readFileSync(tmpPb, 'utf8'));
-  assert(pb2.review_rules.length === 3, `去重后规则数应为3，实际 ${pb2.review_rules.length}`);
-  assert(pb2.reviewStats.totalRuns === 2 && pb2.reviewStats.lastRulesAdded === 1, 'reviewStats 计数异常');
+  const c2 = review.collectUnsavedChats({ limit: 200 });
+  assert(c2.collected === 1 && db.getArchive(jid)?.review_status === 'pending', '新消息后未重新进入待复盘');
+  const pending2 = review.getPendingReviewTranscripts({ limit: 5 });
+  assert(pending2.length === 1 && pending2[0].transcript.includes('Send picture please'), '新消息未进入待复盘文本');
 
-  // 并发保护：一个复盘进行中第二个直接 busy 失败，避免重复调模型
-  db.addMessage({ id: 'm5', jid, dir: 'in', sender: 'customer', type: 'text', text: 'price?', translated: '价格?', ts: Date.now() + 100 });
-  const slowLlm = async () => { await sleep(120); return JSON.stringify({ reviews: [], global_rules: [] }); };
-  const p1 = review.runReviewCycle({ llmFn: slowLlm });
-  await sleep(15);
-  let busyErr = null;
-  try { await review.runReviewCycle({ llmFn: slowLlm }); } catch (e) { busyErr = e; }
-  assert(busyErr && busyErr.busy, '并发复盘未被拦截');
-  const r4 = await p1;
-  assert(r4.ok, '首个并发复盘失败');
-});
+  // 清洗：非破坏模式保留合法规则；全清模式两库同时清空
+  const cleanKeep = review.cleanReviewRules({ all: false, reviewer: 'MainAgent' });
+  assert(cleanKeep.removed === 0 && cleanKeep.generalReviewRules === 3 && cleanKeep.industryReviewRules === 3, `非破坏清洗异常: ${JSON.stringify(cleanKeep)}`);
+  const cleanAll = review.cleanReviewRules({ all: true, reviewer: 'MainAgent' });
+  assert(cleanAll.removed === 6 && cleanAll.generalReviewRules === 0 && cleanAll.industryReviewRules === 0, `全清异常: ${JSON.stringify(cleanAll)}`);
+  assert(JSON.parse(fs.readFileSync(tmpPb, 'utf8')).review_rules.length === 0 && JSON.parse(fs.readFileSync(tmpInd, 'utf8')).review_rules.length === 0, '全清后两库仍残留规则');
+  const st2 = review.getReviewStatus();
+  assert(st2.pendingReviews === 1 && st2.totalReviewRules === 0, JSON.stringify(st2));
 
-add('LLM 输出非法 JSON 时自动纠正重试一次；仍失败不破坏归档 pending 状态', async () => {
-  const jid = '923006905962@s.whatsapp.net';
-  db.touchContact(jid, 'Retry Buyer');
-  db.addMessage({ id: 'r1', jid, dir: 'in', sender: 'customer', type: 'text', text: 'Need 100 bags price', translated: '要100个包价格', ts: Date.now() });
-  db.addMessage({ id: 'r2', jid, dir: 'out', sender: 'ai', type: 'text', text: 'Here you go', ts: Date.now() + 1 });
-  let n = 0;
-  const retryLlm = async () => { n++; return n === 1 ? 'not json at all' : JSON.stringify({ reviews: [{ jid, customer: 'Retry Buyer', score: 60, summary: '空承诺', issues: [{ type: 'empty_promise', severity: 'high', excerpt: 'Here you go', why: '没有兑现', rule: '说 Here you go 时必须同时附带真实目录或产品链接。' }] }], global_rules: [] }); };
-  const r = await review.runReviewCycle({ llmFn: retryLlm });
-  assert(n === 2 && r.rulesAdded === 1 && r.reviewed === 1, `JSON 纠错重试异常: calls=${n} ${JSON.stringify(r)}`);
-  db.addMessage({ id: 'r3', jid, dir: 'in', sender: 'customer', type: 'text', text: 'hello?', ts: Date.now() + 2 });
-  let m = 0;
-  const failLlm = async () => { m++; return 'still bad'; };
-  let failErr = null;
-  try { await review.runReviewCycle({ llmFn: failLlm }); } catch (e) { failErr = e; }
-  assert(failErr && m === 2, '非法 JSON 两次失败应抛错且只尝试2次');
-  assert(db.getArchive(jid)?.review_status === 'pending', '复盘失败不应把归档标成已复盘');
-  const st = review.getReviewStatus();
-  assert(st.pendingReviews === 1 && !st.busy, `失败后状态异常: ${JSON.stringify(st)}`);
-});
-
-add('设置页 UI 静态检查：复盘按钮/状态/结果区/暗语说明/缓存版本', () => {
-  const html = read('public/index.html');
-  for (const id of ['reviewStatus', 'btnReviewChats', 'reviewResult']) assert(html.includes(`id="${id}"`), `设置页缺少 ${id}`);
-  assert(html.includes('天贸复盘') && html.includes('AI 对话复盘（规则训练）') && html.includes('一键收集未保存聊天并 AI 复盘'), '设置页复盘说明不完整');
-  assert(html.includes('/style.css?v=34') && html.includes('/app.js?v=34'), '静态资源版本未升级到 v34');
-  const app = read('public/app.js');
-  assert(app.includes("api('/api/review/run'") && app.includes("api('/api/review/status'") && app.includes('refreshKbStats()') && app.includes('refreshReviewStatus()'), '前端未接入复盘接口');
-  assert(app.includes('reviewRefresh') === false && app.includes('复盘规则 ${pb.reviewRules || 0} 条'), '知识库统计未显示复盘规则数');
-  const css = read('public/style.css');
-  assert(css.includes('.review-train') && css.includes('@media (max-width:480px)'), '复盘设置区缺少响应式样式');
-  const serverSrc = read('src/server.js');
-  assert(serverSrc.includes("app.get('/api/review/status'") && serverSrc.includes("app.post('/api/review/run'") && serverSrc.includes('e.busy'), '服务端复盘接口缺失');
-  const cli = read('scripts/review-chats.mjs');
-  assert(cli.includes('runReviewCycle') && cli.includes('--collect-only') && cli.includes('--limit'), '复盘命令行脚本不完整');
+  // CLI --status 冒烟（继承临时 DATA_DIR/行业库环境）
+  const cliRun = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'review-chats.mjs'), '--status'], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, DATA_DIR: qaData, WSAI_PLAYBOOK_FILE: tmpPb, WSAI_INDUSTRY_FILE: tmpInd, WSAI_INDUSTRY: 'bags' } });
+  assert(cliRun.status === 0, `CLI --status 失败: ${cliRun.stderr}`);
+  const cliJson = JSON.parse(cliRun.stdout);
+  assert(cliJson.reviewer === 'MainAgent' && cliJson.pendingReviews === 1 && cliJson.totalReviewRules === 0, `CLI 输出异常: ${cliRun.stdout.slice(0, 300)}`);
 });
 
 async function main() {
@@ -223,7 +251,7 @@ async function main() {
   }
   const outDir = path.join(ROOT, 'logs');
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, 'qa-v0.7.27.json'), JSON.stringify({ version: '0.7.27', at: new Date().toISOString(), checks: results.length, passed: results.filter((r) => r.ok).length, allPass: true, results }, null, 2));
+  fs.writeFileSync(path.join(outDir, 'qa-v0.7.28.json'), JSON.stringify({ version: '0.7.28', at: new Date().toISOString(), checks: results.length, passed: results.filter((r) => r.ok).length, allPass: true, results }, null, 2));
   console.log(`QA_RESULT checks=${results.length} passed=${results.length} allPass=true`);
   try { fs.rmSync(qaData, { recursive: true, force: true }); } catch {}
   process.exit(0);

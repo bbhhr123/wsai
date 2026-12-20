@@ -1,19 +1,27 @@
-// 对话存档 + AI 复盘 + 经验回灌知识库（规则式“对话训练”，不改模型权重）
-// 流程：收集未保存聊天 → 按客户会话归档（SQLite + data/chat_archive/*.json）→ AI 复盘找问题 → 新规则写入 sales_playbook.json 的 review_rules → 后续 AI 回复/建议自动遵守
+// 对话存档 + 复盘规则入库（由 MainAgent 亲自复盘，不调用任何站内 LLM / GLM）
+// 流程：命令行收集未保存聊天 → 按客户会话归档（SQLite + data/chat_archive/*.json）
+//      → MainAgent 读取记录并分析 → 用 --apply-review 导入规则 → 写入 sales_playbook.json 的 review_rules → 后续回复优先遵守
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, ROOT } from './config.js';
 import * as db from './db.js';
-import { chat, extractJson } from './llm.js';
 
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
 const ARCHIVE_DIR = path.join(DATA_DIR, 'chat_archive');
 const REVIEW_DIR = path.join(DATA_DIR, 'kb', 'reviews');
 const MAX_REVIEW_RULES = 120;
+const MAX_INDUSTRY_REVIEW_RULES = 120;
 
-let reviewBusy = false;
+function activeIndustryKey() {
+  return String(process.env.WSAI_INDUSTRY || 'bags').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'bags';
+}
 
-export function isReviewBusy() { return reviewBusy; }
+/** 行业技能库文件：与通用销售库 sales_playbook.json 分开保存，换行业只替换行业文件 */
+export function industryPlaybookFile(key = '') {
+  const k = key || activeIndustryKey();
+  if (process.env.WSAI_INDUSTRY_FILE && (!key || k === activeIndustryKey())) return process.env.WSAI_INDUSTRY_FILE;
+  return path.join(ROOT, 'data', 'kb', 'industry', `${k}.json`);
+}
 
 function bjMinute(ts = Date.now()) {
   try {
@@ -61,6 +69,37 @@ function savePlaybookRaw(pb) {
   fs.writeFileSync(tmp, JSON.stringify(pb, null, 2), 'utf8');
   try { fs.renameSync(tmp, PLAYBOOK_FILE); }
   catch { fs.writeFileSync(PLAYBOOK_FILE, JSON.stringify(pb, null, 2), 'utf8'); try { fs.unlinkSync(tmp); } catch {} }
+}
+
+function loadIndustryRaw() {
+  const file = industryPlaybookFile();
+  try {
+    const obj = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!obj || typeof obj !== 'object') throw new Error('bad industry file');
+    if (!Array.isArray(obj.review_rules)) obj.review_rules = [];
+    return obj;
+  } catch {
+    const k = activeIndustryKey();
+    return {
+      industry: k,
+      name: k === 'bags' ? '箱包' : k,
+      version: '',
+      updatedAt: '',
+      glossary: [],
+      dialogue_tips: [],
+      product_card_policy: [],
+      review_rules: [],
+    };
+  }
+}
+
+function saveIndustryRaw(ind) {
+  const file = industryPlaybookFile();
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch {}
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(ind, null, 2), 'utf8');
+  try { fs.renameSync(tmp, file); }
+  catch { fs.writeFileSync(file, JSON.stringify(ind, null, 2), 'utf8'); try { fs.unlinkSync(tmp); } catch {} }
 }
 
 function normalizeTranscript(m) {
@@ -125,14 +164,15 @@ export function collectUnsavedChats({ limit = 200 } = {}) {
   return { collected: saved.length, saved, hasMoreUnsaved: pending.length > cap, remainingAfterCollect: db.listUnsavedChats(500).length };
 }
 
-function formatTranscript(transcriptJson, maxChars = 3600) {
+/** 把归档聊天记录格式化成 MainAgent 可读的文本（给 --list-pending 用） */
+export function formatTranscript(transcriptJson, maxChars = 4200) {
   let arr = [];
-  try { arr = JSON.parse(transcriptJson); } catch {}
+  try { arr = typeof transcriptJson === 'string' ? JSON.parse(transcriptJson) : transcriptJson; } catch {}
   if (!Array.isArray(arr)) return '';
   const lines = [];
   for (const m of arr) {
     if (!m) continue;
-    const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 320);
+    const t = String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 340);
     const tr = String(m.translated || '').replace(/\s+/g, ' ').trim().slice(0, 180);
     if (!t && !m.media && m.type === 'text') continue;
     const label = m.sender === 'ai' ? 'AI销售' : m.sender === 'human' ? '人工' : m.dir === 'in' ? '客户' : (m.sender === 'sys' ? '系统' : '外发');
@@ -141,7 +181,6 @@ function formatTranscript(transcriptJson, maxChars = 3600) {
     if (tr && tr !== t && (m.sender === 'ai' || m.sender === 'human' || m.dir === 'in')) line += ` （译文：${tr}）`;
     lines.push(line);
   }
-  // 从最近消息往前取，保证不超字符上限（保留上下文尾部）
   const kept = [];
   let len = 0;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -154,52 +193,53 @@ function formatTranscript(transcriptJson, maxChars = 3600) {
   return kept.join('\n');
 }
 
-const REVIEW_SYSTEM = `你是一名资深外贸销售总监 + AI 客服质检员。你要复盘 WhatsApp 外贸工作台里业务员（AI销售/人工）与客户的真实聊天记录，找出回复中的问题，并提炼成以后 AI 回复必须遵守的知识库规则。
+/** 取待复盘的归档会话文本，供 MainAgent 亲自阅读复盘 */
+export function getPendingReviewTranscripts({ limit = 3, maxChars = 4200 } = {}) {
+  const cap = Math.max(1, Math.min(20, Number(limit) || 3));
+  const rows = db.listChatsPendingReview(cap);
+  return rows.map((a) => ({
+    jid: a.jid,
+    customer: a.contact_name || a.contact_code || a.jid,
+    code: a.contact_code || '',
+    messageCount: a.last_count || 0,
+    lastTs: a.last_ts || 0,
+    lastTimeBj: a.last_ts ? bjMinute(a.last_ts) : '',
+    transcript: formatTranscript(a.transcript_json, Math.max(800, Math.min(8000, Number(maxChars) || 4200))),
+  }));
+}
 
-只输出 JSON 对象，不要 markdown，不要解释。不要编造聊天里不存在的内容；excerpt 必须引用聊天原文片段（<=90 字）。
-
-重点检查这些问题：
-1. empty_promise 空口承诺：说 Here you go / Here are... / these two styles / Here's the style with photo / 发你链接 等，但没有真正给出链接、产品卡片或图片；
-2. product_mismatch 产品不匹配：客户已给品类+数量、问 cheapest/lowest/budget，或说 show me / 看看接受推荐，却只空泛说款式、只给一个产品标题、没发 1~2 张真实产品图卡片；客户明确要 picture/photo 却只回文字；链接与品类不符、把分类目录当具体款；
-3. repeat 重复盘问/复读：重复问客户已经给过的信息，或连续说同一句话，没换角度；
-4. quote 报价问题：信息没确认就乱报价格/运费/交期，编造数字或链接；客户要报价/付款/物流账号却不转人工；报价单缺币种、贸易术语、数量、有效期等；
-5. moq 起订量：客户提 sample/样品 还提 MOQ；客户数量已达标还说教 MOQ；数量未达标时应先给替代方案（混款/试单）而不是冷冰冰拒绝；
-6. language 语言：出站不是客户语言、出站夹中文、翻译译文丢失或与正文不对应；
-7. sales 销售谈判：没有推进下一步（没问关键问题/没给选择/没确认数量、目的港、贸易术语），语气机械、太长、缺价值；
-8. handoff 转人工：客户明确要人工/信息齐全等应转人工却继续自动回复；
-9. link 链接/事实：链接错、编造官网不存在的款号、承诺后没兑现；
-10. other：其他明显影响成交或专业度的问题。
-
-规则 rule 要求：通用、可执行、中文、<=120 字，针对“以后遇到类似情况怎么做”，避免只写某个客户名字或单个 SKU；优先写具体动作（先做什么、说什么、禁止什么）；规则里不要写具体价格、运费金额、交期天数（价格与交期以实时报价/业务员确认为准）。why 用一句中文说明原因。没有问题的会话 issues 必须是空数组。不要重复已有规则。
-
-输出 JSON 格式：
-{"reviews":[{"jid":"会话jid","customer":"客户名","score":0,"summary":"<=60字结论","issues":[{"type":"empty_promise","severity":"high","excerpt":"聊天原文片段","why":"问题原因","rule":"以后必须遵守的规则"}]}],"global_rules":["跨会话通用规则，可为空"]}`;
-
-function findArchiveForReview(r, archives, used) {
-  const jid = String(r && r.jid || '').trim();
-  const name = String(r && r.customer || '').trim().toLowerCase();
-  let hit = archives.find((a) => a.jid === jid && !used.has(a.jid));
-  if (!hit && jid) {
-    const num = jid.split('@')[0].replace(/\D/g, '');
-    hit = archives.find((a) => num && String(a.jid).replace(/\D/g, '').includes(num) && !used.has(a.jid));
-  }
-  if (!hit && name) {
-    hit = archives.find((a) => String(a.contact_name || '').trim().toLowerCase() === name && !used.has(a.jid))
-      || archives.find((a) => String(a.contact_code || '').trim().toLowerCase() === name && !used.has(a.jid));
-  }
-  return hit || null;
+/**
+ * 复盘规则安全过滤：防止规则与公司红线冲突（AI 绝不报价/不承诺交期/不收定金/不免费样品/一次最多2张卡片）
+ * 返回空字符串表示该规则必须丢弃
+ */
+export function sanitizeRuleForKb(raw) {
+  let r = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (r.length < 6) return '';
+  // 先去掉括号里的“含价格区间/含报价”等副说明（保留“发产品卡片含名称”这类有效规则），再检查是否越权
+  const pre = r.replace(/[（(][^）)]*(?:价格|报价)[^）)]*[）)]/g, '');
+  const FORBIDDEN = /价格区间|报价区间|给出[^。；，]{0,12}(?:价格|报价)|给客户[^。；，]{0,8}(?:价格|报价)|(?:先|直接|立即|主动)[^。；，]{0,12}(?:给|报)[^。；，]{0,6}(?:价格|报价)|标注币种|承诺[^。；，]{0,10}(?:交期|发货期|免费样品|免费寄样)|接受定金|收定金|定金|deposit|price\s*range|quote\s+(?:the\s+)?price|\bFOB\b[^。；，]{0,8}(?:报价|\$|USD|RMB|CNY)|\b(?:CIF|DDP|EXW)\b[^。；，]{0,8}(?:报价|价格)/i;
+  if (FORBIDDEN.test(pre)) return '';
+  r = pre;
+  // 卡片数量与系统能力对齐：禁止每品类各发，其余 1~3 张改为最多 1~2 张真实产品卡片
+  if (/每个?品类各发|每类各发/.test(r)) return '';
+  r = r.replace(/(\d+)\s*[~-–]\s*(\d+)\s*(张|个)([^。；]{0,10}卡片)/g, (m, a, b, u, tail) => `${Math.min(2, Number(a) || 1)}~2${u}${tail}`);
+  r = r.replace(/[（(]\s*[）)]/g, '').replace(/\s{2,}/g, ' ').replace(/^[，,。；;、\s]+|[，,、\s]+$/g, '').trim().slice(0, 180);
+  if (r.length < 6) return '';
+  return r;
 }
 
 function sanitizeIssue(it) {
   if (!it || typeof it !== 'object') return null;
-  const rule = String(it.rule || '').replace(/\s+/g, ' ').trim().slice(0, 180);
-  if (rule.length < 6) return null;
+  const rule = sanitizeRuleForKb(it.rule);
+  if (!rule) return null;
+  const scope = (it.scope === 'industry' || it.industry) ? 'industry' : 'general';
   return {
     type: String(it.type || 'other').slice(0, 30),
     severity: ['high', 'medium', 'low'].includes(it.severity) ? it.severity : 'medium',
     excerpt: String(it.excerpt || '').replace(/\s+/g, ' ').trim().slice(0, 140),
     why: String(it.why || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     rule,
+    scope,
   };
 }
 
@@ -230,205 +270,273 @@ function hasSimilarRule(rule, existing) {
   return false;
 }
 
-async function callReviewModel(messages, timeoutMs = 32000, maxTokens = 2400, llmFn = null) {
-  let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const msgs = attempt === 0 ? messages : [
-        ...messages,
-        { role: 'user', content: '上一个输出不是合法 JSON。请只输出符合格式要求的合法 JSON 对象，不要 markdown，不要解释。' },
-      ];
-      const fn = typeof llmFn === 'function' ? llmFn : chat;
-      const txt = await fn(msgs, { temperature: attempt === 0 ? 0.2 : 0.05, maxTokens, jsonMode: true, timeoutMs });
-      const data = extractJson(txt);
-      if (data && Array.isArray(data.reviews)) return data;
-      lastErr = new Error('复盘模型未返回合法 JSON');
-    } catch (e) {
-      lastErr = e;
-      if (e && e.fatal) break; // 主备模型都失败时不再空转
-    }
-  }
-  throw lastErr || new Error('复盘模型调用失败');
+function findArchive(jid, customer) {
+  let arch = jid ? db.getArchive(String(jid)) : null;
+  if (!arch && customer) arch = db.findChatArchiveByName(String(customer));
+  return arch || null;
 }
 
-/** AI 复盘已归档的待复盘聊天，把新规则写入知识库 */
-async function aiReviewArchives({ limit = 5, llmFn = null } = {}) {
-  const cap = Math.max(1, Math.min(10, Number(limit) || 5));
-  const batch = db.listChatsPendingReview(cap);
-  if (!batch.length) return { reviewed: 0, rulesAdded: 0, reviews: [], globalRules: [], pendingReviews: 0 };
-  const pb = loadPlaybookRaw();
-  const existingRules = Array.isArray(pb.review_rules) ? pb.review_rules.slice(-40) : [];
-  const existingLines = existingRules.map((x) => `- ${typeof x === 'string' ? x : (x && x.rule) || ''}`).filter((x) => x.length > 3).join('\n');
-  let convText = '';
-  const included = [];
-  for (let i = 0; i < batch.length; i++) {
-    const a = batch[i];
-    const tr = formatTranscript(a.transcript_json, 3400);
-    if (!tr) continue;
-    included.push(a);
-    convText += `\n\n### 会话${included.length}（jid: ${a.jid}，客户: ${a.contact_name || '未知'}${a.contact_code ? '，编号: ' + a.contact_code : ''}，消息数: ${a.last_count || 0}）\n${tr}`;
-  }
-  if (!included.length) {
-    const now = Date.now();
-    for (const a of batch) db.markChatReviewed(a.jid, { last_message_id: a.last_message_id, review_json: JSON.stringify({ jid: a.jid, summary: '无有效文本消息，跳过', issues: [] }), issue_count: 0, rules_added: 0 });
-    return { reviewed: batch.length, rulesAdded: 0, reviews: [], globalRules: [], pendingReviews: db.chatArchiveStats().pendingReviews, skippedEmpty: true, at: now };
-  }
-  const userPrompt = `${existingLines ? `已有复盘规则（不要重复或换汤不换药）：\n${existingLines}\n\n` : ''}请复盘下面 ${included.length} 个真实客户会话：${convText}`;
-  const raw = await callReviewModel([
-    { role: 'system', content: REVIEW_SYSTEM },
-    { role: 'user', content: userPrompt },
-  ], 32000, 2400, llmFn);
-  const rawReviews = Array.isArray(raw.reviews) ? raw.reviews : [];
-  const used = new Set();
-  const usedReviewIdx = new Set();
+/**
+ * 导入 MainAgent 亲自复盘的规则（不调用任何模型）
+ * 两类分开保存：
+ *  - 通用销售/谈判规则 → sales_playbook.json 的 review_rules（scope=general）
+ *  - 行业技巧/术语/对话话术 → data/kb/industry/<行业>.json 的 review_rules（scope=industry, industry=bags...）
+ * payload: {
+ *   reviews: [{ jid?, customer?, score?, summary?, issues: [{type,severity,excerpt,why,rule,scope?}] }],
+ *   general_rules?: [string], industry_rules?: [string|{rule,...}], global_rules?: [string]（兼容旧字段，按通用规则处理）
+ * }
+ */
+export function applyAgentReview(payload = {}, { reviewer = 'MainAgent' } = {}) {
+  const rawReviews = Array.isArray(payload.reviews) ? payload.reviews : [];
+  const generalInput = [
+    ...(Array.isArray(payload.general_rules) ? payload.general_rules : []),
+    ...(Array.isArray(payload.global_rules) ? payload.global_rules : []),
+  ];
+  const industryInput = Array.isArray(payload.industry_rules) ? payload.industry_rules : [];
+  if (!rawReviews.length && !generalInput.length && !industryInput.length) throw new Error('复盘内容为空：需要 reviews、general_rules 或 industry_rules');
+
   const now = Date.now();
   const at = bjMinute(now);
   const pbNow = loadPlaybookRaw();
   if (!Array.isArray(pbNow.review_rules)) pbNow.review_rules = [];
-  // 保留原有规则（字符串统一成对象/保持原样），准备去重
-  const allRuleTexts = pbNow.review_rules.map((x) => (typeof x === 'string' ? x : x && x.rule)).filter(Boolean);
-  const addedRules = [];
-  const reviewsOut = [];
-  let totalAdded = 0;
+  const indNow = loadIndustryRaw();
+  if (!Array.isArray(indNow.review_rules)) indNow.review_rules = [];
+  if (!indNow.industry) indNow.industry = activeIndustryKey();
+  if (!indNow.name && indNow.industry === 'bags') indNow.name = '箱包';
 
-  const addRule = (rule, meta) => {
-    const clean = String(rule || '').replace(/\s+/g, ' ').trim().slice(0, 180);
-    if (clean.length < 6) return false;
-    if (hasSimilarRule(clean, allRuleTexts)) return false;
-    allRuleTexts.push(clean);
-    pbNow.review_rules.push({ id: `rv_${now}_${pbNow.review_rules.length + 1}`, ts: now, createdAt: at, source: 'dialogue_review', ...meta, rule: clean });
-    addedRules.push(clean);
-    totalAdded++;
+  const generalTexts = pbNow.review_rules.map((x) => (typeof x === 'string' ? x : x && x.rule)).filter(Boolean);
+  const industryTexts = indNow.review_rules.map((x) => (typeof x === 'string' ? x : x && x.rule)).filter(Boolean);
+  const addedGeneral = [];
+  const addedIndustry = [];
+  const skippedRules = [];
+  let industryTouched = false;
+
+  const addRule = (rule, meta, scope = 'general') => {
+    const clean = sanitizeRuleForKb(rule);
+    if (!clean) { skippedRules.push(String(rule || '').slice(0, 120)); return false; }
+    const texts = scope === 'industry' ? industryTexts : generalTexts;
+    if (hasSimilarRule(clean, texts)) { skippedRules.push(clean); return false; }
+    texts.push(clean);
+    const isIndustry = scope === 'industry';
+    const arr = isIndustry ? indNow.review_rules : pbNow.review_rules;
+    const entry = {
+      id: `rv_${now}_${isIndustry ? 'ind' : 'gen'}_${arr.length + 1}`,
+      ts: now,
+      createdAt: at,
+      source: 'main_agent_review',
+      reviewer,
+      scope: isIndustry ? 'industry' : 'general',
+      ...(isIndustry ? { industry: indNow.industry || activeIndustryKey() } : {}),
+      ...meta,
+      rule: clean,
+    };
+    arr.push(entry);
+    const out = { ...meta, scope: entry.scope, ...(isIndustry ? { industry: entry.industry } : {}), rule: clean };
+    (isIndustry ? addedIndustry : addedGeneral).push(out);
+    if (isIndustry) industryTouched = true;
     return true;
   };
 
-  for (const a of included) {
-    let rIdx = -1;
-    for (let i = 0; i < rawReviews.length; i++) {
-      if (usedReviewIdx.has(i)) continue;
-      if (findArchiveForReview(rawReviews[i], included, used) === a) { rIdx = i; break; }
-    }
-    let r = rIdx >= 0 ? rawReviews[rIdx] : null;
-    if (rIdx >= 0) usedReviewIdx.add(rIdx);
-    if (!r) r = { jid: a.jid, customer: a.contact_name, score: null, summary: '模型未单列该会话，未发现需要入库的新规则', issues: [] };
-    used.add(a.jid);
-    const issues = (Array.isArray(r.issues) ? r.issues : []).map(sanitizeIssue).filter(Boolean).slice(0, 6);
+  const reviewsOut = [];
+  for (const r of rawReviews) {
+    if (!r || typeof r !== 'object') continue;
+    const arch = findArchive(r.jid, r.customer);
+    const issues = (Array.isArray(r.issues) ? r.issues : []).map(sanitizeIssue).filter(Boolean).slice(0, 8);
     let rulesAddedHere = 0;
+    let generalHere = 0;
+    let industryHere = 0;
     for (const it of issues) {
-      if (addRule(it.rule, { customer: a.contact_name || a.contact_code || '', type: it.type, severity: it.severity, excerpt: it.excerpt, why: it.why })) rulesAddedHere++;
+      const scope = it.scope === 'industry' ? 'industry' : 'general';
+      const ok = addRule(it.rule, {
+        customer: (arch && arch.contact_name) || r.customer || '',
+        jid: (arch && arch.jid) || r.jid || '',
+        type: it.type, severity: it.severity, excerpt: it.excerpt, why: it.why,
+      }, scope);
+      if (ok) { rulesAddedHere++; if (scope === 'industry') industryHere++; else generalHere++; }
     }
     const cleanReview = {
-      jid: a.jid,
-      customer: a.contact_name || a.contact_code || '',
+      jid: (arch && arch.jid) || String(r.jid || ''),
+      customer: (arch && arch.contact_name) || String(r.customer || ''),
       score: Number.isFinite(Number(r.score)) ? Math.max(0, Math.min(100, Number(r.score))) : null,
-      summary: String(r.summary || '').trim().slice(0, 160),
+      summary: String(r.summary || '').trim().slice(0, 200),
       issues,
       rulesAdded: rulesAddedHere,
+      generalRulesAdded: generalHere,
+      industryRulesAdded: industryHere,
+      reviewer,
       reviewedAt: at,
     };
     reviewsOut.push(cleanReview);
-    db.markChatReviewed(a.jid, {
-      last_message_id: a.last_message_id,
-      review_json: JSON.stringify(cleanReview).slice(0, 30000),
-      issue_count: issues.length,
-      rules_added: rulesAddedHere,
-    });
+    if (arch) {
+      db.markChatReviewed(arch.jid, {
+        last_message_id: arch.last_message_id,
+        review_json: JSON.stringify(cleanReview).slice(0, 30000),
+        issue_count: issues.length,
+        rules_added: rulesAddedHere,
+      });
+    }
   }
-  const globals = (Array.isArray(raw.global_rules) ? raw.global_rules : []).map((x) => String(x || '').trim()).filter((x) => x.length >= 6).slice(0, 4);
-  for (const g of globals) addRule(g, { customer: '全部会话', type: 'global', severity: 'medium', excerpt: '', why: '跨会话通用复盘规则' });
 
-  // 只保留最新 MAX_REVIEW_RULES 条，避免知识库无限膨胀；规则更新时间精确到分钟
+  // 通用规则（跨会话）→ 通用销售谈判库
+  for (const g of generalInput) {
+    if (typeof g !== 'string') continue;
+    addRule(g, { customer: '全部会话', type: 'global', severity: 'medium', excerpt: '', why: '跨会话通用复盘规则' }, 'general');
+  }
+  // 行业规则 → 当前行业技能库
+  for (const item of industryInput) {
+    const src = typeof item === 'string' ? { rule: item } : (item && typeof item === 'object' ? item : null);
+    if (!src || typeof src.rule !== 'string') continue;
+    addRule(src.rule, {
+      customer: '全部会话（行业）',
+      type: String(src.type || 'industry_rule').slice(0, 30),
+      severity: ['high', 'medium', 'low'].includes(src.severity) ? src.severity : 'medium',
+      excerpt: String(src.excerpt || '').slice(0, 140),
+      why: String(src.why || '跨会话行业技巧/术语/对话话术').slice(0, 200),
+    }, 'industry');
+  }
+
   if (pbNow.review_rules.length > MAX_REVIEW_RULES) pbNow.review_rules = pbNow.review_rules.slice(-MAX_REVIEW_RULES);
+  if (indNow.review_rules.length > MAX_INDUSTRY_REVIEW_RULES) indNow.review_rules = indNow.review_rules.slice(-MAX_INDUSTRY_REVIEW_RULES);
+  const rulesAdded = addedGeneral.length + addedIndustry.length;
   pbNow.updatedAt = at;
-  if (!pbNow.version) pbNow.version = 'v9';
   pbNow.reviewStats = {
     ...(pbNow.reviewStats || {}),
     lastReviewAt: at,
     lastReviewTs: now,
+    lastReviewer: reviewer,
     totalRuns: (Number((pbNow.reviewStats || {}).totalRuns) || 0) + 1,
     lastReviewedChats: reviewsOut.length,
-    lastRulesAdded: totalAdded,
-    totalRules: pbNow.review_rules.length,
+    lastRulesAdded: rulesAdded,
+    lastGeneralRulesAdded: addedGeneral.length,
+    lastIndustryRulesAdded: addedIndustry.length,
+    totalRules: pbNow.review_rules.length + indNow.review_rules.length,
+    generalRules: pbNow.review_rules.length,
+    industryRules: indNow.review_rules.length,
   };
   if (Array.isArray(pbNow.sources)) {
     pbNow.sources = pbNow.sources.filter((s) => !String(s || '').startsWith('对话复盘 '));
-    pbNow.sources.push(`对话复盘 ${at}：AI 复盘 ${reviewsOut.length} 个会话，新增 ${totalAdded} 条规则（自动写入 review_rules，后续回复优先遵守）`);
+    pbNow.sources.push(`对话复盘 ${at}：${reviewer} 复盘 ${reviewsOut.length} 个会话，新增通用销售规则 ${addedGeneral.length} 条（sales_playbook.json）+ ${indNow.name || indNow.industry} 行业规则 ${addedIndustry.length} 条（industry/${indNow.industry || activeIndustryKey()}.json），后续回复优先遵守`);
     if (pbNow.sources.length > 30) pbNow.sources = pbNow.sources.slice(-30);
   }
   savePlaybookRaw(pbNow);
+  if (industryTouched) {
+    indNow.updatedAt = at;
+    saveIndustryRaw(indNow);
+  }
 
-  const report = { at, reviewed: reviewsOut.length, rulesAdded: totalAdded, reviews: reviewsOut, globalRules: globals };
+  const report = {
+    at, reviewer, reviewed: reviewsOut.length,
+    rulesAdded, generalRulesAdded: addedGeneral.length, industryRulesAdded: addedIndustry.length,
+    addedRules: [...addedGeneral, ...addedIndustry], addedGeneral, addedIndustry, skippedRules, reviews: reviewsOut,
+  };
   writeJsonFile(path.join(REVIEW_DIR, `review-${at.replace(/[-: ]/g, '')}-${now}.json`), report);
-
+  const stats = db.chatArchiveStats();
   return {
+    ok: true,
+    at,
+    reviewer,
     reviewed: reviewsOut.length,
-    rulesAdded: totalAdded,
+    rulesAdded,
+    generalRulesAdded: addedGeneral.length,
+    industryRulesAdded: addedIndustry.length,
+    addedRules: report.addedRules,
+    skippedRules,
     reviews: reviewsOut,
-    globalRules: globals,
-    pendingReviews: db.chatArchiveStats().pendingReviews,
+    totalReviewRules: pbNow.review_rules.length + indNow.review_rules.length,
+    generalReviewRules: pbNow.review_rules.length,
+    industryReviewRules: indNow.review_rules.length,
+    industry: { key: indNow.industry || activeIndustryKey(), name: indNow.name || '', updatedAt: indNow.updatedAt || '' },
+    pendingReviews: stats.pendingReviews,
+    archivedChats: stats.archivedChats,
+    reviewedChats: stats.reviewedChats,
     kbUpdatedAt: at,
     kbVersion: pbNow.version || '',
-    at,
   };
 }
 
-/** 一键闭环：收集未保存聊天 → AI 复盘 → 知识库规则回灌（串行防并发重复调模型） */
-export async function runReviewCycle({ collect = true, review = true, collectLimit = 200, reviewLimit = 5, llmFn = null } = {}) {
-  if (reviewBusy) {
-    const err = new Error('正在复盘，请稍候再试');
-    err.busy = true;
-    throw err;
+/** 清洗已有复盘规则（通用库+行业库都清洗，过滤越权/去重）；all=true 时两库全部清空（用于清除站内模型旧规则） */
+export function cleanReviewRules({ all = false, reviewer = 'MainAgent' } = {}) {
+  const now = Date.now();
+  const at = bjMinute(now);
+  const pb = loadPlaybookRaw();
+  if (!Array.isArray(pb.review_rules)) pb.review_rules = [];
+  const ind = loadIndustryRaw();
+  if (!Array.isArray(ind.review_rules)) ind.review_rules = [];
+
+  const cleanList = (arr) => {
+    const kept = [];
+    const removed = [];
+    if (all) {
+      for (const x of arr) removed.push(typeof x === 'string' ? x : x && x.rule);
+      return { kept: [], removed };
+    }
+    const seen = [];
+    for (const x of arr) {
+      const src = typeof x === 'string' ? x : x && x.rule;
+      const rule = sanitizeRuleForKb(src);
+      if (!rule || hasSimilarRule(rule, seen)) { removed.push(src); continue; }
+      seen.push(rule);
+      kept.push(typeof x === 'string' ? { rule, source: 'legacy_review', reviewer, createdAt: at } : { ...x, rule });
+    }
+    return { kept, removed };
+  };
+
+  const g = cleanList(pb.review_rules);
+  const i = cleanList(ind.review_rules);
+  pb.review_rules = g.kept;
+  ind.review_rules = i.kept;
+  const removedCount = g.removed.length + i.removed.length;
+  pb.updatedAt = at;
+  pb.reviewStats = {
+    ...(pb.reviewStats || {}),
+    lastCleanedAt: at,
+    totalRules: pb.review_rules.length + ind.review_rules.length,
+    generalRules: pb.review_rules.length,
+    industryRules: ind.review_rules.length,
+  };
+  if (removedCount || all) {
+    if (Array.isArray(pb.sources)) {
+      pb.sources = pb.sources.filter((s) => !String(s || '').startsWith('对话复盘清洗 '));
+      pb.sources.push(`对话复盘清洗 ${at}：${reviewer} 清除 ${removedCount} 条站内模型旧规则/越权规则（通用 ${g.removed.length} + 行业 ${i.removed.length}），改由 MainAgent 亲自复盘回灌`);
+      if (pb.sources.length > 30) pb.sources = pb.sources.slice(-30);
+    }
+    savePlaybookRaw(pb);
+    if (i.removed.length || all) { ind.updatedAt = at; saveIndustryRaw(ind); }
   }
-  reviewBusy = true;
-  try {
-    const started = Date.now();
-    let collectedInfo = { collected: 0, saved: [], remainingAfterCollect: 0, hasMoreUnsaved: false };
-    if (collect) collectedInfo = collectUnsavedChats({ limit: collectLimit });
-    let reviewInfo = { reviewed: 0, rulesAdded: 0, reviews: [], globalRules: [], pendingReviews: db.chatArchiveStats().pendingReviews };
-    if (review) reviewInfo = await aiReviewArchives({ limit: reviewLimit, llmFn });
-    const stats = db.chatArchiveStats();
-    const pb = loadPlaybookRaw();
-    return {
-      ok: true,
-      ms: Date.now() - started,
-      collected: collectedInfo.collected,
-      savedChats: collectedInfo.saved.map((x) => ({ customer: x.customer, messages: x.messages })),
-      remainingUnsaved: collectedInfo.remainingAfterCollect,
-      hasMoreUnsaved: collectedInfo.hasMoreUnsaved,
-      reviewed: reviewInfo.reviewed,
-      rulesAdded: reviewInfo.rulesAdded,
-      reviews: reviewInfo.reviews || [],
-      globalRules: reviewInfo.globalRules || [],
-      pendingReviews: stats.pendingReviews,
-      totalReviewRules: Array.isArray(pb.review_rules) ? pb.review_rules.length : 0,
-      archivedChats: stats.archivedChats,
-      reviewedChats: stats.reviewedChats,
-      lastSavedAt: stats.lastSavedAt,
-      lastReviewedAt: stats.lastReviewedAt,
-      kbUpdatedAt: pb.updatedAt || '',
-      kbVersion: pb.version || '',
-      lastSavedAtBj: stats.lastSavedAt ? bjMinute(stats.lastSavedAt) : '',
-      lastReviewedAtBj: stats.lastReviewedAt ? bjMinute(stats.lastReviewedAt) : '',
-    };
-  } finally {
-    reviewBusy = false;
-  }
+  return {
+    ok: true,
+    at,
+    removed: removedCount,
+    removedGeneral: g.removed.length,
+    removedIndustry: i.removed.length,
+    remaining: pb.review_rules.length + ind.review_rules.length,
+    generalReviewRules: pb.review_rules.length,
+    industryReviewRules: ind.review_rules.length,
+    kbUpdatedAt: pb.updatedAt || '',
+    kbVersion: pb.version || '',
+  };
 }
 
 export function getReviewStatus() {
   const stats = db.chatArchiveStats();
   const pb = loadPlaybookRaw();
+  const ind = loadIndustryRaw();
   let pendingChats = 0;
   try { pendingChats = db.listUnsavedChats(500).length; } catch {}
+  const general = Array.isArray(pb.review_rules) ? pb.review_rules.length : 0;
+  const industry = Array.isArray(ind.review_rules) ? ind.review_rules.length : 0;
   return {
     ...stats,
     pendingChats,
-    totalReviewRules: Array.isArray(pb.review_rules) ? pb.review_rules.length : 0,
+    totalReviewRules: general + industry,
+    generalReviewRules: general,
+    industryReviewRules: industry,
+    industry: { key: ind.industry || activeIndustryKey(), name: ind.name || '', updatedAt: ind.updatedAt || '' },
     kbUpdatedAt: pb.updatedAt || '',
     kbVersion: pb.version || '',
     reviewStats: pb.reviewStats || null,
     lastSavedAtBj: stats.lastSavedAt ? bjMinute(stats.lastSavedAt) : '',
     lastReviewedAtBj: stats.lastReviewedAt ? bjMinute(stats.lastReviewedAt) : '',
-    busy: reviewBusy,
+    reviewer: 'MainAgent',
   };
 }

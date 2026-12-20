@@ -841,6 +841,14 @@ export function getArchive(jid) {
   try { return db.prepare('SELECT * FROM chat_archives WHERE jid = ?').get(jid) || null; } catch { return null; }
 }
 
+export function findChatArchiveByName(name) {
+  try {
+    const n = String(name || '').trim().toLowerCase();
+    if (!n) return null;
+    return db.prepare('SELECT * FROM chat_archives WHERE lower(contact_name) = ? OR lower(contact_code) = ? ORDER BY last_ts DESC LIMIT 1').get(n, n) || null;
+  } catch { return null; }
+}
+
 export function saveChatArchive(row) {
   const jid = String(row && row.jid || '');
   if (!jid) return null;

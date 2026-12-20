@@ -2698,7 +2698,6 @@ async function openSettings() {
   $('#setMsg').textContent = '';
   showModal('settingsModal');
   refreshKbStats();
-  refreshReviewStatus();
   await loadLlmCatalog();
   renderSettingsModels();
 }
@@ -2715,54 +2714,12 @@ async function refreshKbStats() {
     const mU = rawU.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
     const showU = rawU ? (mU ? `${mU[1]} ${mU[2]}` : rawU) : '';
     const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
-    kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 复盘规则 ${pb.reviewRules || 0} 条 · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
+    const ind = pb.industry || {};
+    const indText = ind.name ? ` · 行业技能库 ${ind.name}${ind.version ? '（' + ind.version + '）' : ''} · 行业复盘规则 ${ind.reviewRules || 0} 条` : '';
+    kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
   } catch { kbEl.textContent = '知识库状态读取失败'; }
 }
 
-async function refreshReviewStatus() {
-  const el = $('#reviewStatus');
-  if (!el) return;
-  try {
-    const s = await api('/api/review/status');
-    const bits = [
-      `已归档 ${s.archivedChats || 0} 个会话`,
-      `未保存待收集 ${s.pendingChats || 0} 个`,
-      `待 AI 复盘 ${s.pendingReviews || 0} 个`,
-      `复盘规则 ${s.totalReviewRules || 0} 条`,
-    ];
-    if (s.kbUpdatedAt) bits.push(`知识库更新 ${s.kbUpdatedAt}`);
-    el.textContent = bits.join(' · ');
-  } catch { el.textContent = '复盘状态读取失败'; }
-}
-
-$('#btnReviewChats')?.addEventListener('click', async () => {
-  const btn = $('#btnReviewChats');
-  if (!btn || btn.disabled) return;
-  const oldTxt = btn.textContent;
-  const out = $('#reviewResult');
-  btn.disabled = true; btn.textContent = '正在归档并 AI 复盘…';
-  if (out) out.textContent = '正在按客户会话收集未保存聊天记录，并调用 AI 复盘找问题、写入知识库规则，请稍候（通常几秒到二十几秒）…';
-  try {
-    const r = await api('/api/review/run', { method: 'POST', body: { reviewLimit: 5 } });
-    const lines = [
-      `已归档 ${r.collected || 0} 个会话，AI 复盘 ${r.reviewed || 0} 个会话，新增 ${r.rulesAdded || 0} 条知识库规则（当前共 ${r.totalReviewRules || 0} 条）。`,
-    ];
-    if (r.remainingUnsaved) lines.push(`还有 ${r.remainingUnsaved} 个会话含未保存新消息，可再点一次继续收集。`);
-    const withIssues = (r.reviews || []).filter((x) => x && x.issues && x.issues.length);
-    for (const rv of withIssues.slice(0, 4)) {
-      lines.push(`· ${rv.customer || '客户'}：${rv.summary || '发现回复问题'}（${rv.issues.length} 个问题，新增 ${rv.rulesAdded || 0} 条规则）`);
-    }
-    if (r.reviews && r.reviews.length && !withIssues.length) lines.push('本轮未发现明显错误回复。');
-    if (r.pendingReviews) lines.push(`还有 ${r.pendingReviews} 个会话待复盘，可再点一次。`);
-    if (out) out.textContent = lines.join('\n');
-    toast(`复盘完成：归档 ${r.collected || 0} 个会话，新增 ${r.rulesAdded || 0} 条规则`, 5200);
-    await refreshKbStats();
-    await refreshReviewStatus();
-  } catch (e) {
-    if (out) out.textContent = '复盘失败：' + (e.message || '请稍后重试');
-    toast('复盘失败：' + (e.message || '请稍后重试'), 5200);
-  } finally { btn.disabled = false; btn.textContent = oldTxt; }
-});
 $('#btnSaveSettings').addEventListener('click', async () => {
   const saveBtn = $('#btnSaveSettings');
   if (saveBtn.disabled) return;

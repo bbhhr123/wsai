@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.7.28 — 2026-12-21
+- 【复盘改为 MainAgent 亲自执行（不调站内 GLM/模型）】彻底移除设置页「AI 对话复盘」区块与一键按钮、移除 `/api/review/run`、`/api/review/status` 服务端入口及 `review.js` 对 `llm.js` 的全部依赖；暗语「天贸复盘」触发 MainAgent 通过 SSH 读取线上聊天归档、亲自分析问题并回灌规则。`scripts/review-chats.mjs` 重写为纯归档与导入工具：`--status` / `--collect-only --limit N` / `--list-pending N`（输出待复盘会话文本）/ `--apply-review <json>` / `--clean-rules` / `--purge-rules`；规则安全过滤继续拦截价格区间、FOB/CIF/DDP 报价、定金、免费样品/交期承诺、每品类各发等越权内容，卡片数量 1~3 压缩为 1~2，按相似度去重并支持幂等
+- 【知识库分库：通用销售谈判库 与 行业技能库 分离】`data/kb/sales_playbook.json` 定位为通用销售/谈判方法论库（`scope=general-sales-negotiation`）；新增 `data/kb/industry/bags.json` 箱包行业技能库（16 条箱包术语/材质/工艺/贸易术语、14 条箱包对话技巧、5 条产品卡片兑现纪律，原 `product_cards_v9` 已迁为 `product_card_policy`）。复盘规则按 `scope` 分开落盘：通用规则写 `sales_playbook.json` 的 `review_rules`，箱包行业规则写 `industry/bags.json` 的 `review_rules`；`kb.js` 分开注入（通用最近 6 条 + 行业最近 4 条，行业术语/对话技巧仅在涉及相关行业词时按需注入，保持 5600 字符预算）。以后换行业只需复制行业文件结构新增行业库并在 `.env` 设置 `WSAI_INDUSTRY=<key>`，通用库不受影响；设置页知识库状态分别显示通用复盘规则数、行业技能库名称版本与行业复盘规则数，最后更新时间仍精确到分钟
+- 【回归测试】`scripts/qa-v0727.mjs` 按 v0.7.28 架构重写 6 项全通过（静态资源 v35/无按钮无路由无 LLM 依赖、产品策略、空承诺补链、链接错位、通用/箱包分库与按需注入、归档 + 两类规则分库导入/越权清洗/去重/幂等/上下文注入/全清/CLI）；`qa-v0720` 50/50、`qa-v0721` 190/190、`qa-v0722` 210/210、`qa-v0723` 120/120、`qa-v0724` 120/120 全通过
+
 ## v0.7.27 — 2026-12-21
 - 【新功能：AI 对话复盘（规则式“对话训练”）】新增 `chat_archives` 表与 `src/review.js`：按客户会话归档聊天记录（SQLite 元数据 + `data/chat_archive/*.json` 可读快照），设置页新增「AI 对话复盘（规则训练）」状态与「一键收集未保存聊天并 AI 复盘」按钮；一键收集未保存/有新消息的会话 → 调 AI 质检找出空口承诺、产品不匹配、重复盘问、乱报价、MOQ/样品、语言翻译、销售推进、转人工等问题 → 去重后写入 `data/kb/sales_playbook.json` 的 `review_rules`（最多保留 120 条，更新时间精确到分钟）→ 后续 AI 回复与建议提示词优先注入最近 5 条复盘硬规则；支持幂等、增量新消息重跑、非法 JSON 纠错重试、并发锁与失败不破坏待复盘状态；新增 `/api/review/status`、`/api/review/run` 与命令行 `scripts/review-chats.mjs`（暗语「天贸复盘」触发线上复盘）；设置页知识库状态显示复盘规则条数与最后更新时间
 - 【知识库 v9】`sales_playbook.json` 升级 `2026-12-21-v9`：新增 `product_cards_v9` 产品卡片/兑现承诺/图片请求硬规则与 `review_rules` 容器；`src/kb.js` 按场景注入产品卡片纪律与最新复盘规则；章节 49

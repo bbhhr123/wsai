@@ -1431,10 +1431,3 @@ input, textarea, select { box-sizing: border-box; }
   .fx-table { -webkit-overflow-scrolling: touch; }
 }
 
-/* v0.7.27 对话复盘训练设置区 */
-.review-train{margin:10px 0 12px;padding:12px 13px;border:1px solid var(--line,#263247);border-radius:12px;background:rgba(37,211,102,.05)}
-.review-train-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between;margin-bottom:4px}
-.review-train p{margin:4px 0 8px;line-height:1.55}
-.review-train .btn{white-space:normal;max-width:100%}
-.review-result{margin-top:8px;white-space:pre-line;line-height:1.55;word-break:break-word}
-@media (max-width:480px){.review-train{padding:10px}.review-train .btn{width:100%}}

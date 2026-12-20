@@ -1,9 +1,9 @@
 {
   "version": "2026-12-21-v9",
-  "updatedAt": "2026-12-21 02:29",
+  "updatedAt": "2026-12-21 02:48",
   "title": "外贸 WhatsApp 销售精英方法论（内部知识库）",
   "intro": "面向箱包 B2B 出口询盘的销售方法：先诊断、再推荐、确认款式后按报价纪律推进；像真人业务员一样在 WhatsApp 上沟通，目标是帮客户选对产品并推进到正式报价单/订单。",
-  "scope": "本手册只保存对销售对话有帮助的方法、策略、话术与红线（含 2026-12-21 五十轮联网学习 v7 与同日第二轮全网扩展检索 v8 归纳）；不保存任何价格、汇率、交期或运费数字。官网产品/分类/FAQ 数据在 kb.json；MOQ 与样品硬规则以本手册和设置页为准；付款统一按公司政策全款发货前，任何其他付款条款必须转人工确认。",
+  "scope": "general-sales-negotiation",
   "sources": [
     "SPIN Selling — Neil Rackham（情境/难点/暗示/需求-回报提问法）",
     "The Challenger Sale — Dixon & Adamson（洞察型销售与重构客户认知）",
@@ -879,13 +879,6 @@
     "禁止信息齐全后继续自动报价或编价格：告诉客户“稍等，我们经理会为你准备报价单”并停止 AI 托管。",
     "禁止把“让客户知道原因”说成公司流程：每次说明原因都要落到客户好处（避免发错款、算错运费、做错定制、单证出错）。"
   ],
-  "product_cards_v9": [
-    "客户已给品类+数量后问 cheapest / lowest / budget / affordable / best value，或说 show me / Ok show me / 看看 接受上一轮款式推荐时：必须真实推荐 1~2 款 Matched products 里的产品，由系统发真实产品图卡片（标题+产品页链接+图片），不能只回一句 \"these two styles:\" 或只发一个产品标题气泡。",
-    "客户明确说 picture / photo / image（含 Pitcher 拼写）并要价格，且已知品类+数量时：先发 1~2 张真实产品卡片或产品图，再按报价纪律确认数量/贸易术语/目的港；不能只回 \"Here's the style with photo 👇\" 却无图。",
-    "只要回复里出现 Here you go / Here are our collections / these two styles / Here's the style with photo / 发你链接 等承诺，就必须实际带真实官网链接或产品卡片；发产品卡片时 replies 只写 1 句简短介绍，绝不单独列产品标题或 /p/ 链接，避免错位气泡。",
-    "泛泛要 catalog / catalogue / best sellers / clear photos（未锁款、未给数量预算）时：只给最相关分类链接 + 产品总目录链接，并请客户选 2~3 款或告诉我们品类和数量，不自动发随机产品卡片。",
-    "产品卡片只能从 Matched products 里选有真实图片和官网产品页的款；图片下载或发送失败时，系统会用文字补发“产品名+真实产品页链接”兜底，模型不得编造款名、价格或链接。"
-  ],
   "review_rules": [],
   "reviewStats": {
     "lastReviewAt": "",
@@ -893,5 +886,6 @@
     "lastReviewedChats": 0,
     "lastRulesAdded": 0,
     "totalRules": 0
-  }
+  },
+  "industry_library": "data/kb/industry/bags.json（通过 WSAI_INDUSTRY 切换）"
 }
