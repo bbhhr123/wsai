@@ -155,7 +155,7 @@
 
 | 内容 | 文件（可单独下载） | 字数 |
 | --- | --- | ---: |
-| 补充知识库资料 | [notes/kb_notes.md](notes/kb_notes.md) | 27 |
+| 补充知识库资料 | [notes/kb_notes.md](notes/kb_notes.md) | 0 |
 | 补充规则（追加 AI 提示词） | [notes/extra_prompt.md](notes/extra_prompt.md) | 0 |
 
 ## 如何按分类下载
