@@ -119,6 +119,14 @@ export async function startWa() {
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
         // 连接后读取协议层保存的 LID→手机号映射，把匿名客户归并到真实号码（不阻塞连接）
         setTimeout(() => { if (alive()) resolveLidContacts(newSock).catch(() => {}); }, 2500);
+        // 重新同步一次「通讯录」应用状态集合：WhatsApp 会把手机通讯录里保存的联系人姓名推下来（就是网页版资料卡里的名字）
+        // 版本号已保存时只做一次轻量增量查询；不会修改手机端数据，失败也不影响其他功能
+        setTimeout(() => {
+          if (!alive() || typeof newSock.resyncAppState !== 'function') return;
+          newSock.resyncAppState(['critical_unblock_low'], false)
+            .then(() => console.log(new Date().toISOString(), '[wa] 通讯录应用状态已同步（补全已保存联系人昵称）'))
+            .catch((e) => console.warn('[wa] 通讯录应用状态同步失败:', e?.message || e));
+        }, 1200);
         // 低频率用 USync 给「名字还是数字」的客户补 WhatsApp 用户名/昵称（每批最多 25 个，温和限速）
         setTimeout(() => { if (alive()) enrichPlaceholderNames(newSock).catch(() => {}); }, 12000);
       }
