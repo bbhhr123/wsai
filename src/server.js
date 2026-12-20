@@ -600,7 +600,7 @@ app.post('/api/settings', async (c) => {
   const canUseModel = (spec) => {
     const r = resolveSpec(spec);
     if (!r) return false;
-    const p = catalog().providers.find((x) => x.id === r.providerId);
+    const p = catalog().find((x) => x.id === r.providerId);
     return !!(p && Array.isArray(p.models) && p.models.includes(r.model));
   };
   for (const [k, label] of [['llm_model_chat', '对话/成交模型'], ['llm_model_translate', '翻译模型']]) {
