@@ -26,7 +26,8 @@ export function salesPlaybookStats() {
   const sections = [
     'core', 'discovery', 'buyer_types', 'catalog_policy', 'quote_policy', 'oem_custom',
     'objections', 'negotiation', 'trade_terms', 'trust', 'followup', 'whatsapp',
-    'market_notes', 'scenarios', 'compliance', 'do_not', 'soho_playbook',
+    'market_notes', 'scenarios', 'compliance', 'do_not', 'soho_playbook', 'pain_points', 'discovery_spin',
+    'negotiation_playbook', 'buyer_psychology', 'objection_frameworks', 'followup_angles',
   ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
   return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
@@ -86,6 +87,34 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
   for (const line of (pb.core || []).slice(0, 8)) out.push(`- ${line}`);
   for (const line of (pb.do_not || []).slice(0, 4)) out.push(`- 红线：${line}`);
+  // 客户痛点雷达与谈判/心理学：先抓住客户真正关心的风险，再推进
+  const pp = pb.pain_points || {};
+  pushUnique(out, '- 痛点雷达：', pp.core, 2);
+  const painKeys = [
+    ['price', /price|expensive|cheap|discount|budget|how much|cost|贵|价格|优惠|折扣|预算|比价|报价/i],
+    ['quality', /quality|inspection|qc|defect|broken|stitch|material|质量|验货|质检|做工|材质/i],
+    ['moq', /\bmoq\b|minimum|small order|trial order|起订|试单|小单/i],
+    ['trust', /trust|scam|factory|real|verify|who are you|信任|靠谱|真实|工厂|骗子/i],
+    ['custom', /\blogo\b|oem|odm|custom|design|packag|label|定制|贴牌|设计|logo|包装/i],
+    ['shipping', /ship|delivery|freight|tracking|交期|物流|运费|发货|多久/i],
+    ['communication', /late repl|no reply|slow|delay|慢|不回|拖延|没人/i],
+  ];
+  for (const [k, re] of painKeys) {
+    if (re.test(hay) && pp.by_type?.[k]?.length) { pushUnique(out, `- 痛点(${k})：`, pp.by_type[k], 1); break; }
+  }
+  const spin = pb.discovery_spin || {};
+  if (spin.rules?.length) pushUnique(out, '- 提问法：', spin.rules, 1);
+  if (!/product|款式|model|design|logo|oem|quantity|qty|pcs|pieces|数量/i.test(hay) && (spin.situation?.length || spin.problem?.length)) {
+    const q = [...(spin.problem || []), ...(spin.situation || [])][0];
+    if (q) out.push(`- 可参考提问（改成客户语言、一次只问一个）：${q}`);
+  }
+  if (/negotiat|discount|cheaper|competitor|other supplier|expensive|budget|too much|best price|cheap|便宜|优惠|折扣|压价|比价|太贵|预算|同行/i.test(hay)) {
+    pushUnique(out, '- 谈判策略：', pb.negotiation_playbook, 3);
+  }
+  if (/objection|but\b|worried|concern|afraid|scam|not sure|think about|考虑|担心|怕|犹豫|但是|不过/i.test(hay)) {
+    pushUnique(out, '- 异议框架：', pb.objection_frameworks, 2);
+  }
+  pushUnique(out, '- 买家心理：', pb.buyer_psychology, 1);
   const soho = pb.soho_playbook || {};
   const isSmallBuyer = /small|trial|first order|test order|startup|new (store|shop|brand)|shopify|amazon|tiktok|instagram|facebook|dropship|e-?commerce|试单|小单|第一次|刚开始|创业|独立站|电商|新店/i.test(hay);
   pushUnique(out, '- 小SOHO销售原则：', soho.principles, isSmallBuyer ? 3 : 2);
@@ -159,13 +188,16 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     if (re.test(hay) && Array.isArray(mn[key])) { pushUnique(out, `- 市场(${key})：`, mn[key], 1); marketAdded++; }
   }
   if (Array.isArray(pb.followup) && pb.followup.length) pushUnique(out, '- 跟进：', pb.followup, 2);
+  if (stage === 'followup' || /follow.?up|still waiting|no reply|later|next week|跟进|回访|没回/i.test(hay)) {
+    pushUnique(out, '- 跟进角度：', pb.followup_angles, 3);
+  }
   const waLines = pb.whatsapp || [];
-  for (const line of waLines.slice(0, 8)) out.push(`- WhatsApp：${line}`);
+  for (const line of waLines.slice(0, 7)) out.push(`- WhatsApp：${line}`);
   // 按整行截断，避免半句话
   const lines = out.join('\n').split('\n');
   const kept = [];
   let len = 0;
-  const LIMIT = 3200;
+  const LIMIT = 3800;
   for (const line of lines) {
     if (len + line.length + 1 > LIMIT) {
       if (!kept.length) kept.push(line.slice(0, LIMIT));

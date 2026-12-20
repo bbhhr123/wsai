@@ -746,7 +746,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     state.pinned = data.pinned || [];
     state.customerDocs = data.docs || [];
     const c = state.contact;
-    const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
+    const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
     const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
@@ -1243,13 +1243,13 @@ function mediaHtmlOf(m) {
 const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]', '[audio]']);
 const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' };
 
-// 我方消息回执：✓ 已发送 → ✓✓ 已送达 → 蓝色✓✓ 已读（与 WhatsApp 一致）
+// 我方消息回执（与 WhatsApp 原版一致的视觉语义）：双灰勾 ✓✓ = 已发送 / 已送达；绿色 ✓✓ = 客户已读
 function receiptHtml(m) {
   if (!m || m.dir !== 'out') return '';
   const ack = Number(m.ack || 0);
-  if (ack >= 3) return `<span class="mticks read" title="客户已读" aria-label="已读">✓✓</span>`;
+  if (ack >= 3) return `<span class="mticks read" title="客户已读" aria-label="客户已读">✓✓</span>`;
   if (ack === 2) return `<span class="mticks delivered" title="已送达客户手机" aria-label="已送达">✓✓</span>`;
-  if (ack === 1) return `<span class="mticks sent" title="已发送到 WhatsApp" aria-label="已发送">✓</span>`;
+  if (ack === 1) return `<span class="mticks sent" title="已发送成功" aria-label="已发送">✓✓</span>`;
   if (ack < 0) return `<span class="mticks failed" title="发送失败" aria-label="发送失败">!</span>`;
   return '';
 }
@@ -1298,13 +1298,16 @@ function renderMessages() {
         }
       }
     }
-    // 译文：已翻译的显示译文；没翻译的在气泡内给「立即翻译」按钮（自己发的消息也不自动翻译，按需点按钮）
+    // 译文行：客户/AI 消息显示译文或按需翻译按钮；我自己发的消息不翻译，翻译行直接显示我输入的原文（不耗 token）
     let trHtml = '';
     const raw = String(m.text || '').trim();
+    const isHumanOut = m.dir === 'out' && m.sender === 'human';
     if (m.translated) {
       const mj = parseJsonSafe(m.meta);
-      const isOrig = (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
+      const isOrig = isHumanOut || (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
       trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
+    } else if (isHumanOut && raw && !raw.startsWith('[')) {
+      trHtml = `<div class="tr tr-orig"><span class="tr-tag">原文</span><span class="tr-txt">${esc(raw)}</span></div>`;
     } else if (raw.length >= 2 && !raw.startsWith('[')) {
       const busy = state.translating.has(m.id);
       trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
@@ -1425,12 +1428,13 @@ async function sendMessage() {
     const nowTs = Date.now();
     state.messages.push({
       id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
-      text: res.sent || text, translated: '', media: '', ts: nowTs, wa_ts: nowTs,
-      reply_to: res.reply_to || '', meta: '',
+      text: res.sent || text, translated: res.original || text, media: '', ts: nowTs, wa_ts: nowTs,
+      ack: 1, ack_ts: nowTs, reply_to: res.reply_to || '', meta: 'orig',
     });
     renderMessages();
     state.threadSig = '';
     loadThread(true);
+    fastPollThread(45000); // 发送后短时高频刷新回执，让双灰勾→绿勾尽快显示
   } catch (e) {
     toast('发送失败：' + e.message);
   } finally {
@@ -1440,31 +1444,6 @@ async function sendMessage() {
   }
 }
 $('#btnSend').addEventListener('click', sendMessage);
-// 输入框「立即翻译」：只翻译输入内容、不发送，确认后再点发送
-$('#btnTranslateInput')?.addEventListener('click', async () => {
-  const input = $('#msgInput');
-  const text = input.value.trim();
-  if (!text || !state.currentJid) return;
-  const btn = $('#btnTranslateInput');
-  const oldLabel = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = '翻译中…';
-  try {
-    const r = await api('/api/translate-text', { method: 'POST', body: { jid: state.currentJid, text } });
-    if (r.translated && r.translated !== text) {
-      input.value = r.translated;
-      input.dispatchEvent(new Event('input'));
-      toast('已翻译为原文的客户语言，确认后点发送');
-    } else {
-      toast('无需翻译');
-    }
-  } catch (e) {
-    toast('翻译失败：' + (e.message || '请稍后重试'));
-  } finally {
-    btn.disabled = false;
-    btn.textContent = oldLabel;
-  }
-});
 $('#msgInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
@@ -1480,7 +1459,7 @@ function openMsgMenu(id, x, y) {
   const m = state.messages.find((z) => z.id === id);
   if (!m) return;
   const menu = $('#msgMenu');
-  const canTrans = !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[');
+  const canTrans = !(m.dir === 'out' && m.sender === 'human') && !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[');
   const items = [
     ['reply', '↩️ 回复'],
     ['copy', '📋 复制'],

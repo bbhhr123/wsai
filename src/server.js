@@ -14,7 +14,7 @@ import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow } from './wa.js';
 import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
-import { primeTranslateCache, translateToLang, chatDirect } from './llm.js';
+import { primeTranslateCache, chatDirect } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
@@ -486,24 +486,6 @@ app.post('/api/send', async (c) => {
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message }, 400);
-  }
-});
-
-// 输入框「立即翻译」：把当前输入内容翻成客户语言（不发送、不自动调用）
-app.post('/api/translate-text', async (c) => {
-  let body = {};
-  try { body = await c.req.json(); } catch {}
-  const t = String(body.text || '').trim();
-  if (!t) return c.json({ error: '内容为空' }, 400);
-  if (t.length > 4000) return c.json({ error: '内容过长（最多 4000 字）' }, 400);
-  const contact = db.getContact(String(body.jid || ''));
-  if (!contact) return c.json({ error: '联系人不存在' }, 404);
-  const lang = String(contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
-  try {
-    const translated = await translateToLang(t, lang, { priority: true });
-    return c.json({ ok: true, translated: String(translated || ''), lang });
-  } catch (e) {
-    return c.json({ error: String(e.message || '翻译失败，请稍后重试').slice(0, 160) }, 400);
   }
 });
 

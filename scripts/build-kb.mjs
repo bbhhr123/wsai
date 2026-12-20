@@ -64,6 +64,17 @@ const products = (Array.isArray(rawProducts) ? rawProducts : []).filter((p) => p
 const faqs = fs.existsSync(SRC_FAQ) ? JSON.parse(fs.readFileSync(SRC_FAQ, 'utf8')) : [];
 const siteSettings = fs.existsSync(SRC_SETTINGS) ? JSON.parse(fs.readFileSync(SRC_SETTINGS, 'utf8')) : {};
 
+const domain = siteSettings.domain || 'orientcarry.com';
+const BASE_URL = `https://${domain}`;
+// 官网部分商品图是站内相对路径（/media/...），知识库统一转成绝对 URL，保证产品图能发给客户/模型
+function absAsset(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (s.startsWith('//')) return `https:${s}`;
+  return `${BASE_URL}${s.startsWith('/') ? '' : '/'}${s}`;
+}
+
 const cats = new Map();
 for (const p of products) {
   const slug = String(p.category || p.cat || (Array.isArray(p.cats) && p.cats[0] && p.cats[0].slug) || 'other-bags').trim().toLowerCase();
@@ -73,7 +84,7 @@ for (const p of products) {
   g.count++;
   for (const col of Array.isArray(p.colors) ? p.colors : []) g.colors.set(col, (g.colors.get(col) || 0) + 1);
   for (const sz of Array.isArray(p.sizes) ? p.sizes : []) g.sizes.add(sz);
-  const img = String(p.cover || (Array.isArray(p.images) && p.images[0]) || p.img || '').trim();
+  const img = absAsset(p.cover || (Array.isArray(p.images) && p.images[0]) || p.img || '');
   const title = stripSensitiveSentences(sanitize(String(p.title || '').replace(/\s*[–-]\s*[A-Za-z0-9-]+\s*$/, ''))).trim();
   if (!title) continue;
   const summary = stripSensitiveSentences(sanitize(String(p.summary || p.desc || p.seoDesc || '').replace(/<[^>]+>/g, ' '))).slice(0, 220);
@@ -83,7 +94,7 @@ for (const p of products) {
   const extraImgs = [...new Set([
     ...(Array.isArray(p.detailImages) ? p.detailImages : []),
     ...(Array.isArray(p.images) ? p.images : []),
-  ].map((u) => String(u || '').trim()).filter((u) => /^https?:\/\//i.test(u) && u !== img))].slice(0, 2);
+  ].map(absAsset).filter((u) => /^https?:\/\//i.test(u) && u !== img))].slice(0, 2);
   g.items.push({
     sku: String(p.sku || p.id || ''),
     t: title.slice(0, 140),
@@ -120,7 +131,6 @@ const cleanFaq = (Array.isArray(faqs) ? faqs : [])
   .filter((f) => !hasSensitiveData(f.q + ' ' + f.a))
   .slice(0, 300);
 
-const domain = siteSettings.domain || 'orientcarry.com';
 const kb = {
   builtAt: new Date().toISOString(),
   total: products.length,
@@ -130,7 +140,7 @@ const kb = {
   siteInfo: {
     brand: siteSettings.brand || 'Orient Carry',
     domain,
-    baseUrl: `https://${domain}`,
+    baseUrl: BASE_URL,
     langs: ['en', 'es', 'fr', 'ar', 'ru'],
     paths: { catalog: '/{lang}/products', categories: '/{lang}/categories', custom: '/{lang}/custom', quote: '/{lang}/quote', howItWorks: '/{lang}/how-it-works', faq: '/{lang}/faq', shipping: '/{lang}/shipping', contact: '/{lang}/contact', category: '/{lang}/c/{slug}', product: '/{lang}/p/{slug}' },
     hours: siteSettings.hours || '',

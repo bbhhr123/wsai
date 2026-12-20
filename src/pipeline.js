@@ -60,6 +60,15 @@ export function bindSocket(sock) { sockRef = sock; }
 // ---------- 消息回执（已发送 ✓ → 已送达 ✓✓ → 已读 蓝色✓✓） ----------
 // Baileys/WhatsApp 状态：0 ERROR, 1 PENDING, 2 SERVER_ACK(已发送), 3 DELIVERY_ACK(已送达), 4 READ(已读), 5 PLAYED
 export function ackFromWaStatus(status) {
+  if (typeof status === 'string' && !/^-?\d+$/.test(status.trim())) {
+    const s = status.trim().toUpperCase();
+    if (s === 'ERROR' || s === 'FAILED') return -1;
+    if (s === 'SERVER_ACK' || s === 'SENT') return 1;
+    if (s === 'DELIVERY_ACK' || s === 'DELIVERED') return 2;
+    if (s === 'READ') return 3;
+    if (s === 'PLAYED') return 4;
+    return 0;
+  }
   const n = Number(status);
   if (n === 2) return 1;
   if (n === 3) return 2;
@@ -1209,7 +1218,7 @@ export function cleanupMedia({
   } catch (e) { console.warn('[media-clean]', e.message); return 0; }
 }
 
-/** 网页后台人工发送：按我输入的内容原样发送，不自动翻译（需要时在输入框或气泡点「立即翻译」手动翻译）；支持引用回复 */
+/** 网页后台人工发送：按我输入的内容原样发送，不调用翻译模型（省 token）；翻译行直接展示我输入的原文；支持引用回复 */
 export async function humanSend(jid, text, opts = {}) {
   const t = String(text || '').trim();
   if (!t) throw new Error('内容为空');
@@ -1220,11 +1229,12 @@ export async function humanSend(jid, text, opts = {}) {
   const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
   const sentId = await sendNow(jid, out, { quoted });
   const now = Date.now();
+  // 不调用翻译模型：translated 直接存我发送的原文（界面「原文」行展示），省 token
   db.addMessage({
     id: sentId || `hm-${now}-${Math.random().toString(36).slice(2, 8)}`,
     jid, dir: 'out', sender: 'human', type: 'text',
-    text: out, translated: '', ts: now, wa_ts: now, ack: 1, ack_ts: now,
-    meta: '', reply_to: stored,
+    text: out, translated: t, ts: now, wa_ts: now, ack: 1, ack_ts: now,
+    meta: 'orig', reply_to: stored,
   });
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(jid, now);
@@ -1265,7 +1275,7 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const filePath = path.join(config.mediaDir, storedName);
   fs.writeFileSync(filePath, buffer);
   const safeFileName = String(fileName || `${k}.${ext}`).replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || `${k}.${ext}`;
-  // 说明文字按我输入的原样发送，不自动翻译（需要时在输入框点「立即翻译」后再发送）
+  // 说明文字按我输入的原样发送，不自动翻译（人工消息始终原样发送，省 token）
   const outCap = cap;
   const capTranslated = false;
   const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap }
@@ -1370,6 +1380,8 @@ export async function translateMessageById(id) {
   const m = db.getMessage(mid);
   if (!m) throw new Error('消息不存在');
   if (m.translated) return { translated: m.translated, cached: true };
+  // 我自己发出的消息不走翻译模型：直接返回我输入的原文（界面原文行已直接展示）
+  if (m.dir === 'out' && m.sender === 'human') return { translated: String(m.text || ''), cached: true };
   const text = String(m.text || '').trim();
   if (!text || text.length < 2 || text.startsWith('[')) throw new Error('该消息无需翻译');
   if (!manualCanCall(60)) throw new Error('翻译请求太频繁，请稍后再试');

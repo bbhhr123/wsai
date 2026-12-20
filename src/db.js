@@ -664,8 +664,18 @@ export function setMessageAck(id, ack, ts = 0) {
   if (!Number.isFinite(a) || a === 0) return false;
   const row = stmtGetMsgAck.get(String(id));
   if (!row) {
-    if (pendingMsgAcks.size > 5000) pendingMsgAcks.clear();
-    pendingMsgAcks.set(String(id), { ack: a, ts: ts || Date.now() });
+    const prev = pendingMsgAcks.get(String(id));
+    if (!prev) {
+      if (pendingMsgAcks.size > 5000) pendingMsgAcks.clear();
+      pendingMsgAcks.set(String(id), { ack: a, ts: ts || Date.now() });
+    } else {
+      // 暂存阶段同样单调升级，避免先到的已读(3)被后到的已送达(2)覆盖
+      let next = prev.ack;
+      if (a < 0) { if (prev.ack <= 0) next = -1; }
+      else if (prev.ack < 0) next = a;
+      else if (a > prev.ack) next = a;
+      if (next !== prev.ack) pendingMsgAcks.set(String(id), { ack: next, ts: ts || Date.now() });
+    }
     return false;
   }
   const cur = Number(row.ack) || 0;
