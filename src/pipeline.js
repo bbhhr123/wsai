@@ -62,12 +62,19 @@ export async function requestChatHistoryForMedia(jid) {
   const recent = db.getRecentMessages(jid, 8);
   if (!recent.length) return { ok: false, error: '该会话没有消息' };
   const anchor = recent[recent.length - 1];
-  const key = { remoteJid: jid, fromMe: anchor.dir === 'out', id: anchor.id };
+  // 新版 WhatsApp 会话多按 LID 寻址：优先用该客户对应的 @lid 作为 chatJid，手机端才认
+  let chatJid = jid;
+  for (const [l, p] of lidMap) {
+    if (p !== jid) continue;
+    const lu = lidUserOf(l) || String(l).replace(/@.*$/, '');
+    if (lu) { chatJid = `${lu}@lid`; break; }
+  }
+  const key = { remoteJid: chatJid, fromMe: anchor.dir === 'out', id: anchor.id };
   chatHistorySyncAt.set(jid, now);
   if (chatHistorySyncAt.size > 500) chatHistorySyncAt.delete(chatHistorySyncAt.keys().next().value);
   try {
-    const reqId = await sockRef.fetchMessageHistory(60, key, anchor.wa_ts || anchor.ts);
-    log(`[media] 已向手机请求补拉历史媒体: ${jid} req=${reqId || '-'}`);
+    const reqId = await sockRef.fetchMessageHistory(50, key, anchor.wa_ts || anchor.ts);
+    log(`[media] 已向手机请求补拉历史媒体: ${jid} chat=${chatJid} req=${reqId || '-'}`);
     return { ok: true, requested: 1 };
   } catch (e) {
     chatHistorySyncAt.delete(jid);
