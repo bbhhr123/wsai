@@ -25,7 +25,7 @@ const LLM_MAX_CONC = Number(process.env.LLM_MAX_CONCURRENCY || 4);
 const LLM_MAX_QUEUE = Number(process.env.LLM_MAX_QUEUE || 40);
 let llmActive = 0;
 const llmWaiters = [];
-function acquireSlot(timeoutMs = 30000) {
+function acquireSlot(timeoutMs = 30000, priority = false) {
   if (llmActive < LLM_MAX_CONC) { llmActive++; return Promise.resolve(); }
   if (llmWaiters.length >= LLM_MAX_QUEUE) return Promise.reject(new Error('模型调用排队已满，请稍后再试'));
   return new Promise((resolve, reject) => {
@@ -36,7 +36,8 @@ function acquireSlot(timeoutMs = 30000) {
       reject(new Error('模型调用排队超时，请稍后再试'));
     }, timeoutMs);
     w.resolve = () => { clearTimeout(w.timer); resolve(); };
-    llmWaiters.push(w);
+    // 人工发送/手动点翻译走优先队列，插到后台任务前面，避免被历史翻译/AI 任务排在后面等
+    if (priority) llmWaiters.unshift(w); else llmWaiters.push(w);
   });
 }
 function releaseSlot() {
@@ -57,8 +58,8 @@ function cacheSet(k, v) {
 }
 
 async function callOnce(ep, messages, opts = {}) {
-  const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled' } = opts;
-  await acquireSlot();
+  const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled', priority = false } = opts;
+  await acquireSlot(30000, priority);
   try {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
@@ -151,7 +152,7 @@ export function extractJson(text) {
 }
 
 /** 客户消息 → 简体中文 */
-export async function translateToZh(text) {
+export async function translateToZh(text, opts = {}) {
   const t = String(text || '').trim();
   if (!t) return '';
   if (/^[\u4e00-\u9fff\s\d\p{P}]+$/u.test(t)) return t; // 本来就是中文
@@ -163,7 +164,7 @@ export async function translateToZh(text) {
       { role: 'system', content: 'You are a professional translator. Translate the user message into Simplified Chinese. Output ONLY the translation, no quotes, no explanation.' },
       { role: 'user', content: t },
     ],
-    { temperature: 0.1, maxTokens: 600, purpose: 'translate' }
+    { temperature: 0.1, maxTokens: 500, purpose: 'translate', priority: !!opts.priority }
   );
   const r = out.trim();
   if (r) cacheSet(ck, r);
@@ -171,7 +172,7 @@ export async function translateToZh(text) {
 }
 
 /** 识别语言 + 翻译成简体中文（历史消息按需翻译用），返回 { zh, lang } */
-export async function translateInbound(text) {
+export async function translateInbound(text, opts = {}) {
   const t = String(text || '').trim();
   if (!t) return { zh: '', lang: '' };
   if (/^[\u4e00-\u9fff\s\d\p{P}]+$/u.test(t)) return { zh: t, lang: 'zh' };
@@ -185,13 +186,13 @@ export async function translateInbound(text) {
         { role: 'system', content: 'You are a professional translator. Detect the language of the user message and translate it into Simplified Chinese. Output ONLY one JSON object: {"lang":"ISO 639-1 code, e.g. en/es/fr/ar/pt/ru","zh":"Simplified Chinese translation"}' },
         { role: 'user', content: t },
       ],
-      { temperature: 0.1, maxTokens: 700, purpose: 'translate', jsonMode: true }
+      { temperature: 0.1, maxTokens: 600, purpose: 'translate', jsonMode: true, priority: !!opts.priority }
     );
     const j = extractJson(out);
     if (j && j.zh) res = { zh: String(j.zh).trim(), lang: String(j.lang || '').toLowerCase().slice(0, 5) };
     else res = { zh: out.trim(), lang: '' };
   } catch (e) {
-    const zh = await translateToZh(t).catch(() => '');
+    const zh = await translateToZh(t, opts).catch(() => '');
     res = { zh, lang: '' };
   }
   if (res.zh) cacheSet(ck, res);
@@ -199,13 +200,16 @@ export async function translateInbound(text) {
 }
 
 /** 中文/英文 → 客户语言（用于你在后台打字后自动翻译发送） */
-export async function translateToLang(text, langCode) {
+export async function translateToLang(text, langCode, opts = {}) {
   const t = String(text || '').trim();
   if (!t) return '';
   const target = langName(langCode);
   if (langCode === 'zh') return t;
-  // 纯英文且目标英文 → 原样
+  // 纯英文且目标英文 → 原样（不调模型，秒发）
   if (langCode === 'en' && !/[\u4e00-\u9fff]/.test(t)) return t;
+  // 输入本身不含中文（如直接打英文/俄文）且与目标语言相同也可跳过：简单按目标语言字符集判断
+  if (langCode === 'ru' && !/[\u4e00-\u9fff]/.test(t) && /[\u0400-\u04ff]/.test(t)) return t;
+  if (langCode === 'ar' && !/[\u4e00-\u9fff]/.test(t) && /[\u0600-\u06ff]/.test(t)) return t;
   const ck = `out:${langCode}:${t}`;
   const hit = cacheGet(ck);
   if (hit !== undefined) return hit;
@@ -214,7 +218,7 @@ export async function translateToLang(text, langCode) {
       { role: 'system', content: `You are a professional business translator for a bag manufacturer. Translate the message into ${target}, keeping it natural, polite and concise for WhatsApp. Output ONLY the translated message, no quotes, no explanation.` },
       { role: 'user', content: t },
     ],
-    { temperature: 0.2, maxTokens: 600, purpose: 'translate' }
+    { temperature: 0.15, maxTokens: 500, purpose: 'translate', priority: !!opts.priority }
   );
   const r = out.trim();
   if (r) cacheSet(ck, r);

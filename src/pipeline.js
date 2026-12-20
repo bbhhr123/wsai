@@ -234,10 +234,10 @@ export async function sendPaced(jid, text) {
   if (!sockRef) throw new Error('WhatsApp 未连接');
   const min = config.ai.paceMinMs, max = config.ai.paceMaxMs;
   const base = Math.floor(min + Math.random() * (max - min));
-  const extra = Math.min(6000, Math.floor(String(text).length * 35));
+  const extra = Math.min(2600, Math.floor(String(text).length * 30));
   await sleep(base);
   try { await sockRef.sendPresenceUpdate('composing', jid); } catch {}
-  await sleep(Math.min(4000, 600 + extra));
+  await sleep(Math.min(2400, 450 + extra));
   try { await sockRef.sendPresenceUpdate('paused', jid); } catch {}
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const sent = await sockRef.sendMessage(jid, { text });
@@ -247,6 +247,17 @@ export async function sendPaced(jid, text) {
   return id;
 }
 setSendFn(sendPaced);
+
+/** 人工即时发送：不等待模拟打字延迟（翻译完立刻发），保证你网页发消息给客户是秒发 */
+export async function sendNow(jid, text) {
+  if (!sockRef) throw new Error('WhatsApp 未连接');
+  if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
+  const sent = await sockRef.sendMessage(jid, { text });
+  const id = sent?.key?.id || '';
+  if (id) sentIds.add(id);
+  db.bumpOutCount();
+  return id;
+}
 
 async function handleOne(sock, m) {
   const jid = resolveJid(m.key);
@@ -264,6 +275,7 @@ async function handleOne(sock, m) {
     // 手机/其它设备手动发的 → 人工已接手
     db.touchContact(jid, '', '');
     db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text, ts: Date.now(), wa_ts: waTs });
+    db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
     if (c && c.status === 'ai') {
       db.updateContact(jid, { status: 'human', needs_human: 0 });
@@ -282,6 +294,7 @@ async function handleOne(sock, m) {
   const pushName = m.pushName || '';
   const { contact, isNew } = db.touchContact(jid, pushName, ad);
   db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || `[${type}]`, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: ad || '' });
+  db.bumpLastTs(jid, Date.now());
   db.bumpUnread(jid);
 
   // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
@@ -292,18 +305,20 @@ async function handleOne(sock, m) {
   if (isNew) log(`[new] 新客户 ${jid} (${pushName || '-'})`);
 
   enqueue(jid, async () => {
-    // 1) 翻译成中文（供后台显示）
-    if (text && text !== '[voice message]' && text !== '[sticker]') {
-      try {
-        const zh = await translateToZh(text);
-        if (zh) db.setTranslated(id, zh);
-      } catch (e) { console.warn('[tr] 译中失败:', e.message); }
-    }
-    // 2) AI 初筛（只看状态；人工已接手则静默）
-    const c = db.getContact(jid);
-    if (c && c.status === 'ai') {
-      await aiRespond(jid, sendPaced);
-    }
+    // 翻译成中文 与 AI 初筛/回复 并行执行（AI 用客户原话，不依赖译文），少等一次模型时间
+    const trJob = (async () => {
+      if (text && text !== '[voice message]' && text !== '[sticker]') {
+        try {
+          const zh = await translateToZh(text);
+          if (zh) db.setTranslated(id, zh);
+        } catch (e) { console.warn('[tr] 译中失败:', e.message); }
+      }
+    })();
+    const aiJob = (async () => {
+      const c = db.getContact(jid);
+      if (c && c.status === 'ai') await aiRespond(jid, sendPaced);
+    })();
+    await Promise.all([trJob, aiJob]);
   });
 }
 
@@ -466,9 +481,9 @@ export async function importHistory(ev = {}) {
       const prev = lastByJid.get(jid) || 0;
       if (waTs > prev) lastByJid.set(jid, waTs);
     }
-    // 联系人排序时间 = 最近一条历史消息时间
-    const upd = db.db.prepare('UPDATE contacts SET last_ts = ? WHERE jid = ? AND (last_ts IS NULL OR last_ts < ?)');
-    for (const [jid, ts] of lastByJid) upd.run(ts, jid, ts);
+    // 联系人排序时间 = 该会话最后一条消息的时间（从 messages 表直接算，避免被导入时刻/同步事件覆盖成"今天"）
+    const recalc = db.db.prepare('UPDATE contacts SET last_ts = COALESCE((SELECT MAX(ts) FROM messages WHERE messages.jid = ?), 0) WHERE jid = ?');
+    for (const jid of lastByJid.keys()) recalc.run(jid, jid);
   });
   migrateLidContacts();
   for (const jid of historyNewContacts) log(`[history] 导入历史客户 ${jid} (${nameMap.get(jid) || '-'})`);
@@ -590,7 +605,7 @@ export function cleanupMedia({
   } catch (e) { console.warn('[media-clean]', e.message); return 0; }
 }
 
-/** 网页后台人工发送：中文/英文自动翻成客户语言再发 */
+/** 网页后台人工发送：中文/英文自动翻成客户语言再发（优先队列 + 超时兜底，尽量秒发） */
 export async function humanSend(jid, text) {
   const t = String(text || '').trim();
   if (!t) throw new Error('内容为空');
@@ -599,19 +614,55 @@ export async function humanSend(jid, text) {
   const lang = (c.lang || 'en').toLowerCase();
   let out = t;
   try {
-    out = await translateToLang(t, lang);
+    const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 9000);
+    const r = await Promise.race([
+      translateToLang(t, lang, { priority: true }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
+    ]);
+    if (r) out = r;
   } catch (e) {
-    console.warn('[send] 翻译失败，原样发送:', e.message);
+    console.warn('[send] 翻译失败/超时，原样发送:', e.message);
     out = t;
   }
-  const sentId = await sendPaced(jid, out);
+  const sentId = await sendNow(jid, out); // 不再等待模拟打字延迟
   const now = Date.now();
+  // 我发出的中文不送翻译：这里只把"我输入的原文"存进 translated（若与发出的语言不同），界面按「原文」展示
   db.addMessage({
     id: sentId || `hm-${now}-${Math.random().toString(36).slice(2, 8)}`,
     jid, dir: 'out', sender: 'human', type: 'text',
-    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now,
+    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, meta: out === t ? '' : 'orig',
   });
-  db.updateContact(jid, { status: 'human', needs_human: 0, last_ts: now });
+  db.updateContact(jid, { status: 'human', needs_human: 0 });
+  db.bumpLastTs(jid, now);
   db.clearUnread(jid);
   return { sent: out, original: t, translated: out !== t, id: sentId };
+}
+
+/** 单条消息「立即翻译」（气泡按钮触发）：来向译成中文 / 我方向译回中文，译文入库缓存 */
+export async function translateMessageById(id) {
+  const mid = String(id || '').trim();
+  if (!mid) throw new Error('缺少消息 ID');
+  const m = db.getMessage(mid);
+  if (!m) throw new Error('消息不存在');
+  if (m.translated) return { translated: m.translated, cached: true };
+  const text = String(m.text || '').trim();
+  if (!text || text.length < 2 || text.startsWith('[')) throw new Error('该消息无需翻译');
+  if (!trCanCall()) throw new Error('翻译请求太频繁，请稍后再试');
+  trCalls.push(Date.now());
+  const t = text.length > TR.maxTextLen ? text.slice(0, TR.maxTextLen) : text;
+  let zh = '';
+  if (m.dir === 'in') {
+    const r = await translateInbound(t, { priority: true });
+    zh = r.zh || '';
+    if (r.lang && r.lang !== 'zh') {
+      const c = db.getContact(m.jid);
+      if (c && (c.bot_turns || 0) === 0 && c.lang !== r.lang) db.updateContact(m.jid, { lang: r.lang });
+    }
+  } else {
+    zh = await translateToZh(t, { priority: true });
+  }
+  zh = String(zh || '').trim();
+  if (!zh) throw new Error('翻译失败，请稍后重试');
+  if (zh !== text) db.setTranslated(mid, zh);
+  return { translated: zh, cached: false };
 }

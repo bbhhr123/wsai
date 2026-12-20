@@ -10,8 +10,8 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
-import { getWaState, getQr, startWa, requestPairing, resetAuth } from './wa.js';
-import { humanSend, translateContactPending, cleanupMedia, migrateLidContacts } from './pipeline.js';
+import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout } from './wa.js';
+import { humanSend, translateMessageById, cleanupMedia, migrateLidContacts } from './pipeline.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
 import { chatDirect } from './llm.js';
@@ -175,8 +175,47 @@ app.get('/api/contacts/:jid', (c) => {
   const contact = db.getContact(jid);
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
-  translateContactPending(jid); // 历史消息按需翻译：后台补齐中文译文（译文落库），前端轮询自动出现
+  // 翻译策略：历史对话默认不自动翻译，气泡里点「立即翻译」按条翻译；新来的实时消息由 pipeline 自动翻译
   return c.json({ contact, messages: db.getMessages(jid, 300), events: db.listEvents(jid, 80) });
+});
+
+// 单条消息「立即翻译」（历史/任意气泡按钮触发，译文落库后不再重复调模型）
+app.post('/api/messages/:id/translate', async (c) => {
+  const id = c.req.param('id');
+  try {
+    const r = await translateMessageById(id);
+    return c.json({ ok: true, ...r });
+  } catch (e) {
+    return c.json({ error: e.message }, 400);
+  }
+});
+
+// 头像资料卡：读取客户 WhatsApp 个性签名（About）
+app.get('/api/contacts/:jid/about', async (c) => {
+  const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const about = await fetchWaAbout(jid);
+  return c.json({ about });
+});
+
+// 「添加好友 / 添加为客户」：WhatsApp 协议不支持改对方手机通讯录，这里做本地客户库标记（已加好友标签 + 可选补昵称/备注）
+app.post('/api/contacts/:jid/add', async (c) => {
+  const jid = c.req.param('jid');
+  const old = db.getContact(jid);
+  if (!old) return c.json({ error: '联系人不存在' }, 404);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const patch = {};
+  const tags = String(old.tags || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  if (!tags.includes('已加好友')) tags.push('已加好友');
+  patch.tags = tags.slice(0, 12).join(',');
+  const name = String(body.name || '').trim().slice(0, 80);
+  if (name && (!old.name || db.isNumericName(old.name))) patch.name = name;
+  const note = typeof body.note === 'string' ? body.note.slice(0, 1500) : '';
+  if (note && note !== (old.note || '')) patch.note = note;
+  db.updateContact(jid, patch);
+  db.addEvent(jid, 'note', '已添加为客户（标记已加好友）');
+  return c.json({ ok: true, contact: db.getContact(jid), events: db.listEvents(jid, 80) });
 });
 
 // 客户资料管理：昵称 / 备注 / 标签 / 跟进计划（只改人工字段，不碰 AI 槽位）
@@ -421,6 +460,8 @@ startWa();
 try { const n = fixFakeLidContacts(); if (n) console.log(new Date().toISOString(), `[lid] 清理 ${n} 条被误当成手机号的匿名号记录`); } catch {}
 try { migrateLidContacts(); } catch (e) { console.warn('[lid] 启动迁移失败:', e.message); }
 try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `[geo] 为 ${n} 个老联系人补齐国家/时区`); } catch {}
+try { const n = db.ensureContactCodes(); if (n) console.log(new Date().toISOString(), `[code] 为 ${n} 个老客户补发客户编号`); } catch (e) { console.warn('[code] 生成编号失败:', e.message); }
+try { const n = db.repairLastTs(); if (n) console.log(new Date().toISOString(), `[last_ts] 修正 ${n} 个客户的最近联系时间（按最后一条消息计算）`); } catch (e) { console.warn('[last_ts] 修正失败:', e.message); }
 
 // ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
 function maintenance() {

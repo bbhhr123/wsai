@@ -27,6 +27,18 @@ export function getWaState() {
 export function getQr() { return st.qr; }
 export function getSocket() { return sock; }
 
+/** 读取客户 WhatsApp 个性签名（About），用于头像资料卡；失败/不支持时返回空串 */
+export async function fetchWaAbout(jid) {
+  if (!sock || st.state !== 'connected') return '';
+  try {
+    const r = await Promise.race([
+      sock.fetchStatus(jid),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000)),
+    ]);
+    return String(r?.status || '').slice(0, 200);
+  } catch { return ''; }
+}
+
 function scheduleReconnect(ms = 3000) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => { reconnectTimer = null; startWa(); }, ms);

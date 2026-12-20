@@ -22,6 +22,11 @@ const state = {
   lastIncomingId: '',
   sending: false,
   notifySince: 0,
+  profileJid: null,
+  profileContact: null,
+  profileAbout: '',
+  profileLoading: false,
+  translating: new Set(),
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
@@ -120,12 +125,17 @@ function displayName(c) {
   if (!c) return '未命名客户';
   const n = String(c.name || '').trim();
   if (n && !isNumericName(n)) return n;
+  // 没有真实昵称时优先用客户编号（类似本地 AI 翻译软件的客户编号），不把一长串号码当名字
+  if (c.code) return `客户 ${c.code}`;
   const p = c.phone || '';
   if (p) return fmtPhone(p);
   const id = String(c.jid || '').split('@')[0].replace(/\D/g, '');
   return id ? `客户 ${id.slice(-6)}` : '未命名客户';
 }
 function hasRealName(c) { return !!c && !isNumericName(c.name); }
+function codeChip(c) {
+  return c && c.code ? `<span class="code-chip">${esc(c.code)}</span>` : '';
+}
 function hashNum(s) { let h = 0; for (const ch of String(s ?? '')) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h; }
 function initialsOf(c) {
   const n = String(c?.name || '').trim();
@@ -243,7 +253,7 @@ function renderCustomers() {
     if (['A', 'B', 'C'].includes(f) && c.grade !== f) return false;
     if (['ai', 'human', 'closed'].includes(f) && c.status !== f) return false;
     if (q) {
-      const hay = `${c.name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
+      const hay = `${c.code || ''} ${c.name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -263,7 +273,7 @@ function renderCustomers() {
       ? `<span class="${followDue(c) ? 'due-text' : ''}">${fmtDateTime(c.follow_up_at)}</span>${c.follow_up_note ? `<div class="muted sm">${esc(c.follow_up_note)}</div>` : ''}`
       : '<span class="muted">-</span>';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><b>${esc(displayName(c))}</b><div class="muted sm">${esc(c.lang || '')}${c.note ? ' · 📝 ' + esc(c.note) : ''}</div></div></div></td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
       <td>${countryChip(c) || '未知'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
       <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
       <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div></td>
@@ -272,7 +282,7 @@ function renderCustomers() {
       <td class="cust-sum">${esc(c.summary || '')}${c.note ? `<div class="muted sm">备注：${esc(c.note)}</div>` : ''}</td>
       <td>${fu}</td>
       <td>${fmtTime(c.last_ts)}</td>
-      <td><button class="btn sm cust-open" data-jid="${esc(c.jid)}">打开聊</button></td>
+      <td><button class="btn sm cust-open" data-jid="${esc(c.jid)}">打开</button></td>
     </tr>`;
   }).join('');
 }
@@ -288,6 +298,7 @@ $('#custSearch').addEventListener('input', (e) => { state.custQ = e.target.value
 $('#custBody').addEventListener('click', (e) => {
   const tr = e.target.closest('tr');
   if (!tr) return;
+  if (e.target.closest('.avatar')) { openProfileModal(tr.dataset.jid); return; }
   setView('chats');
   openChat(tr.dataset.jid);
 });
@@ -328,28 +339,27 @@ function renderContacts() {
     const lt = localTimeStr(c.tz);
     const countryHtml = countryChip(c);
     const phone = c.phone ? fmtPhone(c.phone) : '';
-    const metaBits = [];
-    if (lt) metaBits.push(`当地 ${lt}`);
-    if (phone && hasRealName(c)) metaBits.push(phone);
-    if (c.lang) metaBits.push(String(c.lang).toUpperCase());
+    const metaParts = [];
+    if (hasRealName(c) && c.code) metaParts.push(codeChip(c));
+    if (lt) metaParts.push(`<span>当地 ${lt}</span>`);
+    if (phone) metaParts.push(`<span>${esc(phone)}</span>`);
+    if (c.lang) metaParts.push(`<span>${esc(String(c.lang).toUpperCase())}</span>`);
     const aliasId = (!c.phone && !hasRealName(c)) ? `ID ${String(c.jid || '').split('@')[0].slice(-8)}` : '';
-    const noteLine = c.note
-      ? `<div class="ci-note">📝 ${esc(c.note)}</div>`
-      : (c.summary ? `<div class="ci-note ci-ai-note">✦ ${esc(c.summary)}</div>` : '');
-    let leftLine = '';
-    if (c.follow_up_at) leftLine = `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}`;
-    else if (aliasId) leftLine = aliasId;
+    let snippetHtml = '';
+    if (c.note) snippetHtml = `<span class="ci-note-inline">备注：${esc(c.note)}</span>`;
+    else if (c.summary) snippetHtml = `<span class="ci-ai-inline">✦ ${esc(c.summary)}</span>`;
+    else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
+    else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
     return `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
-      ${avatarHtml(c)}
+      ${avatarHtml(c, 'clickable')}
       <div class="ci-main">
         <div class="ci-top">
           <span class="ci-name"><span class="ci-country">${countryHtml}</span><span class="ci-dot">·</span>${esc(displayName(c))}</span>
           <span class="ci-time">${fmtTime(c.last_ts)}</span>
         </div>
-        <div class="ci-sub">${esc(metaBits.join(' · ') || (c.phone ? '' : '号码待同步'))}</div>
-        ${noteLine}
+        <div class="ci-sub">${metaParts.join('<span class="ci-dot">·</span>') || (c.phone ? '' : '号码待同步')}</div>
         <div class="ci-bottom">
-          <span class="ci-snippet">${esc(leftLine)}</span>
+          <span class="ci-snippet">${snippetHtml}</span>
           <span class="ci-tags">${unread}${badge}${tags.join('')}</span>
         </div>
       </div>
@@ -359,7 +369,9 @@ function renderContacts() {
 
 $('#contactList').addEventListener('click', (e) => {
   const item = e.target.closest('.contact-item');
-  if (item) openChat(item.dataset.jid);
+  if (!item) return;
+  if (e.target.closest('.avatar')) { openProfileModal(item.dataset.jid); return; } // 点头像：看资料 / 添加为客户
+  openChat(item.dataset.jid);
 });
 
 $('#chips').addEventListener('click', (e) => {
@@ -408,7 +420,7 @@ async function loadThread(force = false) {
     state.events = data.events || [];
     const c = state.contact;
     const sig = `${state.messages.length}|${state.messages[state.messages.length - 1]?.id || ''}|${state.messages.map((m) => (m.translated || '').length).join(',')}|${c.status}|${c.grade}|${c.needs_human}|${Math.floor(Date.now() / 60000)}`;
-    const psig = `${c.name}|${c.note}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.lang}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}`;
+    const psig = `${c.code}|${c.name}|${c.note}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.lang}|${c.last_ts}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}`;
     if (!force && sig === state.threadSig && psig === state.infoSig) return;
     state.threadSig = sig;
     renderChatHeader();
@@ -437,7 +449,7 @@ function renderChatHeader() {
   b.style.display = c.grade ? 'inline-block' : 'none';
   const lt = localTimeStr(c.tz);
   const ct = countryLabel(c) || '🌐 未知国家';
-  const parts = [ct, lt ? `当地 ${lt}` : '', c.phone ? fmtPhone(c.phone) : '号码未同步', STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns || 0} 轮`];
+  const parts = [c.code || '', ct, lt ? `当地 ${lt}` : '', c.phone ? fmtPhone(c.phone) : '号码待同步', STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns || 0} 轮`];
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   $('#chatSub').textContent = parts.filter(Boolean).join(' · ');
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
@@ -464,6 +476,8 @@ function renderInfoPanel() {
 
     <div class="info-sec">客户档案</div>
     <div class="info-grid">
+    ${kv('客户编号', c.code || '-')}
+    ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
     <span class="kv"><span class="k">等级</span>
       <select id="gradeSelect">
         <option value="">未评</option>
@@ -577,10 +591,18 @@ function renderMessages() {
       if (m.type === 'image') mediaHtml = `<a class="bubble-media" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="image" loading="lazy"></a>`;
       else mediaHtml = `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
     }
-    // 译文行：客户消息显示中文译文；我发出的消息若与原文不同则显示中文原文
+    // 译文：只有已翻译的消息才显示译文；没翻译的在气泡内给「立即翻译」按钮（历史对话不自动翻译，新消息自动翻译）
     let trHtml = '';
-    if (m.dir === 'in' && m.translated) trHtml = `<div class="tr"><span class="tr-tag">译</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
-    else if (m.dir === 'out' && m.translated && m.translated !== m.text) trHtml = `<div class="tr tr-orig"><span class="tr-tag">原文</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
+    if (m.translated) {
+      const isOrig = m.dir === 'out' && m.meta === 'orig';
+      trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
+    } else {
+      const raw = String(m.text || '').trim();
+      if (raw.length >= 2 && !raw.startsWith('[')) {
+        const busy = state.translating.has(m.id);
+        trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
+      }
+    }
     const who = m.sender === 'ai' ? 'AI' : m.sender === 'human' ? '我' : '';
     const bodyText = m.text && m.text !== `[${m.type}]` ? esc(m.text) : (m.type !== 'text' && !m.media ? esc(m.text) : '');
     html += `<div class="msg-row ${side}">
@@ -594,6 +616,30 @@ function renderMessages() {
   if (nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+// 气泡内「立即翻译」按钮：按条翻译，译文落库缓存，再点不会重复调模型
+$('#messages').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.tr-btn');
+  if (!btn) return;
+  const id = btn.dataset.tr;
+  if (!id || state.translating.has(id)) return;
+  state.translating.add(id);
+  btn.disabled = true;
+  btn.textContent = '翻译中…';
+  try {
+    const r = await api(`/api/messages/${encodeURIComponent(id)}/translate`, { method: 'POST' });
+    const m = state.messages.find((x) => x.id === id);
+    if (m && r.translated) m.translated = r.translated;
+    state.threadSig = '';
+    renderMessages();
+  } catch (err) {
+    toast(err.message || '翻译失败');
+    btn.disabled = false;
+    btn.textContent = '立即翻译';
+  } finally {
+    state.translating.delete(id);
+  }
+});
+
 // ---------- 发送 ----------
 async function sendMessage() {
   const input = $('#msgInput');
@@ -601,18 +647,27 @@ async function sendMessage() {
   if (!text || !state.currentJid || state.sending) return;
   state.sending = true;
   $('#btnSend').disabled = true;
+  $('#btnSend').textContent = '发送中…';
   try {
     const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text } });
     input.value = '';
     input.style.height = 'auto';
+    // 立即把刚发的消息补到界面（不等下一轮刷新），体感更快
+    const nowTs = Date.now();
+    state.messages.push({
+      id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
+      text: res.sent || text, translated: res.translated ? (res.original || text) : '', media: '', ts: nowTs, wa_ts: nowTs,
+    });
+    renderMessages();
     if (res.translated) toast('已翻译并发送');
     state.threadSig = '';
-    await loadThread(true);
+    loadThread(true);
   } catch (e) {
     toast('发送失败：' + e.message);
   } finally {
     state.sending = false;
     $('#btnSend').disabled = false;
+    $('#btnSend').textContent = '发送';
   }
 }
 $('#btnSend').addEventListener('click', sendMessage);
@@ -645,6 +700,96 @@ $('#btnInfo').addEventListener('click', () => {
   state.infoOpen = !state.infoOpen;
   renderInfoPanel();
 });
+
+// ---------- 客户资料卡（点头像）：看信息 / 添加为客户 ----------
+$('#chatAvatar').addEventListener('click', () => {
+  if (state.currentJid) openProfileModal(state.currentJid);
+});
+
+async function openProfileModal(jid) {
+  if (!jid) return;
+  state.profileJid = jid;
+  state.profileAbout = '';
+  state.profileLoading = true;
+  let c = null;
+  if (state.contact && state.contact.jid === jid) c = state.contact;
+  if (!c) c = state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || null;
+  if (!c) {
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(jid)}`);
+      c = r.contact;
+    } catch (e) { toast(e.message || '客户不存在'); return; }
+  }
+  if (state.profileJid !== jid) return;
+  state.profileContact = c;
+  renderProfileModal();
+  $('#profileModal').classList.remove('hidden');
+  // 异步补读 WhatsApp 个性签名（失败静默）
+  api(`/api/contacts/${encodeURIComponent(jid)}/about`).then((r) => {
+    if (state.profileJid !== jid) return;
+    state.profileLoading = false;
+    state.profileAbout = r.about || '';
+    const el = $('#pmAbout');
+    if (el) el.textContent = state.profileAbout || '未设置或读取不到';
+  }).catch(() => {
+    if (state.profileJid !== jid) return;
+    state.profileLoading = false;
+    const el = $('#pmAbout');
+    if (el) el.textContent = '未设置或读取不到';
+  });
+}
+
+function renderProfileModal() {
+  const c = state.profileContact;
+  const body = $('#profileModalBody');
+  if (!c || !body) return;
+  const lt = localTimeStr(c.tz);
+  const isFriend = tagsOf(c).includes('已加好友');
+  body.innerHTML = `
+    <div class="pm-hero">
+      ${avatarHtml(c, 'xl')}
+      <div class="pm-id">
+        <div class="pm-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
+        <div class="pm-sub">${codeChip(c)}${countryChip(c)}</div>
+        <div class="pm-sub">${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
+      </div>
+    </div>
+    <div class="pm-grid">
+      <div><span class="k">客户编号</span><span class="v">${esc(c.code || '-')}</span></div>
+      <div><span class="k">手机号</span><span class="v">${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}</span></div>
+      <div><span class="k">国家 / 地区</span><span class="v">${countryChip(c) || '未知'}</span></div>
+      <div><span class="k">当地当前时间</span><span class="v">${lt ? `${lt}${c.tz ? '（' + esc(c.tz) + '）' : ''}` : '未知'}</span></div>
+      <div><span class="k">语言</span><span class="v">${esc((c.lang || '-').toUpperCase())}</span></div>
+      <div><span class="k">最近联系</span><span class="v">${c.last_ts ? fmtDateTime(c.last_ts) : '-'}</span></div>
+      <div class="wide"><span class="k">WhatsApp 签名</span><span class="v" id="pmAbout">${state.profileLoading ? '读取中…' : esc(state.profileAbout || '未设置或读取不到')}</span></div>
+    </div>
+    <label class="pf-row"><span>客户昵称</span><input id="pmName" maxlength="80" value="${esc(hasRealName(c) ? c.name : '')}" placeholder="对方未公开昵称时手动填写，如 Carlos"></label>
+    <label class="pf-row col"><span>备注</span><textarea id="pmNote" rows="2" maxlength="1500" placeholder="客户背景、需求、报价记录…">${esc(c.note || '')}</textarea></label>
+    <div class="pm-tags">${tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('') || '<span class="muted sm">暂无标签</span>'}</div>
+    <div class="modal-foot">
+      <button class="btn" id="pmOpen">打开对话</button>
+      <button class="btn ${isFriend ? 'primary-ghost' : 'primary'}" id="pmAdd">${isFriend ? '已添加为客户 ✓' : '添加为客户'}</button>
+    </div>`;
+  $('#pmOpen').onclick = () => {
+    $('#profileModal').classList.add('hidden');
+    setView('chats');
+    openChat(c.jid);
+  };
+  $('#pmAdd').onclick = async () => {
+    const name = ($('#pmName')?.value || '').trim();
+    const note = $('#pmNote')?.value || '';
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/add`, { method: 'POST', body: { name, note } });
+      state.profileContact = r.contact;
+      if (state.contact && state.contact.jid === c.jid) { state.contact = r.contact; state.events = r.events || state.events; }
+      toast('已添加为客户，昵称和备注已保存');
+      state.threadSig = ''; state.infoSig = '';
+      renderProfileModal();
+      renderContacts();
+      if (state.currentJid === c.jid) loadThread(true);
+    } catch (e) { toast(e.message || '操作失败'); }
+  };
+}
 
 // ---------- AI 总开关 ----------
 function applySettings() {

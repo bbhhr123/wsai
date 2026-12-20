@@ -92,6 +92,7 @@ CREATE INDEX IF NOT EXISTS idx_docs_updated ON docs(updated_ts DESC);
 // ---------- 轻量迁移：老库补列（幂等） ----------
 const contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name));
 const NEW_CONTACT_COLS = [
+  ['code', "TEXT DEFAULT ''"],            // 客户编号 C0001（按入库顺序自动生成，类似本地 AI 翻译软件）
   ['country_code', "TEXT DEFAULT ''"],   // ISO2 国家码（由手机号区号识别）
   ['tz', "TEXT DEFAULT ''"],             // IANA 时区，用来算客户当地时间
   ['note', "TEXT DEFAULT ''"],           // 人工备注
@@ -200,6 +201,61 @@ function safeParse(s, fallback) {
   try { return JSON.parse(s); } catch { return fallback; }
 }
 
+// ---------- 客户编号 C0001 ----------
+export function nextContactCode() {
+  try {
+    const rows = db.prepare("SELECT code FROM contacts WHERE code LIKE 'C%'").all();
+    let max = 0;
+    for (const r of rows) {
+      const m = String(r.code || '').match(/^C(\d+)$/);
+      if (m) max = Math.max(max, Number(m[1]) || 0);
+    }
+    return 'C' + String(max + 1).padStart(4, '0');
+  } catch { return 'C' + String(Date.now()).slice(-6); }
+}
+
+/** 启动时为没有编号的老客户按入库顺序补齐编号（幂等） */
+export function ensureContactCodes() {
+  let n = 0;
+  try {
+    const rows = db.prepare("SELECT jid FROM contacts WHERE code IS NULL OR code = '' ORDER BY COALESCE(created_ts, 0), rowid").all();
+    if (!rows.length) return 0;
+    let next = Number(String(nextContactCode()).slice(1)) || 1;
+    const upd = db.prepare('UPDATE contacts SET code = ? WHERE jid = ?');
+    db.transaction(() => {
+      for (const r of rows) { upd.run('C' + String(next++).padStart(4, '0'), r.jid); n++; }
+    })();
+  } catch (e) { console.warn('[db] ensureContactCodes:', e.message); }
+  return n;
+}
+
+/** 最近联系时间 = 会话里最后一条消息的时间（修复历史导入时被写成"当前时间"的问题） */
+export function repairLastTs() {
+  let n = 0;
+  try {
+    const r = db.prepare(
+      `UPDATE contacts SET last_ts = (
+         SELECT MAX(ts) FROM messages WHERE messages.jid = contacts.jid
+       ) WHERE EXISTS (SELECT 1 FROM messages WHERE messages.jid = contacts.jid)
+         AND last_ts != (SELECT MAX(ts) FROM messages WHERE messages.jid = contacts.jid)`
+    ).run();
+    n = r.changes || 0;
+  } catch (e) { console.warn('[db] repairLastTs:', e.message); }
+  return n;
+}
+
+/** 某客户最近联系时间推进到 ts（只增不减） */
+export function bumpLastTs(jid, ts) {
+  const t = Number(ts) || 0;
+  if (!jid || t <= 0) return;
+  try { db.prepare('UPDATE contacts SET last_ts = CASE WHEN COALESCE(last_ts, 0) < ? THEN ? ELSE last_ts END WHERE jid = ?').run(t, t, jid); } catch {}
+}
+
+/** 取单条消息（按需翻译用） */
+export function getMessage(id) {
+  try { return db.prepare('SELECT * FROM messages WHERE id = ?').get(id) || null; } catch { return null; }
+}
+
 /** 新消息到达时创建/更新联系人；返回 { contact, isNew } */
 export function touchContact(jid, pushName, sourceAd) {
   const now = Date.now();
@@ -210,9 +266,9 @@ export function touchContact(jid, pushName, sourceAd) {
   const isPn = !!pn && !isNumericName(pn);
   if (!exists) {
     db.prepare(
-      `INSERT INTO contacts(jid, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
-       VALUES(?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
-    ).run(jid, phone, pn || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, now);
+      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
+    ).run(jid, nextContactCode(), phone, pn || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0);
     return { contact: getContact(jid), isNew: true };
   }
   // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）
@@ -227,7 +283,7 @@ export function touchContact(jid, pushName, sourceAd) {
     db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pn, jid);
   }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
-  db.prepare('UPDATE contacts SET last_ts = ? WHERE jid = ?').run(now, jid);
+  // 注意：last_ts（最近联系时间）由消息落库时间决定，这里不再写"当前时间"，避免把老客户顶到最上面
   return { contact: getContact(jid), isNew: false };
 }
 
@@ -271,6 +327,7 @@ export function mergeContactJid(fromJid, toJid) {
       } else {
         const name = bestName(b.name, a.name);
         const merged = {
+          code: b.code || a.code || '',
           phone: b.phone || phone,
           name,
           country: b.country || geo.country || a.country || '',
@@ -338,8 +395,8 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   else if (filter === 'closed') where.push("status = 'closed'");
   else if (filter === 'followup') { where.push('follow_up_at > 0 AND follow_up_at <= ?'); args.push(now); } // 到期/逾期待跟进
   if (q) {
-    where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ?)');
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ? OR code LIKE ?)');
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const lim = Math.max(1, Math.min(2000, Number(limit) || 500));
   const sql = `SELECT * FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;

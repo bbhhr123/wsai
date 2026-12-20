@@ -504,3 +504,213 @@ input, textarea, select { font: inherit; color: inherit; }
   .brand { font-size: 20px; }
   .cust-table { font-size: 13.5px; }
 }
+/* =====================================================================
+   v0.6.0 — 大气感升级 / 客户编号 / 气泡立即翻译 / 头像资料卡
+   ===================================================================== */
+:root {
+  --side-w: 440px;
+  --chat-col: 1180px;
+}
+body { font-size: 15.5px; }
+
+/* 侧栏：更宽的呼吸感与层次 */
+.sidebar {
+  width: var(--side-w); min-width: 380px;
+  background:
+    radial-gradient(520px 260px at 0% 0%, rgba(59, 130, 246, .16), transparent 65%),
+    linear-gradient(180deg, #0c1324 0%, #0a1020 100%);
+  border-right: 1px solid var(--line-strong);
+  box-shadow: 8px 0 30px rgba(0, 0, 0, .25);
+}
+.side-head { padding: 20px 18px 12px; }
+.brand { font-size: 26px; letter-spacing: .4px; }
+.brand-sub { font-size: 13.5px; }
+.side-tabs { margin: 6px 16px 14px; padding: 6px; border-radius: 16px; background: rgba(255, 255, 255, .035); }
+.side-tab { padding: 10px 0; font-size: 15.5px; border-radius: 11px; }
+.search-row { padding: 0 16px 12px; }
+.search-row input { padding: 12px 15px; border-radius: 13px; font-size: 15px; }
+.chips { padding: 0 16px 12px; gap: 8px; }
+.chip { padding: 7px 14px; font-size: 14px; }
+.ai-row { margin: 0 16px 12px; padding: 11px 15px; border-radius: 13px; }
+.stats-row { padding: 10px 18px; font-size: 14px; gap: 8px 16px; }
+.contact-list { padding: 8px 10px 18px; }
+.contact-item { gap: 13px; padding: 14px 12px; border-radius: 16px; margin-bottom: 4px; }
+.avatar { width: 50px; height: 50px; font-size: 16px; }
+.avatar.lg { width: 54px; height: 54px; font-size: 18px; }
+.avatar.clickable { cursor: pointer; transition: transform .15s, box-shadow .15s; }
+.avatar.clickable:hover { transform: scale(1.05); box-shadow: 0 0 0 2px rgba(139, 92, 246, .65), 0 0 18px rgba(99, 102, 241, .35); }
+.ci-name { font-size: 16.5px; }
+.ci-sub { font-size: 14px; margin-top: 3px; }
+.ci-note { font-size: 14px; margin-top: 6px; padding: 3px 9px; border-radius: 8px; }
+.ci-bottom { margin-top: 8px; }
+.ci-snippet { font-size: 13.5px; }
+.ci-time { font-size: 13px; }
+
+/* 聊天头部：更挺拔 */
+.chat-head {
+  padding: 16px 28px; gap: 14px;
+  background: linear-gradient(180deg, rgba(13, 20, 38, .92), rgba(10, 16, 32, .82));
+  border-bottom: 1px solid var(--line-strong);
+}
+.chat-avatar { cursor: pointer; border-radius: 50%; }
+.chat-avatar .avatar { transition: transform .15s, box-shadow .15s; }
+.chat-avatar:hover .avatar { transform: scale(1.04); box-shadow: 0 0 0 2px rgba(139, 92, 246, .7), 0 0 20px rgba(99, 102, 241, .4); }
+.chat-name { font-size: 20px; gap: 10px; }
+.chat-sub { font-size: 14px; margin-top: 3px; }
+.chat-actions .btn.sm { padding: 8px 14px; font-size: 14px; }
+.chat-actions .icon-btn { font-size: 19px; padding: 8px 10px; }
+
+/* 空状态：欢迎页质感 */
+.empty-chat { gap: 14px; }
+.empty-logo {
+  font-size: 72px; letter-spacing: 1px; opacity: .95;
+  filter: drop-shadow(0 10px 34px rgba(99, 102, 241, .35));
+}
+.empty-title { margin: 4px 0 0; font-size: 26px; font-weight: 800; color: var(--txt); letter-spacing: .5px; }
+.empty-sub { margin: 0; max-width: 520px; line-height: 1.7; font-size: 15.5px; }
+.empty-feats { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 10px; }
+.empty-feats span {
+  font-size: 13.5px; color: #c7d2fe; padding: 7px 14px; border-radius: 999px;
+  background: rgba(99, 102, 241, .12); border: 1px solid rgba(139, 92, 246, .32);
+}
+
+/* 消息区：居中宽列，更像专业 IM 工作台 */
+.messages {
+  padding: 30px max(28px, calc((100% - var(--chat-col)) / 2));
+  gap: 14px;
+  background-image:
+    radial-gradient(640px 320px at 85% 0%, rgba(99, 102, 241, .09), transparent 65%),
+    radial-gradient(rgba(255, 255, 255, .04) 1px, transparent 1px);
+  background-size: auto, 28px 28px;
+}
+.bubble {
+  max-width: 68%; padding: 12px 17px 8px; border-radius: 20px; font-size: 16px; line-height: 1.62;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .26);
+}
+.msg-row.in .bubble { background: linear-gradient(180deg, #1a2540, #151e33); border: 1px solid rgba(148, 163, 184, .2); border-bottom-left-radius: 6px; }
+.msg-row.out .bubble { box-shadow: 0 10px 26px rgba(37, 99, 235, .24); border-bottom-right-radius: 6px; }
+.msg-day { font-size: 13px; padding: 5px 16px; margin: 8px 0; backdrop-filter: blur(6px); }
+.meta { font-size: 12.5px; margin-top: 5px; }
+
+/* 气泡内「立即翻译」按钮 */
+.tr-btn {
+  margin-top: 9px; padding: 5px 12px; border-radius: 9px; font-size: 13px; font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, .4); background: rgba(255, 255, 255, .06); color: #c7d2fe;
+  transition: background .15s, border-color .15s, color .15s; display: inline-flex; align-items: center; gap: 5px;
+}
+.tr-btn:hover { background: rgba(99, 102, 241, .24); border-color: rgba(139, 92, 246, .65); color: #fff; }
+.tr-btn:disabled { opacity: .65; cursor: wait; }
+.msg-row.out .tr-btn { border-color: rgba(255, 255, 255, .32); color: #e0e7ff; }
+
+/* 客户编号小徽章 */
+.code-chip {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-weight: 700;
+  letter-spacing: .4px; color: #c4b5fd; background: rgba(139, 92, 246, .16); border: 1px solid rgba(139, 92, 246, .4);
+  white-space: nowrap; vertical-align: 1px; font-variant-numeric: tabular-nums;
+}
+
+/* 输入区：与消息列对齐 */
+.composer {
+  padding: 16px max(28px, calc((100% - var(--chat-col)) / 2)) calc(16px + env(safe-area-inset-bottom));
+  gap: 12px;
+}
+.composer textarea { min-height: 50px; padding: 13px 18px; border-radius: 18px; font-size: 16px; }
+.composer .btn.primary { padding: 13px 28px; border-radius: 16px; font-size: 16px; }
+
+/* 客户资料卡弹窗 */
+.profile-card { width: 560px; }
+.pm-hero { display: flex; gap: 16px; align-items: center; padding: 4px 0 6px; }
+.avatar.xl { width: 78px; height: 78px; font-size: 26px; box-shadow: 0 0 0 2px rgba(139, 92, 246, .45), 0 10px 24px rgba(0, 0, 0, .35); }
+.pm-id { min-width: 0; flex: 1; }
+.pm-name { font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pm-sub { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 6px; font-size: 14px; color: var(--txt2); }
+.pm-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px;
+  background: rgba(255, 255, 255, .035); border: 1px solid var(--line); border-radius: 14px; padding: 13px 15px;
+}
+.pm-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pm-grid > div.wide { grid-column: 1 / -1; }
+.pm-grid .k { font-size: 12.5px; color: var(--muted); }
+.pm-grid .v { font-size: 14.5px; color: var(--txt); word-break: break-word; }
+.pm-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.profile-card .pf-row > span { width: 74px; }
+.profile-card .pf-row input, .profile-card .pf-row textarea {
+  flex: 1; min-width: 0; background: var(--bg3); border: 1px solid var(--line-strong); border-radius: 10px;
+  padding: 9px 12px; font-size: 14.5px; color: var(--txt); outline: none; font-family: inherit;
+}
+.profile-card .pf-row textarea { resize: vertical; }
+.profile-card .pf-row input:focus, .profile-card .pf-row textarea:focus { border-color: var(--accent); }
+.profile-card .modal-foot { justify-content: flex-end; }
+.profile-card .modal-foot #pmOpen { margin-right: auto; }
+
+/* 客户管理表格间距 */
+.cust-table td { padding: 14px 15px; }
+.cust-table th { padding: 13px 15px; }
+.cust-head { padding: 18px 24px; }
+.docs-head { padding: 18px 24px; }
+.doc-form { padding: 22px 26px 36px; max-width: 1280px; }
+.info-panel { padding: 16px 28px; }
+
+/* 大屏 */
+@media (min-width: 1600px) {
+  :root { --side-w: 470px; --chat-col: 1240px; }
+  .sidebar { width: var(--side-w); }
+  body { font-size: 16px; }
+  .ci-name { font-size: 17px; }
+  .chat-name { font-size: 21px; }
+  .bubble { font-size: 16.5px; max-width: 64%; }
+}
+@media (max-width: 1100px) and (min-width: 781px) {
+  :root { --side-w: 380px; }
+  .sidebar { width: 380px; min-width: 340px; }
+}
+
+/* 手机端保持紧凑（覆盖上面的桌面放宽） */
+@media (max-width: 780px) {
+  .sidebar { width: 100%; min-width: 0; }
+  .side-head { padding: 12px 12px 8px; }
+  .brand { font-size: 21px; }
+  .contact-item { padding: 11px 10px; gap: 11px; }
+  .avatar { width: 46px; height: 46px; }
+  .chat-head { padding: 10px 10px; gap: 6px; }
+  .chat-avatar .avatar.lg { width: 38px; height: 38px; font-size: 14px; }
+  .chat-name { font-size: 16px; gap: 6px; }
+  .chat-sub { font-size: 12px; }
+  .chat-actions .btn.sm { padding: 6px 8px; font-size: 12.5px; }
+  .messages { padding: 16px 12px; gap: 10px; }
+  .bubble { max-width: 88%; font-size: 15.5px; padding: 10px 14px 7px; }
+  .composer { padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .composer textarea { min-height: 44px; padding: 10px 14px; font-size: 15.5px; }
+  .composer .btn.primary { padding: 11px 16px; font-size: 15px; }
+  .empty-logo { font-size: 52px; }
+  .empty-title { font-size: 20px; }
+  .empty-sub { font-size: 14px; }
+  .pm-grid { grid-template-columns: 1fr; }
+  .profile-card .pf-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .profile-card .pf-row > span { width: auto; }
+  .profile-card .pf-row input, .profile-card .pf-row textarea { width: 100%; flex: none; }
+  .pm-name { font-size: 18px; }
+  .avatar.xl { width: 62px; height: 62px; }
+  .info-panel { padding: 12px 14px; }
+}
+
+/* v0.6.0 修复轮：资料卡表单行 / 列表三行紧凑 / 客户表适配 1600 宽 */
+.profile-card .modal-body .pf-row { flex-direction: row; align-items: center; gap: 10px; }
+.profile-card .modal-body .pf-row.col { align-items: flex-start; }
+.ci-bottom { margin-top: 6px; }
+.ci-snippet .ci-dot { margin: 0 5px; }
+.ci-snippet .ci-ai-inline { color: #a5b4fc; }
+.ci-snippet .ci-note-inline { color: #cbd5f5; }
+.ci-sub { display: flex; align-items: center; flex-wrap: nowrap; gap: 0; }
+.ci-sub .code-chip { margin-right: 2px; }
+.customers-view .cust-table { min-width: 1000px; }
+.customers-view .cust-table td { padding: 12px 11px; }
+.customers-view .cust-table th { padding: 12px 11px; }
+.customers-view .cust-table td:nth-child(2), .customers-view .cust-table td:nth-child(3) { white-space: nowrap; }
+.cust-cell { min-width: 196px; gap: 9px; }
+.cust-sum { min-width: 170px; max-width: 240px; }
+.cust-open { padding: 5px 11px; }
+@media (max-width: 780px) {
+  .profile-card .modal-body .pf-row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .profile-card .modal-body .pf-row > span { width: auto; }
+}
