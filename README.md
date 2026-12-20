@@ -1,7 +1,7 @@
 # wsai 知识库自动备份（Gitee 专用分支）
 
-- 最近备份时间（北京时间）：2026-12-21 04:05
-- 本次触发原因：初始化备份
+- 最近备份时间（北京时间）：2026-12-21 04:10
+- 本次触发原因：天贸复盘回灌
 - 备份分支：`kb-backup`（与代码分支分开，互不干扰）
 - 自动备份规则：知识库每次在网页端新增 / 修改 / 删除，或「天贸复盘」回灌新规则后，系统自动重新生成本目录并提交推送到 Gitee；每次提交都保留历史版本。
 - 目录说明：
@@ -16,8 +16,8 @@
 ### 通用销售谈判库
 
 - 版本：2026-12-21-v9
-- 更新时间（北京时间）：2026-12-21 03:01
-- 条目总数：523 条（111 个分类）
+- 更新时间（北京时间）：2026-12-21 04:10
+- 条目总数：534 条（111 个分类）
 - 整库文件：[general/sales_playbook.json](general/sales_playbook.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -132,13 +132,13 @@
 | 买家心理与跨文化 v8 | `buyer_psychology_culture_v8` | 10 | [general/categories/buyer_psychology_culture_v8.json](general/categories/buyer_psychology_culture_v8.json) |
 | 售后复购增长 v8 | `after_sales_growth_v8` | 8 | [general/categories/after_sales_growth_v8.json](general/categories/after_sales_growth_v8.json) |
 | AI 语气红线 v8 | `ai_tone_guard_v8` | 10 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
-| 复盘规则（通用销售 / 谈判） | `review_rules` | 9 | [general/categories/review_rules.json](general/categories/review_rules.json) |
+| 复盘规则（通用销售 / 谈判） | `review_rules` | 20 | [general/categories/review_rules.json](general/categories/review_rules.json) |
 
 ### 行业技能库（箱包）
 
 - 版本：2026-12-21-v1
-- 更新时间（北京时间）：2026-12-21 03:01
-- 条目总数：41 条（4 个分类）
+- 更新时间（北京时间）：2026-12-21 04:10
+- 条目总数：45 条（4 个分类）
 - 整库文件：[industry/bags.json](industry/bags.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -146,7 +146,7 @@
 | 箱包术语 / 材质 / 工艺 | `glossary` | 16 | [industry/categories/glossary.json](industry/categories/glossary.json) |
 | 箱包对话技巧 | `dialogue_tips` | 14 | [industry/categories/dialogue_tips.json](industry/categories/dialogue_tips.json) |
 | 箱包产品卡片纪律 | `product_card_policy` | 5 | [industry/categories/product_card_policy.json](industry/categories/product_card_policy.json) |
-| 复盘规则（箱包行业） | `review_rules` | 6 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
+| 复盘规则（箱包行业） | `review_rules` | 10 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
 
 ## 如何按分类下载
 

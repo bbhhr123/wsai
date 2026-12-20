@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 03:01",
+  "libraryUpdatedAt": "2026-12-21 04:10",
   "category": {
     "id": "pain_points.core",
     "label": "痛点分析 / 核心",
@@ -12,7 +12,7 @@
     ],
     "count": 4
   },
-  "exportedAt": "2026-12-20T20:05:39.234Z",
+  "exportedAt": "2026-12-20T20:10:58.428Z",
   "items": [
     "客户没明说的痛点大多来自“风险”：怕质量不稳/样品与大货不一致、怕付了钱收不到货、怕起订量压库存、怕沟通慢没人负责、怕 logo/颜色/包装做错、怕价格不透明、怕交期和物流不确定。",
     "先回应痛点再问需求：客户一表达顾虑/犹豫，先用一句话复述他的担心（如 So you want to make sure bulk quality matches the sample, right?），再问一个诊断问题；不要马上辩解或甩资料。",
