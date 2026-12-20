@@ -33,7 +33,7 @@ export const config = {
   ai: {
     paceMinMs: Number(process.env.PACE_MIN_MS || 1600),
     paceMaxMs: Number(process.env.PACE_MAX_MS || 4200),
-    maxBotTurns: Number(process.env.MAX_BOT_TURNS || 15),
+    maxBotTurns: Number(process.env.MAX_BOT_TURNS || 60),
     maxOutPerDay: Number(process.env.MAX_OUT_PER_DAY || 300),
   },
   mediaDir: path.join(DATA_DIR, 'media'),

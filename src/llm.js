@@ -224,3 +224,20 @@ export async function translateToLang(text, langCode, opts = {}) {
   if (r) cacheSet(ck, r);
   return r;
 }
+
+/** 预热翻译缓存：AI 回复建议已带目标语言译文，用户点击后发送可直接命中缓存秒发 */
+export function primeTranslateCache(langCode, zhText, targetText) {
+  const lang = String(langCode || 'en').toLowerCase().trim() || 'en';
+  const zh = String(zhText || '').trim();
+  const target = String(targetText || '').trim();
+  if (!zh || !target) return;
+  cacheSet(`out:${lang}:${zh}`, target);
+  if (lang === 'en') cacheSet(`out:en:${zh}`, target);
+}
+
+/** 附加翻译缓存（AI 代理回复成稿时用，避免重新翻译） */
+export function primeZhCache(sourceText, zhText) {
+  const s = String(sourceText || '').trim();
+  const z = String(zhText || '').trim();
+  if (s && z) cacheSet(`zh:${s}`, z);
+}

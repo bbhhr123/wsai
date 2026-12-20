@@ -39,6 +39,23 @@ export async function fetchWaAbout(jid) {
   } catch { return ''; }
 }
 
+/** 验证手机号是否注册了 WhatsApp（添加联系人表单用） */
+export async function checkWaNumber(phoneRaw) {
+  if (!sock || st.state !== 'connected') return { ok: false, error: 'WhatsApp 未连接' };
+  const digits = String(phoneRaw || '').replace(/\D/g, '');
+  if (digits.length < 7 || digits.length > 15) return { ok: false, error: '号码格式不正确（需带国家区号）' };
+  try {
+    const r = await Promise.race([
+      sock.onWhatsApp(`${digits}@s.whatsapp.net`),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
+    ]);
+    const hit = Array.isArray(r) ? r.find((x) => x && x.exists) : null;
+    return { ok: true, exists: !!hit, jid: hit?.jid || `${digits}@s.whatsapp.net` };
+  } catch (e) {
+    return { ok: false, error: e.message || '查询失败' };
+  }
+}
+
 function scheduleReconnect(ms = 3000) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => { reconnectTimer = null; startWa(); }, ms);

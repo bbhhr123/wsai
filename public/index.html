@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
-  <title>wsai · WhatsApp 外贸 AI 接待台</title>
-  <link rel="stylesheet" href="/style.css?v=8">
+  <title>wsai · WhatsApp 外贸 AI 工作台</title>
+  <link rel="stylesheet" href="/style.css?v=13">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -13,7 +13,7 @@
   <div id="loginView" class="login-view hidden">
     <form id="loginForm" class="login-card">
       <div class="brand-lg">wsai</div>
-      <p class="muted">WhatsApp 询盘 AI 初筛与接待台</p>
+      <p class="muted">WhatsApp 外贸 AI 工作台</p>
       <input id="loginPassword" type="password" placeholder="后台密码" autocomplete="current-password" required>
       <button class="btn primary wide" type="submit">登录</button>
       <p id="loginErr" class="err"></p>
@@ -24,7 +24,7 @@
   <div id="appView" class="app hidden">
     <aside id="sidebar" class="sidebar">
       <div class="side-head">
-        <div class="brand">wsai<span class="brand-sub">询盘初筛</span></div>
+        <div class="brand">wsai<span class="brand-sub">外贸工作台</span></div>
         <div class="side-actions">
           <button id="btnBell" class="bell-btn" title="桌面消息提醒：开启后新客户来信会在电脑弹出系统通知（点击可开关提示音）">🔔 开提醒</button>
           <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
@@ -45,7 +45,7 @@
         <button data-filter="C" class="chip">C 类</button>
       </div>
       <div class="ai-row">
-        <span>AI 自动接待</span>
+        <span>AI 自动接待 · 全自动成交</span>
         <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
       </div>
       <div id="statsRow" class="stats-row"></div>
@@ -55,6 +55,7 @@
     <!-- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 -->
     <section id="docsView" class="docs-view hidden">
       <div class="docs-head">
+        <button id="btnDocsBack" class="icon-btn mobile-back" title="返回聊天">←</button>
         <div class="docs-tabs" id="docsTabs">
           <button data-dt="quotation" class="chip active">报价单 Quotation</button>
           <button data-dt="pi" class="chip">形式发票 PI</button>
@@ -133,29 +134,43 @@
       </div>
     </section>
 
-    <!-- 客户管理（全量客户表：国家/当地时间/标签/跟进） -->
+    <!-- 客户管理（全量客户表：国家/当地时间/标签/阶段/跟进） -->
     <section id="customersView" class="customers-view hidden">
       <div class="cust-head">
+        <button id="btnCustBack" class="icon-btn mobile-back" title="返回聊天">←</button>
         <b>客户管理</b>
         <span id="custStats" class="muted"></span>
+        <div class="cust-head-actions">
+          <select id="custStage" title="按销售阶段筛选">
+            <option value="">全部阶段</option>
+            <option value="new">新询盘</option>
+            <option value="contacted">已联系</option>
+            <option value="quoted">已报价</option>
+            <option value="sampling">样品中</option>
+            <option value="won">已成交</option>
+            <option value="lost">已流失</option>
+          </select>
+          <button id="btnExportCust" class="btn sm" title="导出全部客户到 CSV（Excel 可打开）">⬇ 导出 CSV</button>
+        </div>
         <div class="cust-filters" id="custFilters">
           <button data-cf="all" class="chip active">全部</button>
           <button data-cf="A" class="chip">A 类</button>
           <button data-cf="B" class="chip">B 类</button>
           <button data-cf="C" class="chip">C 类</button>
+          <button data-cf="saved" class="chip">已加好友</button>
           <button data-cf="followup" class="chip">待跟进(到期)</button>
           <button data-cf="ai" class="chip">AI 代聊中</button>
           <button data-cf="human" class="chip">人工跟进</button>
           <button data-cf="closed" class="chip">已结束</button>
           <button data-cf="tagged" class="chip">有标签</button>
         </div>
-        <input id="custSearch" placeholder="搜索 姓名 / 号码 / 国家 / 备注 / 标签">
+        <input id="custSearch" placeholder="搜索 姓名 / 号码 / 国家 / 备注 / 标签 / 编号">
       </div>
       <div class="cust-table-wrap">
         <table class="cust-table">
           <thead><tr>
-            <th>客户</th><th>国家 / 当地时间</th><th>手机号</th><th>等级</th><th>状态</th>
-            <th>标签</th><th>AI 摘要</th><th>下次跟进</th><th>最近联系</th><th></th>
+            <th>客户</th><th>国家 / 当地时间</th><th>手机号</th><th>等级 / 阶段</th><th>状态</th>
+            <th>标签</th><th>AI 摘要 / 备注</th><th>下次跟进</th><th>最近联系</th><th></th>
           </tr></thead>
           <tbody id="custBody"></tbody>
         </table>
@@ -165,39 +180,62 @@
     <main id="chatPane" class="chat-pane">
       <div id="emptyChat" class="empty-chat">
         <div class="empty-logo">wsai</div>
-        <h2 class="empty-title">WhatsApp 外贸 AI 接待台</h2>
-        <p class="empty-sub">从左侧选一个客户开始聊；新询盘由 AI 自动接待、自动翻译并按 A/B/C 初筛分级</p>
+        <h2 class="empty-title">WhatsApp 外贸 AI 工作台</h2>
+        <p class="empty-sub">从左侧选一个客户开始聊；AI 全自动接待、自动翻译、自动填写客户资料并主动跟进到成交</p>
         <div class="empty-feats">
-          <span>AI 初筛分级</span><span>自动翻译</span><span>客户跟进</span><span>报价单 / PI</span>
+          <span>AI 全自动成交</span><span>AI 聊天建议</span><span>文件/图片/语音</span><span>客户管理</span><span>报价单 / PI</span>
         </div>
       </div>
 
       <div id="chatView" class="chat-view hidden">
-        <header class="chat-head">
-          <button id="btnBack" class="icon-btn back-btn" title="返回列表">←</button>
-          <div id="chatAvatar" class="chat-avatar" title="查看客户资料 / 添加为客户"></div>
-          <div class="chat-title">
-            <div class="chat-name"><span id="chatName"></span><span id="chatBadge" class="badge"></span></div>
-            <div class="chat-sub" id="chatSub"></div>
+        <div class="chat-main">
+          <header class="chat-head">
+            <button id="btnBack" class="icon-btn back-btn" title="返回列表">←</button>
+            <div id="chatAvatar" class="chat-avatar" title="查看客户资料 / 添加为客户"></div>
+            <div class="chat-title">
+              <div class="chat-name"><span id="chatName"></span><span id="chatBadge" class="badge"></span></div>
+              <div class="chat-sub" id="chatSub"></div>
+            </div>
+            <div class="chat-actions">
+              <button id="btnTakeover" class="btn sm">人工接管</button>
+              <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
+              <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
+            </div>
+          </header>
+          <div id="pinBar" class="pin-bar hidden"></div>
+          <div class="chat-body">
+            <div id="messages" class="messages"></div>
           </div>
-          <div class="chat-actions">
-            <button id="btnTakeover" class="btn sm">人工接管</button>
-            <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
-            <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
-          </div>
-        </header>
-
-        <section id="infoPanel" class="info-panel hidden"></section>
-
-        <div id="messages" class="messages"></div>
-
-        <footer class="composer">
-          <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行" placeholder="输入中文或英文，自动翻译发送"></textarea>
-          <button id="btnSend" class="btn primary">发送</button>
-        </footer>
+          <div id="suggestBar" class="suggest-bar hidden"></div>
+          <div id="replyBar" class="reply-bar hidden"></div>
+          <footer class="composer">
+            <div class="composer-main">
+              <button id="btnAttach" class="cmp-btn" title="附件：图片 / 视频 / 文档 / 音频 / 快捷回复">＋</button>
+              <button id="btnEmoji" class="cmp-btn" title="表情">😊</button>
+              <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行" placeholder="输入中文或英文，自动翻译发送"></textarea>
+              <button id="btnSuggest" class="cmp-btn cmp-suggest" title="AI 聊天建议">✨</button>
+              <button id="btnSend" class="btn primary send-btn">发送</button>
+            </div>
+            <div id="attachMenu" class="pop-menu hidden">
+              <button data-attach="media">🖼️ 照片和视频</button>
+              <button data-attach="doc">📄 文档</button>
+              <button data-attach="audio">🎤 音频</button>
+              <button data-attach="quick">⚡ 快捷回复</button>
+            </div>
+            <div id="emojiPanel" class="emoji-panel hidden"></div>
+            <div id="quickPanel" class="quick-panel hidden"></div>
+            <input type="file" id="fileImage" accept="image/*,video/*" class="hidden">
+            <input type="file" id="fileDoc" class="hidden">
+            <input type="file" id="fileAudio" accept="audio/*" class="hidden">
+          </footer>
+        </div>
+        <aside id="infoPanel" class="info-drawer hidden"></aside>
       </div>
     </main>
   </div>
+
+  <!-- 消息右键/长按菜单 -->
+  <div id="msgMenu" class="msg-menu hidden"></div>
 
   <!-- WhatsApp 连接弹窗 -->
   <div id="waModal" class="modal hidden">
@@ -215,10 +253,34 @@
     </div>
   </div>
 
+  <!-- 添加联系人（名字/姓氏/区号/号码/验证 WhatsApp） -->
+  <div id="contactAddModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b>添加为客户</b><button class="icon-btn modal-close" data-close="contactAddModal">✕</button></div>
+      <div id="contactAddBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 发送媒体：预览 + 说明文字 -->
+  <div id="uploadModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b id="uploadTitle">发送文件</b><button class="icon-btn modal-close" data-close="uploadModal">✕</button></div>
+      <div id="uploadBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 转发：选择目标客户 -->
+  <div id="forwardModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b>转发给客户</b><button class="icon-btn modal-close" data-close="forwardModal">✕</button></div>
+      <div id="forwardBody" class="modal-body"></div>
+    </div>
+  </div>
+
   <!-- 设置弹窗 -->
   <div id="settingsModal" class="modal hidden">
     <div class="modal-card">
-      <div class="modal-head"><b>初筛设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
+      <div class="modal-head"><b>AI 与工作台设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
       <div class="modal-body">
         <div class="grid2">
           <label>起订量 MOQ（件/款）<input id="setMoq" type="number" min="1"></label>
@@ -235,16 +297,28 @@
           <label>付款方式<input id="setPayment" type="text"></label>
         </div>
         <label>物流口径<input id="setShipping" type="text"></label>
+
+        <div class="llm-box">
+          <div class="llm-title">知识库（官网产品目录 + FAQ + 你的补充资料）</div>
+          <div id="kbStats" class="kb-stats muted">加载中…</div>
+          <label>补充知识库资料（公司政策 / 产品说明 / 价格口径 / 常问问题，AI 接待与建议都会参考）<textarea id="setKbNotes" rows="4" placeholder="例如：样品费 30 美金含运费，下单后抵扣；常用颜色现货 3 天发出…"></textarea></label>
+          <div class="grid3">
+            <label>AI 自动跟进<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
+            <label>沉默多久后跟进（分钟）<input id="setFollowAfter" type="number" min="10" max="1440"></label>
+            <label>最多自动跟进次数<input id="setFollowMax" type="number" min="1" max="10"></label>
+          </div>
+        </div>
+
         <div class="llm-box">
           <div class="llm-title">AI 模型服务</div>
           <div class="grid2">
-            <label>对话初筛模型<select id="setModelChat"></select></label>
+            <label>对话/成交模型<select id="setModelChat"></select></label>
             <label>翻译模型<select id="setModelTrans"></select></label>
           </div>
           <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
           <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。填好 Key 点“保存设置”后，对应模型会出现在上面的下拉框里。</p>
         </div>
-        <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="4"></textarea></label>
+        <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="3"></textarea></label>
         <div class="modal-foot">
           <span id="setMsg" class="muted"></span>
           <button id="btnSaveSettings" class="btn primary">保存设置</button>
@@ -254,6 +328,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

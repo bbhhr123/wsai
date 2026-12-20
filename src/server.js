@@ -10,8 +10,11 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
-import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout } from './wa.js';
-import { humanSend, translateMessageById, cleanupMedia, migrateLidContacts } from './pipeline.js';
+import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber } from './wa.js';
+import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts } from './pipeline.js';
+import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
+import { primeTranslateCache } from './llm.js';
+import { loadKb } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
 import { chatDirect } from './llm.js';
@@ -51,7 +54,8 @@ app.use('*', async (c, next) => {
 });
 app.use('/api/*', async (c, next) => {
   const cl = Number(c.req.header('content-length') || 0);
-  if (cl > 1024 * 1024) return c.json({ error: '请求内容过大' }, 413);
+  const limit = c.req.path === '/api/send-media' ? 26 * 1024 * 1024 : 1024 * 1024;
+  if (cl > limit) return c.json({ error: '请求内容过大' }, 413);
   return next();
 });
 
@@ -114,6 +118,10 @@ app.get('/api/bootstrap', (c) => {
       a_min_score: settings.a_min_score,
       company: settings.company,
       extra_prompt: settings.extra_prompt,
+      kb_notes: settings.kb_notes || '',
+      ai_followup_enabled: settings.ai_followup_enabled,
+      ai_followup_after_min: settings.ai_followup_after_min,
+      ai_max_followups: settings.ai_max_followups,
       llm_model_chat: settings.llm_model_chat,
       llm_model_translate: settings.llm_model_translate,
     },
@@ -153,6 +161,11 @@ app.post('/api/wa/reset', async (c) => {
   return c.json({ ok: true, wa: getWaState() });
 });
 
+app.get('/api/wa/check-number', async (c) => {
+  const r = await checkWaNumber(c.req.query('phone') || '');
+  return c.json(r);
+});
+
 // ---------- 桌面提醒轮询：返回 since 之后新到的客户来信 + 到点的跟进提醒 ----------
 app.get('/api/notify', (c) => {
   const since = Number(c.req.query('since') || 0);
@@ -170,13 +183,44 @@ app.get('/api/contacts', (c) => {
   return c.json({ contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats() });
 });
 
+// ---------- 客户 CSV 导出（Excel 可直接打开，带 BOM） ----------
+app.get('/api/contacts/export', (c) => {
+  const rows = db.exportContacts();
+  const head = ['编号', '昵称', '名字', '姓氏', '手机号', '国家', '语言', '等级', '阶段', '意向金额USD', '状态', '已加好友', '标签', '备注', 'AI摘要', '最近联系', '下次跟进', '跟进事项', 'AI跟进次数'];
+  const esc = (v) => {
+    let s = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@]/.test(s)) s = "'" + s; // 防 CSV 公式注入
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const fmt = (ts) => (ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '');
+  const statusMap = { ai: 'AI托管', human: '人工跟进', closed: '已结束' };
+  const lines = [head.map(esc).join(',')];
+  for (const r of rows) {
+    lines.push([
+      r.code, r.name, r.first_name, r.last_name, r.phone, r.country, r.lang, r.grade,
+      STAGE_LABELS[r.stage || 'new'] || r.stage || '新询盘', r.deal_value || '', statusMap[r.status] || r.status,
+      r.saved ? '是' : '否', String(r.tags || '').replace(/["\[\]]/g, '').replace(/,+/g, '、'), r.note, r.summary, fmt(r.last_ts), fmt(r.follow_up_at), r.follow_up_note,
+      r.ai_followups || 0,
+    ].map(esc).join(','));
+  }
+  const csv = '\uFEFF' + lines.join('\r\n');
+  const day = new Date().toISOString().slice(0, 10);
+  return new Response(csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="wsai-customers-${day}.csv"`, 'Cache-Control': 'no-store' } });
+});
+
 app.get('/api/contacts/:jid', (c) => {
   const jid = c.req.param('jid');
   const contact = db.getContact(jid);
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
-  // 翻译策略：历史对话默认不自动翻译，气泡里点「立即翻译」按条翻译；新来的实时消息由 pipeline 自动翻译
-  return c.json({ contact, messages: db.getMessages(jid, 300), events: db.listEvents(jid, 80) });
+  // 翻译策略：历史对话默认不自动翻译，气泡里点「立即翻译」按条翻译；新来的实时消息由 pipeline 自动翻译（受客户级自动翻译开关控制）
+  return c.json({
+    contact,
+    messages: db.getMessages(jid, 300),
+    events: db.listEvents(jid, 80),
+    starred: db.listStarred(jid),
+    pinned: db.listPinned(jid),
+  });
 });
 
 // 单条消息「立即翻译」（历史/任意气泡按钮触发，译文落库后不再重复调模型）
@@ -198,27 +242,40 @@ app.get('/api/contacts/:jid/about', async (c) => {
   return c.json({ about });
 });
 
-// 「添加好友 / 添加为客户」：WhatsApp 协议不支持改对方手机通讯录，这里做本地客户库标记（已加好友标签 + 可选补昵称/备注）
+// 「添加好友 / 添加为客户」：WhatsApp 协议不支持改对方手机通讯录，这里做本地客户库（已保存联系人 + 姓名 + 备注 + 标签），并同步协议层能拿到的头像/签名
 app.post('/api/contacts/:jid/add', async (c) => {
   const jid = c.req.param('jid');
   const old = db.getContact(jid);
   if (!old) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
   try { body = await c.req.json(); } catch {}
-  const patch = {};
-  const tags = String(old.tags || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  const patch = { saved: 1 };
+  let oldTagsRaw = String(old.tags || '').trim();
+  if (oldTagsRaw.startsWith('[')) { try { const a = JSON.parse(oldTagsRaw); if (Array.isArray(a)) oldTagsRaw = a.join(','); } catch {} }
+  const tags = oldTagsRaw.split(/[,，]/).map((s) => s.trim().replace(/^["'\[]+|["'\]]+$/g, '')).filter(Boolean);
   if (!tags.includes('已加好友')) tags.push('已加好友');
-  patch.tags = tags.slice(0, 12).join(',');
+  patch.tags = tags.slice(0, 16).join(',');
+  const first = String(body.first_name || '').trim().slice(0, 40);
+  const last = String(body.last_name || '').trim().slice(0, 40);
   const name = String(body.name || '').trim().slice(0, 80);
-  if (name && (!old.name || db.isNumericName(old.name))) patch.name = name;
+  if (first || last) {
+    patch.first_name = first; patch.last_name = last;
+    patch.name = `${first} ${last}`.trim();
+  } else if (name && (!old.name || db.isNumericName(old.name))) {
+    patch.name = name;
+  }
   const note = typeof body.note === 'string' ? body.note.slice(0, 1500) : '';
-  if (note && note !== (old.note || '')) patch.note = note;
+  if (note && note !== (old.note || '')) { patch.note = note; patch.note_manual = 1; }
+  if (body.country !== undefined) {
+    const country = String(body.country || '').trim().slice(0, 40);
+    if (country && country !== (old.country || '')) patch.country = country;
+  }
   db.updateContact(jid, patch);
-  db.addEvent(jid, 'note', '已添加为客户（标记已加好友）');
+  db.addEvent(jid, 'note', `已添加为客户${patch.name ? '：' + patch.name : ''}`);
   return c.json({ ok: true, contact: db.getContact(jid), events: db.listEvents(jid, 80) });
 });
 
-// 客户资料管理：昵称 / 备注 / 标签 / 跟进计划（只改人工字段，不碰 AI 槽位）
+// 客户资料管理：昵称/名字/姓氏 / 备注 / 标签 / 跟进计划 / 销售阶段 / 意向金额 / 自动翻译开关（只改人工字段，不碰 AI 槽位）
 app.post('/api/contacts/:jid/profile', async (c) => {
   const jid = c.req.param('jid');
   const old = db.getContact(jid);
@@ -227,17 +284,29 @@ app.post('/api/contacts/:jid/profile', async (c) => {
   try { body = await c.req.json(); } catch {}
   const patch = {};
   const events = [];
-  if (typeof body.name === 'string') {
+  if (typeof body.first_name === 'string' || typeof body.last_name === 'string') {
+    const first = typeof body.first_name === 'string' ? body.first_name.trim().slice(0, 40) : (old.first_name || '');
+    const last = typeof body.last_name === 'string' ? body.last_name.trim().slice(0, 40) : (old.last_name || '');
+    const full = `${first} ${last}`.trim();
+    if (first !== (old.first_name || '')) patch.first_name = first;
+    if (last !== (old.last_name || '')) patch.last_name = last;
+    if (full) {
+      if (full !== old.name) { patch.name = full; events.push(['note', `修改联系人姓名：${full}`]); }
+    } else if (typeof body.name === 'string') {
+      const name = body.name.trim().slice(0, 80);
+      if (name && name !== old.name) { patch.name = name; events.push(['note', `修改昵称：${old.name || '-'} → ${name}`]); }
+    }
+  } else if (typeof body.name === 'string') {
     const name = body.name.trim().slice(0, 80);
     if (name && name !== old.name) { patch.name = name; events.push(['note', `修改昵称：${old.name || '-'} → ${name}`]); }
   }
   if (typeof body.note === 'string') {
     const note = body.note.slice(0, 1500);
-    if (note !== (old.note || '')) { patch.note = note; events.push(['note', note ? `更新备注：${note.slice(0, 200)}` : '清空备注']); }
+    if (note !== (old.note || '')) { patch.note = note; patch.note_manual = note ? 1 : 0; events.push(['note', note ? `更新备注：${note.slice(0, 200)}` : '清空备注']); }
   }
   if (typeof body.tags === 'string' || Array.isArray(body.tags)) {
     const tags = (Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags))
-      .split(/[,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 12).join(',');
+      .split(/[,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 16).join(',');
     if (tags !== (old.tags || '')) { patch.tags = tags; events.push(['note', tags ? `更新标签：${tags}` : '清空标签']); }
   }
   if (body.follow_up_at !== undefined) {
@@ -251,6 +320,20 @@ app.post('/api/contacts/:jid/profile', async (c) => {
   if (typeof body.follow_up_note === 'string') {
     const fn = body.follow_up_note.slice(0, 500);
     if (fn !== (old.follow_up_note || '')) { patch.follow_up_note = fn; if (fn) events.push(['followup', `跟进事项：${fn}`]); }
+  }
+  if (typeof body.stage === 'string' && Object.prototype.hasOwnProperty.call(STAGE_LABELS, body.stage)) {
+    if (body.stage !== (old.stage || 'new')) {
+      patch.stage = body.stage;
+      events.push(['stage', `阶段改为：${STAGE_LABELS[old.stage || 'new'] || '新询盘'} → ${STAGE_LABELS[body.stage]}`]);
+    }
+  }
+  if (body.deal_value !== undefined) {
+    const dv = Math.max(0, Math.min(1e8, Number(body.deal_value) || 0));
+    if (dv !== Number(old.deal_value || 0)) { patch.deal_value = Math.round(dv * 100) / 100; events.push(['note', `意向金额：$${patch.deal_value}`]); }
+  }
+  if (body.auto_translate !== undefined) {
+    const at = body.auto_translate ? 1 : 0;
+    if (at !== (old.auto_translate === 0 ? 0 : 1)) { patch.auto_translate = at; events.push(['status', at ? '开启自动翻译' : '关闭自动翻译']); }
   }
   if (Object.keys(patch).length) {
     db.updateContact(jid, patch);
@@ -272,6 +355,7 @@ app.post('/api/contacts/:jid/event', async (c) => {
   return c.json({ ok: true, events: db.listEvents(jid, 80) });
 });
 
+const resumeGuard = new Map(); // jid -> 上次触发时间，防连点重复触发 AI
 app.post('/api/contacts/:jid/status', async (c) => {
   const jid = c.req.param('jid');
   if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
@@ -280,12 +364,26 @@ app.post('/api/contacts/:jid/status', async (c) => {
   const status = ['ai', 'human', 'closed'].includes(body.status) ? body.status : null;
   if (!status) return c.json({ error: 'status 不合法' }, 400);
   const patch = { status };
-  if (status === 'ai') { patch.bot_turns = 0; patch.needs_human = 0; }
-  if (status === 'human') patch.needs_human = 1;
-  if (status === 'closed') patch.needs_human = 0;
+  if (status === 'ai') {
+    patch.bot_turns = 0; patch.needs_human = 0;
+    patch.ai_followups = 0; patch.ai_next_followup_at = 0;
+  }
+  if (status === 'human') { patch.needs_human = 1; patch.ai_next_followup_at = 0; }
+  if (status === 'closed') { patch.needs_human = 0; patch.ai_next_followup_at = 0; }
   db.updateContact(jid, patch);
-  db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管' : status === 'human' ? '人工跟进' : '已结束'}`);
-  return c.json({ ok: true, contact: db.getContact(jid) });
+  db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管（自动接待/跟进）' : status === 'human' ? '人工跟进' : '已结束'}`);
+  let aiResume = false;
+  if (status === 'ai' && String(db.getSetting('ai_global')) === '1') {
+    const last = resumeGuard.get(jid) || 0;
+    if (Date.now() - last > 3000) {
+      resumeGuard.set(jid, Date.now());
+      if (resumeGuard.size > 500) resumeGuard.clear();
+      aiResume = true;
+      // 异步让 AI 立即接管：客户在等回复就马上回，刚回过则自动安排跟进（不阻塞接口）
+      resumeAi(jid).catch((e) => console.warn('[ai-resume]', e.message));
+    }
+  }
+  return c.json({ ok: true, contact: db.getContact(jid), aiResume });
 });
 
 app.post('/api/contacts/:jid/grade', async (c) => {
@@ -300,16 +398,119 @@ app.post('/api/contacts/:jid/grade', async (c) => {
   return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
-// ---------- 人工发送 ----------
+// ---------- 人工发送（文本，自动翻译 + 可选引用回复） ----------
 app.post('/api/send', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
   try {
-    const res = await humanSend(body.jid, body.text);
+    const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '' });
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message }, 400);
   }
+});
+
+// ---------- 人工发送媒体（图片/视频/音频/文档） ----------
+app.post('/api/send-media', async (c) => {
+  try {
+    const fd = await c.req.formData();
+    const f = fd.get('file');
+    if (!f || typeof f === 'string') return c.json({ error: '缺少文件' }, 400);
+    if (f.size > 25 * 1024 * 1024) return c.json({ error: '文件过大（最多 25MB）' }, 413);
+    const buf = Buffer.from(await f.arrayBuffer());
+    const mime = String(f.type || '');
+    let kind = String(fd.get('kind') || '').trim();
+    if (!['image', 'video', 'audio', 'document'].includes(kind)) {
+      kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document';
+    }
+    const res = await humanSendMedia(String(fd.get('jid') || ''), {
+      buffer: buf, mimetype: mime, fileName: f.name || '', kind,
+      caption: String(fd.get('caption') || ''), replyTo: String(fd.get('replyTo') || ''),
+    });
+    return c.json({ ok: true, ...res });
+  } catch (e) {
+    return c.json({ error: e.message || '发送失败' }, 400);
+  }
+});
+
+// ---------- 消息操作：表情回应 / 星标 / 置顶 / 本地删除 / 转发 / AI 聊天建议 ----------
+app.post('/api/messages/:id/react', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  try {
+    const r = await reactToMessage(c.req.param('id'), body.emoji || '');
+    return c.json({ ok: true, ...r });
+  } catch (e) { return c.json({ error: e.message }, 400); }
+});
+app.post('/api/messages/:id/star', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const m = db.getMessage(c.req.param('id'));
+  if (!m) return c.json({ error: '消息不存在' }, 404);
+  const val = body.starred === undefined ? (m.starred ? 0 : 1) : (body.starred ? 1 : 0);
+  db.updateMessage(m.id, { starred: val });
+  return c.json({ ok: true, id: m.id, starred: val });
+});
+app.post('/api/messages/:id/pin', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const m = db.getMessage(c.req.param('id'));
+  if (!m) return c.json({ error: '消息不存在' }, 404);
+  const val = body.pinned === undefined ? (m.pinned ? 0 : 1) : (body.pinned ? 1 : 0);
+  db.updateMessage(m.id, { pinned: val });
+  return c.json({ ok: true, id: m.id, pinned: val });
+});
+app.delete('/api/messages/:id', (c) => {
+  const m = db.getMessage(c.req.param('id'));
+  if (!m) return c.json({ error: '消息不存在' }, 404);
+  db.updateMessage(m.id, { deleted: 1, pinned: 0, starred: 0 });
+  return c.json({ ok: true, id: m.id });
+});
+app.post('/api/messages/:id/forward', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  try {
+    const r = await forwardMessage(c.req.param('id'), body.targetJid || '');
+    return c.json({ ok: true, ...r });
+  } catch (e) { return c.json({ error: e.message }, 400); }
+});
+app.post('/api/contacts/:jid/suggest', async (c) => {
+  const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  try {
+    const r = await suggestReplies(jid);
+    // 预热翻译缓存：点击建议直接命中缓存秒发
+    for (const s of r.suggestions) {
+      if (s.target) primeTranslateCache(r.lang, s.zh, s.target);
+    }
+    return c.json({ ok: true, ...r });
+  } catch (e) {
+    return c.json({ error: e.message || '生成建议失败' }, 400);
+  }
+});
+
+// ---------- 快捷回复模板 ----------
+app.get('/api/quick-replies', (c) => c.json({ items: db.listQuickReplies() }));
+app.post('/api/quick-replies', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const item = db.addQuickReply(body.title || '', body.content || '');
+  if (!item) return c.json({ error: '内容不能为空' }, 400);
+  return c.json({ ok: true, item });
+});
+app.delete('/api/quick-replies/:id', (c) => {
+  return db.deleteQuickReply(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '不存在' }, 404);
+});
+
+// ---------- 知识库状态（官网产品目录 + FAQ + 老板补充资料） ----------
+app.get('/api/kb/stats', (c) => {
+  const kb = loadKb();
+  const s = db.allSettings();
+  return c.json({
+    total: kb.total || 0, categories: kb.categories?.length || 0, faq: kb.faq?.length || 0,
+    builtAt: kb.builtAt || '', source: kb.source || '', site: kb.siteInfo || {},
+    kbNotesLen: String(s.kb_notes || '').length,
+  });
 });
 
 // ---------- 设置 ----------
@@ -318,7 +519,7 @@ app.get('/api/settings', (c) => c.json({ settings: publicSettings() }));
 app.post('/api/settings', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'llm_model_chat', 'llm_model_translate'];
+  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate'];
   for (const k of allow) {
     if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
   }
@@ -433,7 +634,15 @@ app.get('/api/avatar/:jid', async (c) => {
 });
 
 // ---------- 媒体文件（需登录） ----------
-const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf', mp4: 'video/mp4', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
+const MIME = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', '3gp': 'video/3gpp',
+  ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', zip: 'application/zip', rar: 'application/vnd.rar',
+};
 app.get('/api/media/:name', (c) => {
   const name = c.req.param('name');
   if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..') || name.startsWith('.')) return c.json({ error: 'bad name' }, 400);
@@ -475,6 +684,20 @@ function maintenance() {
 }
 setTimeout(maintenance, 60 * 1000).unref();
 setInterval(maintenance, 12 * 3600 * 1000).unref();
+
+// ---------- AI 全自动跟进调度（每 60 秒轻量检查一次；每轮最多处理 5 个客户，低资源占用） ----------
+let fuBusy = false;
+async function aiFollowupTick() {
+  if (fuBusy) return;
+  fuBusy = true;
+  try {
+    const r = await runAiFollowups(sendPaced);
+    if (r && r.done) console.log(new Date().toISOString(), `[ai-fu] 本轮自动跟进 ${r.done} 个客户`);
+  } catch (e) { console.warn('[ai-fu]', e.message); }
+  finally { fuBusy = false; }
+}
+setTimeout(() => { aiFollowupTick(); }, 90 * 1000).unref();
+setInterval(() => { aiFollowupTick(); }, 60 * 1000).unref();
 
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`[wsai] 服务已启动 http://${config.host}:${info.port}`);

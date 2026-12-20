@@ -10,14 +10,19 @@ const state = {
   currentJid: null,
   contact: null,
   messages: [],
+  starred: [],
+  pinned: [],
   settings: null,
   wa: null,
   infoOpen: false,
+  infoTab: 'info',
+  infoSig: '',
   events: [],
   view: 'chats',
   customers: [],
   custFilter: 'all',
   custQ: '',
+  custStage: '',
   threadSig: '',
   lastIncomingId: '',
   sending: false,
@@ -27,19 +32,39 @@ const state = {
   profileAbout: '',
   profileLoading: false,
   translating: new Set(),
+  replyTo: null,
+  suggestions: [],
+  suggestCache: new Map(),
+  suggestTried: new Set(),
+  suggestLang: 'en',
+  suggestLoading: false,
+  suggestOpen: false,
+  suggestError: '',
+  suggestSig: '',
+  suggestSeq: 0,
+  quickReplies: [],
+  quickLoaded: false,
+  upload: null,
+  forwardMsgId: null,
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
+const STAGE_LABEL = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
+const STAGE_ORDER = ['new', 'contacted', 'quoted', 'sampling', 'won', 'lost'];
 const ROLE_LABEL = { wholesale: '批发/品牌/进口', retailer: '零售店', dropship: '一件代发', personal: '个人自用', unknown: '未知' };
 const TL_LABEL = { lt1m: '1 个月内', '1_3m': '1–3 个月', gt3m: '3 个月以上', unknown: '未知' };
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+const EMOJIS = ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','🤝','👍','👎','👏','🙏','💪','🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬','❤️','🧡','💛','💚','💙','💜','🤍','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎','🙌','👌','🤙','🫡'];
 
 // ---------- 基础 ----------
 async function api(path, opts = {}) {
+  const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData;
+  const headers = isForm ? {} : { 'Content-Type': 'application/json' };
   const res = await fetch(path, {
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     ...opts,
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    body: opts.body ? (isForm ? opts.body : JSON.stringify(opts.body)) : undefined,
   });
   let data = {};
   try { data = await res.json(); } catch {}
@@ -82,12 +107,12 @@ function countryLabel(c) {
   if (!c) return '';
   return c.country || c.country_code || '';
 }
-/** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体，Windows 上不会变成字母） */
+/** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体）；识别不到国家时返回空字符串（不显示假国家/未知国家） */
 function countryChip(c) {
   if (!c) return '';
   const code = String(c.country_code || '').toUpperCase();
   const name = c.country || '';
-  if (!code && !name) return '<span class="cc-badge cc-none">?</span> 未知国家';
+  if (!code && !name) return '';
   return `${code ? `<span class="cc-badge">${esc(code)}</span>` : ''}${name ? ` ${esc(name)}` : ''}`;
 }
 function fmtDateTime(ts) {
@@ -125,10 +150,10 @@ function displayName(c) {
   if (!c) return '未命名客户';
   const n = String(c.name || '').trim();
   if (n && !isNumericName(n)) return n;
-  // 没有真实昵称时优先用客户编号（类似本地 AI 翻译软件的客户编号），不把一长串号码当名字
-  if (c.code) return `客户 ${c.code}`;
+  // 名字获取链：真实昵称 > 格式化手机号 > 客户编号（用户要求：拿不到名字就写电话号码）
   const p = c.phone || '';
   if (p) return fmtPhone(p);
+  if (c.code) return `客户 ${c.code}`;
   const id = String(c.jid || '').split('@')[0].replace(/\D/g, '');
   return id ? `客户 ${id.slice(-6)}` : '未命名客户';
 }
@@ -228,7 +253,7 @@ async function loadCustomers() {
   } catch {}
 }
 
-function setView(v) {
+function setView(v, fromPop = false) {
   state.view = v;
   $('#tabChats').classList.toggle('active', v === 'chats');
   $('#tabCustomers').classList.toggle('active', v === 'customers');
@@ -236,6 +261,9 @@ function setView(v) {
   $('#customersView').classList.toggle('hidden', v !== 'customers');
   $('#docsView').classList.toggle('hidden', v !== 'docs');
   $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs');
+  document.body.classList.toggle('view-customers', v === 'customers');
+  document.body.classList.toggle('view-docs', v === 'docs');
+  if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
   if (v === 'customers') loadCustomers();
   if (v === 'docs') { renderDocs(); if (state.docsTab === 'fx') { if (!state.fx) loadFx(); else renderFx(); } else loadDocs(); if (!state.fx) loadFx(true).catch(() => {}); }
 }
@@ -247,19 +275,22 @@ function renderCustomers() {
   const q = (state.custQ || '').toLowerCase();
   let list = state.customers || [];
   const f = state.custFilter;
+  const stage = state.custStage || '';
   list = list.filter((c) => {
     if (f === 'followup' && !followDue(c)) return false;
     if (f === 'tagged' && !tagsOf(c).length) return false;
+    if (f === 'saved' && !c.saved) return false;
     if (['A', 'B', 'C'].includes(f) && c.grade !== f) return false;
     if (['ai', 'human', 'closed'].includes(f) && c.status !== f) return false;
+    if (stage && (c.stage || 'new') !== stage) return false;
     if (q) {
-      const hay = `${c.code || ''} ${c.name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
+      const hay = `${c.code || ''} ${c.name || ''} ${c.first_name || ''} ${c.last_name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
   const st = state.stats || {};
-  $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 到期待跟进 ${st.followup || 0}`;
+  $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
   const body = $('#custBody');
   if (!list.length) {
     body.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:28px">没有符合条件的客户</td></tr>';
@@ -269,14 +300,18 @@ function renderCustomers() {
     const lt = localTimeStr(c.tz);
     const tg = tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('');
     const stLabel = c.status === 'ai' ? '<span class="tag ai">AI 代聊中</span>' : c.status === 'human' ? '<span class="tag human">人工跟进</span>' : '<span class="tag closed">已结束</span>';
+    const stageKey = c.stage || 'new';
+    const stageTag = `<span class="stage-tag st-${stageKey}">${esc(STAGE_LABEL[stageKey] || stageKey)}</span>`;
     const fu = c.follow_up_at
       ? `<span class="${followDue(c) ? 'due-text' : ''}">${fmtDateTime(c.follow_up_at)}</span>${c.follow_up_note ? `<div class="muted sm">${esc(c.follow_up_note)}</div>` : ''}`
       : '<span class="muted">-</span>';
+    const cc = countryChip(c);
+    const dv = Number(c.deal_value) > 0 ? ` <span class="deal-val">$${Number(c.deal_value).toLocaleString('en-US')}</span>` : '';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
-      <td>${countryChip(c) || '未知'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${c.saved ? '<span class="tag saved">已加好友</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
+      <td>${cc || '<span class="muted">-</span>'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
       <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
-      <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div></td>
+      <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
       <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
       <td>${tg || '<span class="muted">-</span>'}</td>
       <td class="cust-sum">${esc(c.summary || '')}${c.note ? `<div class="muted sm">备注：${esc(c.note)}</div>` : ''}</td>
@@ -295,6 +330,10 @@ $('#custFilters').addEventListener('click', (e) => {
   renderCustomers();
 });
 $('#custSearch').addEventListener('input', (e) => { state.custQ = e.target.value.trim(); renderCustomers(); });
+$('#custStage').addEventListener('change', (e) => { state.custStage = e.target.value; renderCustomers(); });
+$('#btnExportCust').addEventListener('click', () => { window.location.href = '/api/contacts/export'; });
+$('#btnCustBack').addEventListener('click', () => setView('chats'));
+$('#btnDocsBack').addEventListener('click', () => setView('chats'));
 $('#custBody').addEventListener('click', (e) => {
   const tr = e.target.closest('tr');
   if (!tr) return;
@@ -332,6 +371,8 @@ function renderContacts() {
     const tags = [];
     if (followDue(c)) tags.push('<span class="tag due">⏰待跟进</span>');
     if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
+    if (c.saved) tags.push('<span class="tag saved">好友</span>');
+    if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
     if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
     else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
     else tags.push('<span class="tag closed">结束</span>');
@@ -340,7 +381,7 @@ function renderContacts() {
     const countryHtml = countryChip(c);
     const phone = c.phone ? fmtPhone(c.phone) : '';
     const metaParts = [];
-    if (hasRealName(c) && c.code) metaParts.push(codeChip(c));
+    if (c.code) metaParts.push(codeChip(c));
     if (lt) metaParts.push(`<span>当地 ${lt}</span>`);
     if (phone) metaParts.push(`<span>${esc(phone)}</span>`);
     if (c.lang) metaParts.push(`<span>${esc(String(c.lang).toUpperCase())}</span>`);
@@ -350,17 +391,18 @@ function renderContacts() {
     else if (c.summary) snippetHtml = `<span class="ci-ai-inline">✦ ${esc(c.summary)}</span>`;
     else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
     else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
+    const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
     return `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
       ${avatarHtml(c, 'clickable')}
       <div class="ci-main">
         <div class="ci-top">
-          <span class="ci-name"><span class="ci-country">${countryHtml}</span><span class="ci-dot">·</span>${esc(displayName(c))}</span>
+          <span class="ci-name">${countryHtml ? `<span class="ci-country">${countryHtml}</span><span class="ci-dot">·</span>` : ''}${esc(displayName(c))}</span>
           <span class="ci-time">${fmtTime(c.last_ts)}</span>
         </div>
         <div class="ci-sub">${metaParts.join('<span class="ci-dot">·</span>') || (c.phone ? '' : '号码待同步')}</div>
         <div class="ci-bottom">
           <span class="ci-snippet">${snippetHtml}</span>
-          <span class="ci-tags">${unread}${badge}${tags.join('')}</span>
+          <span class="ci-tags">${unread}${badge}${stage}${tags.join('')}</span>
         </div>
       </div>
     </div>`;
@@ -389,25 +431,76 @@ $('#searchInput').addEventListener('input', (e) => {
 });
 
 // ---------- 对话 ----------
+function pushUi() { try { history.pushState({ wsai: Date.now() }, ''); } catch {} }
+function closePops() {
+  $('#attachMenu')?.classList.add('hidden');
+  $('#emojiPanel')?.classList.add('hidden');
+  $('#quickPanel')?.classList.add('hidden');
+  closeMsgMenu();
+}
 async function openChat(jid) {
+  stickBottom = true;
   state.currentJid = jid;
   state.threadSig = '';
   state.infoSig = '';
+  state.replyTo = null;
+  state.suggestions = [];
+  state.suggestOpen = false;
+  state.suggestLoading = false;
+  state.suggestError = '';
+  state.suggestSig = '';
+  state.suggestSeq++;
+  state.infoOpen = false;
+  closePops();
   document.body.classList.add('chat-open');
   $('#emptyChat').classList.add('hidden');
   $('#chatView').classList.remove('hidden');
+  const input = $('#msgInput'); if (input) { input.value = ''; input.style.height = 'auto'; }
   renderContacts();
+  if (window.matchMedia('(max-width: 900px)').matches) pushUi();
   await loadThread(true);
+  renderReplyBar();
+  renderPinBar();
+  renderSuggestBar();
+  maybeAutoSuggest();
 }
 
 function closeChat() {
   state.currentJid = null;
+  state.infoOpen = false;
+  state.replyTo = null;
+  state.suggestOpen = false;
+  state.suggestions = [];
+  closePops();
   document.body.classList.remove('chat-open');
   $('#chatView').classList.add('hidden');
   $('#emptyChat').classList.remove('hidden');
   renderContacts();
 }
 $('#btnBack').addEventListener('click', closeChat);
+
+// 贴底滚动：AI 建议条 / 输入区 / 图片加载导致消息区高度变化时，仍保持看到最新消息；用户上滑查看历史时不打扰
+let stickBottom = true;
+(function initStickBottom() {
+  const box = $('#messages');
+  if (!box) return;
+  box.addEventListener('scroll', () => {
+    stickBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  }, { passive: true });
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { if (stickBottom) box.scrollTop = box.scrollHeight; }).observe(box);
+  }
+})();
+
+let fastPollTimer = null;
+function fastPollThread(ms = 20000) {
+  clearInterval(fastPollTimer);
+  const started = Date.now();
+  fastPollTimer = setInterval(() => {
+    if (Date.now() - started > ms || !state.currentJid) { clearInterval(fastPollTimer); fastPollTimer = null; return; }
+    loadThread(false);
+  }, 1500);
+}
 
 async function loadThread(force = false) {
   const jid = state.currentJid;
@@ -418,19 +511,27 @@ async function loadThread(force = false) {
     state.contact = data.contact;
     state.messages = data.messages || [];
     state.events = data.events || [];
+    state.starred = data.starred || [];
+    state.pinned = data.pinned || [];
     const c = state.contact;
-    const sig = `${state.messages.length}|${state.messages[state.messages.length - 1]?.id || ''}|${state.messages.map((m) => (m.translated || '').length).join(',')}|${c.status}|${c.grade}|${c.needs_human}|${Math.floor(Date.now() / 60000)}`;
-    const psig = `${c.code}|${c.name}|${c.note}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.lang}|${c.last_ts}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}`;
-    if (!force && sig === state.threadSig && psig === state.infoSig) return;
+    const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}`).join('|');
+    const sig = `${msig}|${c.status}|${c.grade}|${c.needs_human}`;
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}`;
+    const infoChanged = psig !== state.infoSig;
+    if (!force && sig === state.threadSig && !infoChanged) return;
+    const msgChanged = force || sig !== state.threadSig;
     state.threadSig = sig;
     renderChatHeader();
-    if (force || psig !== state.infoSig) {
+    if (infoChanged) {
       // 正在资料面板里输入（编辑备注/跟进）时不要重绘，避免打断输入；离开输入框后的下一次轮询再刷新
       const ae = document.activeElement;
-      const busy = !force && ae && $('#infoPanel')?.contains(ae);
+      const busy = !force && ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
       if (!busy) { state.infoSig = psig; renderInfoPanel(); }
     }
-    renderMessages();
+    if (msgChanged) {
+      renderMessages();
+      renderPinBar();
+    }
     if (force) loadContacts();
   } catch (e) {
     if (e.message !== '未登录') console.warn(e);
@@ -448,12 +549,54 @@ function renderChatHeader() {
   b.textContent = c.grade ? `${c.grade} 类` : '';
   b.style.display = c.grade ? 'inline-block' : 'none';
   const lt = localTimeStr(c.tz);
-  const ct = countryLabel(c) || '🌐 未知国家';
-  const parts = [c.code || '', ct, lt ? `当地 ${lt}` : '', c.phone ? fmtPhone(c.phone) : '号码待同步', STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns || 0} 轮`];
+  const ct = countryLabel(c);
+  const parts = [];
+  if (c.code) parts.push(c.code);
+  if (ct) parts.push(ct);
+  if (lt) parts.push(`当地 ${lt}`);
+  parts.push(c.phone ? fmtPhone(c.phone) : '号码待同步');
+  parts.push(STAGE_LABEL[c.stage || 'new'] || '新询盘');
+  parts.push(STATUS_LABEL[c.status] || c.status);
+  parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   $('#chatSub').textContent = parts.filter(Boolean).join(' · ');
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
+}
+
+function parseAd(c, messages) {
+  if (c?.source_ad) {
+    try {
+      const j = JSON.parse(c.source_ad);
+      if (j && typeof j === 'object' && (j.title || j.body || j.sourceUrl || j.ctwaClid)) return j;
+    } catch {}
+    return { title: String(c.source_ad).slice(0, 200), body: '', sourceUrl: '' };
+  }
+  for (const m of messages || []) {
+    if (!m.meta || m.meta === 'orig') continue;
+    try {
+      const j = JSON.parse(m.meta);
+      if (j && typeof j === 'object' && (j.title || j.body || j.sourceUrl || j.ctwaClid)) return j;
+    } catch {}
+  }
+  return null;
+}
+function safeUrl(u) {
+  const s = String(u || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+function adCardHtml(ad) {
+  if (!ad) return '';
+  const url = safeUrl(ad.sourceUrl);
+  const title = ad.title || (ad.ctwaClid ? 'Facebook / Instagram 广告' : '广告来源');
+  return `<div class="ad-card">
+    <div class="ad-icon">📣</div>
+    <div class="ad-main">
+      <div class="ad-title">${esc(title)}</div>
+      ${ad.body ? `<div class="ad-body">${esc(ad.body)}</div>` : ''}
+      <div class="ad-foot"><span>来自 Meta 广告 · 点击广告直接发起 WhatsApp 对话</span>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">查看广告详情 ↗</a>` : ''}</div>
+    </div>
+  </div>`;
 }
 
 function renderInfoPanel() {
@@ -462,56 +605,78 @@ function renderInfoPanel() {
   if (!state.infoOpen || !state.contact) return;
   const c = state.contact;
   const s = c.slots || {};
-  let ad = '';
-  try { ad = c.source_ad ? JSON.parse(c.source_ad).title || '' : ''; } catch { ad = c.source_ad || ''; }
-  const kv = (k, v, raw = false) => `<span class="kv"><span class="k">${k}</span><span class="v">${raw ? (v || '-') : esc(v || '-')}</span></span>`;
+  const ad = parseAd(c, state.messages);
+  const adTitle = ad ? (ad.title || 'Facebook 广告') : '';
   const lt = localTimeStr(c.tz);
-  const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', ai: 'AI 判定', system: '系统' };
+  const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', stage: '阶段', ai: 'AI 判定', system: '系统' };
   const eventsHtml = (state.events || []).length
     ? state.events.map((ev) => `<div class="ev"><span class="ev-ic ev-${esc(ev.type)}">${EV_LABEL[ev.type] || '记录'}</span><span class="ev-t">${fmtDateTime(ev.ts)}</span><span class="ev-c">${esc(ev.content)}</span></div>`).join('')
     : '<div class="muted sm">暂无跟进记录</div>';
+  const cc = countryChip(c);
+  const kv = (k, v, raw = false) => `<span class="kv"><span class="k">${k}</span><span class="v">${raw ? (v || '-') : esc(v || '-')}</span></span>`;
+  const stage = c.stage || 'new';
+  const starredHtml = (state.starred || []).length
+    ? state.starred.slice(0, 30).map((m) => `<button class="star-item" data-jump="${esc(m.id)}"><span class="star-txt">${esc(String(m.text || m.translated || '[' + m.type + ']').slice(0, 90))}</span><span class="star-t">${fmtTime(m.ts)}</span></button>`).join('')
+    : '<div class="muted sm">暂无星标消息（消息菜单里可加星标）</div>';
+  const autoOn = c.auto_translate !== 0;
 
-  panel.innerHTML = `
-    <div class="info-summary"><span class="k">AI 摘要</span>${esc(c.summary || '（AI 尚未总结）')}</div>
+  const hero = `<div class="info-hero">
+    ${avatarHtml(c, 'xl clickable')}
+    <div class="info-hero-txt">
+      <div class="info-hero-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
+      <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${c.saved ? '<span class="tag saved">已保存联系人</span>' : ''}</div>
+      <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || c.status)}</div>
+      <div class="info-hero-actions">
+        ${c.saved ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 添加为联系人 / 加好友</button>`}
+      </div>
+    </div>
+  </div>`;
+
+  const infoTabHtml = `
+    <div class="info-summary"><span class="k">AI 摘要</span>${esc(c.summary || '（AI 尚未总结，交给 AI 聊几轮会自动生成）')}</div>
+    ${c.note ? `<div class="info-summary note"><span class="k">客户备注${c.note_manual ? '（人工）' : '（AI 自动）'}</span>${esc(c.note)}</div>` : ''}
+    ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
+
+    <div class="info-sec">会话与设置</div>
+    <div class="conv-card">
+      <div class="conv-row"><span class="conv-k">国家 / 地区</span><span>${cc || '<span class="muted">未识别（不显示）</span>'}</span></div>
+      <div class="conv-row"><span class="conv-k">客户当地时间</span><span>${lt ? `<b>${lt}</b>${c.tz ? ` <span class="muted sm">${esc(c.tz)}</span>` : ''}` : '<span class="muted">未知时区</span>'}</span></div>
+      <div class="conv-row"><span class="conv-k">自动翻译</span>
+        <label class="switch sm"><input type="checkbox" id="autoTrans" ${autoOn ? 'checked' : ''}><i></i></label>
+      </div>
+      <div class="muted sm">开启后：新消息自动翻译成中文；关闭后仅在你点击气泡「立即翻译」时才翻译。</div>
+      <div class="conv-row"><span class="conv-k">发送设置</span><span class="muted sm">回车 = 翻译并发送 · Shift+Enter 换行</span></div>
+    </div>
 
     <div class="info-sec">客户档案</div>
     <div class="info-grid">
-    ${kv('客户编号', c.code || '-')}
-    ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
-    <span class="kv"><span class="k">等级</span>
-      <select id="gradeSelect">
-        <option value="">未评</option>
-        ${['A', 'B', 'C'].map((g) => `<option value="${g}" ${c.grade === g ? 'selected' : ''}>${g} 类</option>`).join('')}
-      </select>
-    </span>
-    ${kv('分数', String(c.score ?? 0))}
-    ${kv('国家', countryChip(c) || '未知', true)}
-    ${kv('当地时间', lt ? `${lt}${c.tz ? '（' + c.tz + '）' : ''}` : '未知时区')}
-    ${kv('手机号', c.phone ? fmtPhone(c.phone) : '号码待同步')}
-    ${kv('语言', c.lang)}
-    ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
-    ${kv('自述市场', s.market)}
-    ${kv('品类', s.product)}
-    ${kv('采购量', s.qty_num ? s.qty_num + ' pcs' : '-')}
-    ${kv('定制', s.custom === true ? '要定制' : s.custom === false ? '不要定制' : '-')}
-    ${kv('要货时间', TL_LABEL[s.timeline] || '-')}
-    ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
-    ${kv('广告来源', ad)}
-    ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
+      ${kv('客户编号', c.code || '-')}
+      ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
+      <span class="kv"><span class="k">等级</span>
+        <select id="gradeSelect">
+          <option value="">未评</option>
+          ${['A', 'B', 'C'].map((g) => `<option value="${g}" ${c.grade === g ? 'selected' : ''}>${g} 类</option>`).join('')}
+        </select>
+      </span>
+      ${kv('分数', String(c.score ?? 0))}
+      ${kv('阶段', STAGE_LABEL[stage] || stage)}
+      ${kv('意向金额', Number(c.deal_value) > 0 ? '$' + Number(c.deal_value).toLocaleString('en-US') : '-')}
+      ${kv('手机号', c.phone ? fmtPhone(c.phone) : '号码待同步')}
+      ${kv('语言', String(c.lang || '').toUpperCase())}
+      ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
+      ${kv('自述市场', s.market)}
+      ${kv('品类', s.product)}
+      ${kv('采购量', s.qty_num ? s.qty_num + ' pcs' : '-')}
+      ${kv('定制', s.custom === true ? '要定制' : s.custom === false ? '不要定制' : '-')}
+      ${kv('要货时间', TL_LABEL[s.timeline] || '-')}
+      ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
+      ${kv('广告来源', adTitle)}
+      ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
+      ${kv('AI 自动跟进', `${c.ai_followups || 0} 次${c.ai_next_followup_at ? ' · 下次 ' + fmtTime(c.ai_next_followup_at) : ''}`)}
     </div>
 
-    <div class="info-sec">客户管理（人工资料）</div>
-    <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="客户昵称" value="${esc(c.name || '')}"></label>
-    <label class="pf-row"><span>标签</span><input id="pfTags" maxlength="200" placeholder="多个标签用逗号分隔，如：大客户,墨西哥,箱包" value="${esc(c.tags || '')}"></label>
-    <label class="pf-row col"><span>备注</span><textarea id="pfNote" rows="2" maxlength="1500" placeholder="客户背景、需求细节、报价记录、注意事项…">${esc(c.note || '')}</textarea></label>
-    <label class="pf-row"><span>下次跟进</span><input id="pfFollowAt" type="datetime-local" value="${toLocalInput(c.follow_up_at)}"></label>
-    <div class="pf-quick">
-      <button class="btn sm" id="fuTom">明天上午</button>
-      <button class="btn sm" id="fu3d">3 天后</button>
-      <button class="btn sm" id="fuClear">清除跟进</button>
-    </div>
-    <label class="pf-row"><span>跟进事项</span><input id="pfFollowNote" maxlength="300" placeholder="如：发报价 / 确认 logo 稿" value="${esc(c.follow_up_note || '')}"></label>
-    <div class="pf-actions"><button class="btn primary" id="pfSave">保存客户资料</button></div>
+    <div class="info-sec">已加星标消息</div>
+    <div class="star-list">${starredHtml}</div>
 
     <div class="info-sec">跟进记录</div>
     <div class="ev-add">
@@ -524,6 +689,83 @@ function renderInfoPanel() {
     <div class="ev-list">${eventsHtml}</div>
     ${s.notes ? `<div class="info-summary"><span class="k">AI 对话备注</span>${esc(s.notes)}</div>` : ''}
   `;
+
+  const TAGS_PRESET = ['已加好友', '高意向', '待报价', '已报价', '要样品', '价格敏感', '大客户', '老客户', '已成交', '无效'];
+  const profileTabHtml = `
+    <div class="info-sec">联系人资料 <span class="muted sm">名字优先显示昵称；无昵称显示手机号</span></div>
+    <div class="pf-grid2">
+      <label class="pf-row col"><span>名字 First</span><input id="pfFirstName" maxlength="40" placeholder="如 Rubina" value="${esc(c.first_name || '')}"></label>
+      <label class="pf-row col"><span>姓氏 Last</span><input id="pfLastName" maxlength="40" placeholder="如 Nazir" value="${esc(c.last_name || '')}"></label>
+    </div>
+    <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="WhatsApp 昵称或自定义称呼" value="${esc(hasRealName(c) ? c.name : '')}"></label>
+    <div class="pf-top-actions">
+      <button class="btn sm ${c.saved ? 'primary-ghost' : 'primary'}" id="pfAddContact">${c.saved ? '✓ 已加为联系人（编辑资料）' : '＋ 添加为联系人 / 加好友'}</button>
+      ${c.phone ? `<span class="muted sm">${esc(fmtPhone(c.phone))}</span>` : ''}
+    </div>
+
+    <div class="info-sec">销售跟进</div>
+    <div class="pf-grid2">
+      <label class="pf-row col"><span>销售阶段</span>
+        <select id="pfStage">${STAGE_ORDER.map((k) => `<option value="${k}" ${stage === k ? 'selected' : ''}>${STAGE_LABEL[k]}</option>`).join('')}</select>
+      </label>
+      <label class="pf-row col"><span>意向金额（USD）</span><input id="pfDeal" type="number" min="0" step="any" value="${Number(c.deal_value) || 0}"></label>
+    </div>
+    <label class="pf-row"><span>标签</span><input id="pfTags" maxlength="200" placeholder="多个标签用逗号分隔" value="${esc(c.tags || '')}"></label>
+    <div class="pf-tag-presets">${TAGS_PRESET.map((t) => `<button type="button" class="mini-tag pf-tag-btn" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
+    <label class="pf-row col"><span>客户备注 <span class="muted sm">${c.note_manual ? '人工编辑，AI 不再覆盖' : '由 AI 自动维护，手动修改后锁定'}</span></span>
+      <textarea id="pfNote" rows="3" maxlength="1500" placeholder="客户背景、需求细节、报价记录、注意事项…">${esc(c.note || '')}</textarea></label>
+    <label class="pf-row"><span>下次跟进</span><input id="pfFollowAt" type="datetime-local" value="${toLocalInput(c.follow_up_at)}"></label>
+    <div class="pf-quick">
+      <button class="btn sm" id="fuTom">明天上午</button>
+      <button class="btn sm" id="fu3d">3 天后</button>
+      <button class="btn sm" id="fuClear">清除跟进</button>
+    </div>
+    <label class="pf-row"><span>跟进事项</span><input id="pfFollowNote" maxlength="300" placeholder="如：发报价 / 确认 logo 稿" value="${esc(c.follow_up_note || '')}"></label>
+    <div class="pf-actions"><button class="btn primary wide" id="pfSave">保存客户资料</button></div>
+    <div class="muted sm pf-tip">保存后立即生效；把客户「交还 AI」后，AI 会根据对话自动更新阶段、备注、意向金额和标签。</div>
+  `;
+
+  panel.innerHTML = `
+    <div class="info-head">
+      <div class="info-tabs">
+        <button class="info-tab ${state.infoTab === 'info' ? 'active' : ''}" data-itab="info">客户信息</button>
+        <button class="info-tab ${state.infoTab === 'profile' ? 'active' : ''}" data-itab="profile">客户资料卡</button>
+      </div>
+      <button id="infoClose" class="icon-btn" title="关闭">✕</button>
+    </div>
+    <div class="info-scroll">
+      ${hero}
+      ${state.infoTab === 'profile' ? profileTabHtml : infoTabHtml}
+    </div>
+  `;
+
+  // 通用绑定
+  panel.querySelectorAll('.info-tab').forEach((b) => b.addEventListener('click', () => {
+    state.infoTab = b.dataset.itab;
+    state.infoSig = ''; // 强制重绘新 tab（保存前输入会丢失，切 tab 前提示）
+    renderInfoPanel();
+  }));
+  $('#infoClose')?.addEventListener('click', () => { state.infoOpen = false; renderInfoPanel(); });
+  panel.querySelector('.info-hero .avatar')?.addEventListener('click', () => openProfileModal(c.jid));
+  $('#infoAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
+  $('#pfAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
+
+  // 自动翻译开关
+  $('#autoTrans')?.addEventListener('change', async (e) => {
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: { auto_translate: e.target.checked ? 1 : 0 } });
+      state.contact = r.contact;
+      toast(e.target.checked ? '已开启该客户自动翻译' : '已关闭该客户自动翻译');
+      state.infoSig = ''; renderInfoPanel();
+    } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
+  });
+
+  // 星标消息点击跳转
+  panel.querySelectorAll('.star-item').forEach((b) => b.addEventListener('click', () => {
+    const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(b.dataset.jump)}"]`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
+    else toast('这条消息在更早的历史记录里，先向上加载或搜索');
+  }));
 
   const sel = $('#gradeSelect');
   if (sel) sel.addEventListener('change', async () => {
@@ -539,12 +781,22 @@ function renderInfoPanel() {
   $('#fuTom')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
   $('#fu3d')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
   $('#fuClear')?.addEventListener('click', () => setFollow(0));
+  panel.querySelectorAll('.pf-tag-btn').forEach((b) => b.addEventListener('click', () => {
+    const inp = $('#pfTags'); if (!inp) return;
+    const list = inp.value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
+    if (!list.includes(b.dataset.tag)) list.push(b.dataset.tag);
+    inp.value = list.slice(0, 16).join(',');
+  }));
   $('#pfSave')?.addEventListener('click', async () => {
     const ft = $('#pfFollowAt')?.value ? new Date($('#pfFollowAt').value).getTime() : 0;
     const patch = {
+      first_name: $('#pfFirstName')?.value || '',
+      last_name: $('#pfLastName')?.value || '',
       name: $('#pfName')?.value || '',
       tags: $('#pfTags')?.value || '',
       note: $('#pfNote')?.value || '',
+      stage: $('#pfStage')?.value || 'new',
+      deal_value: Number($('#pfDeal')?.value) || 0,
       follow_up_at: Number.isFinite(ft) ? ft : 0,
       follow_up_note: $('#pfFollowNote')?.value || '',
     };
@@ -571,12 +823,42 @@ function renderInfoPanel() {
   });
 }
 
+function parseJsonSafe(s) { try { return JSON.parse(s); } catch { return null; } }
+function quoteOf(m) {
+  if (!m || !m.reply_to) return null;
+  const q = parseJsonSafe(m.reply_to);
+  return q && (q.text || q.id) ? q : null;
+}
+function mediaHtmlOf(m) {
+  if (!m.media) return '';
+  const url = `/api/media/${encodeURIComponent(m.media)}`;
+  if (m.type === 'image') return `<a class="bubble-media" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="图片" loading="lazy"></a>`;
+  if (m.type === 'video') return `<div class="bubble-media"><video src="${url}" controls preload="metadata" playsinline></video></div>`;
+  if (m.type === 'audio') return `<div class="bubble-audio"><audio src="${url}" controls preload="metadata"></audio></div>`;
+  if (m.type === 'document') {
+    const fn = (parseJsonSafe(m.meta) || {}).fileName || m.media;
+    return `<a class="file" href="${url}" target="_blank" rel="noopener">📄 ${esc(fn)}</a>`;
+  }
+  return `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
+}
+const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]']);
+
 function renderMessages() {
   const box = $('#messages');
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const nearBottom = stickBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
   let html = '';
   let lastDate = '';
+  let adShown = false;
+  const cAd = state.contact ? parseAd({ source_ad: state.contact.source_ad }, []) : null;
+  if (state.contact) {
+    const ad0 = parseJsonSafe(state.contact.source_ad);
+    if (ad0 && typeof ad0 === 'object' && (ad0.title || ad0.body || ad0.sourceUrl || ad0.ctwaClid)) { html += adCardHtml(ad0); adShown = true; }
+  }
   for (const m of state.messages) {
+    if (!adShown && m.meta && m.meta !== 'orig' && m.meta.startsWith('{')) {
+      const mj = parseJsonSafe(m.meta);
+      if (mj && (mj.title || mj.body || mj.sourceUrl || mj.ctwaClid)) { html += adCardHtml(mj); adShown = true; }
+    }
     const d = new Date(m.ts);
     const dayKey = d.toDateString();
     if (dayKey !== lastDate) {
@@ -585,35 +867,72 @@ function renderMessages() {
       html += `<div class="msg-day"><span>${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}</span></div>`;
     }
     const side = m.dir === 'in' ? 'in' : 'out';
-    let mediaHtml = '';
-    if (m.media) {
-      const url = `/api/media/${encodeURIComponent(m.media)}`;
-      if (m.type === 'image') mediaHtml = `<a class="bubble-media" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="image" loading="lazy"></a>`;
-      else mediaHtml = `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
-    }
+    const mediaHtml = mediaHtmlOf(m);
     // 译文：只有已翻译的消息才显示译文；没翻译的在气泡内给「立即翻译」按钮（历史对话不自动翻译，新消息自动翻译）
     let trHtml = '';
+    const raw = String(m.text || '').trim();
     if (m.translated) {
-      const isOrig = m.dir === 'out' && m.meta === 'orig';
+      const mj = parseJsonSafe(m.meta);
+      const isOrig = (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
       trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
-    } else {
-      const raw = String(m.text || '').trim();
-      if (raw.length >= 2 && !raw.startsWith('[')) {
-        const busy = state.translating.has(m.id);
-        trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
-      }
+    } else if (raw.length >= 2 && !raw.startsWith('[') && !(m.dir === 'out' && /[\u4e00-\u9fff]/.test(raw))) {
+      const busy = state.translating.has(m.id);
+      trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
     }
-    const who = m.sender === 'ai' ? 'AI' : m.sender === 'human' ? '我' : '';
-    const bodyText = m.text && m.text !== `[${m.type}]` ? esc(m.text) : (m.type !== 'text' && !m.media ? esc(m.text) : '');
-    html += `<div class="msg-row ${side}">
-      <div class="bubble${m.sender === 'ai' ? ' from-ai' : ''}">
-        <div class="bubble-text">${mediaHtml}${bodyText}</div>${trHtml}
-        <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}<span>${fmtTime(m.ts, false)}</span></div>
+    const who = m.sender === 'ai' ? 'AI 销售' : m.sender === 'human' ? '我' : '';
+    let bodyText = '';
+    if (raw && !(m.type !== 'text' && PLACEHOLDER_TEXTS.has(raw))) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    const q = quoteOf(m);
+    const quoteHtml = q ? `<div class="quote"><span class="quote-who">${q.dir === 'out' ? '我方' : '客户'}</span><span class="quote-txt">${esc(q.text || '消息')}</span></div>` : '';
+    const reaction = m.reaction ? `<div class="reaction-chip" title="表情回应">${esc(m.reaction)}</div>` : '';
+    const flags = `${m.starred ? '<span class="mflag" title="已加星标">★</span>' : ''}${m.pinned ? '<span class="mflag" title="已置顶">📌</span>' : ''}`;
+    const more = `<button class="msg-more" data-more="${esc(m.id)}" title="消息操作" aria-label="消息操作">⋯</button>`;
+    html += `<div class="msg-row ${side}" data-mid="${esc(m.id)}">
+      <div class="bubble${m.sender === 'ai' ? ' from-ai' : ''}${q ? ' has-quote' : ''}">
+        ${quoteHtml}
+        ${mediaHtml}
+        ${bodyText}
+        ${trHtml}
+        <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}${flags}<span class="mtime">${fmtTime(m.ts, false)}</span>${more}</div>
+        ${reaction}
       </div>
     </div>`;
   }
   box.innerHTML = html || '<div class="muted" style="text-align:center;margin:auto">还没有消息</div>';
-  if (nearBottom) box.scrollTop = box.scrollHeight;
+  if (nearBottom) { box.scrollTop = box.scrollHeight; stickBottom = true; }
+}
+
+// 置顶消息条
+function renderPinBar() {
+  const bar = $('#pinBar');
+  if (!bar) return;
+  const list = state.pinned || [];
+  if (!list.length) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const m = list[0];
+  const txt = String(m.text || m.translated || (m.type === 'image' ? '[图片]' : m.type === 'video' ? '[视频]' : m.type === 'audio' ? '[语音]' : m.type === 'document' ? '[文档]' : '[消息]')).slice(0, 120);
+  bar.innerHTML = `<span class="pin-ic">📌</span><span class="pin-label">置顶消息${list.length > 1 ? '（' + list.length + '）' : ''}</span><button class="pin-jump" data-jump="${esc(m.id)}">${esc(txt)}</button><button class="icon-btn sm pin-off" id="pinOff" title="取消置顶">✕</button>`;
+  bar.classList.remove('hidden');
+  bar.querySelector('.pin-jump')?.addEventListener('click', () => jumpToMessage(m.id));
+  $('#pinOff')?.addEventListener('click', async () => {
+    try { await api(`/api/messages/${encodeURIComponent(m.id)}/pin`, { method: 'POST', body: { pinned: false } }); const mm = state.messages.find((x) => x.id === m.id); if (mm) mm.pinned = 0; state.pinned = state.pinned.filter((x) => x.id !== m.id); renderPinBar(); renderMessages(); } catch (e) { toast(e.message); }
+  });
+}
+function jumpToMessage(id) {
+  const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(id)}"]`);
+  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300); }
+  else toast('这条消息在更早的历史记录里');
+}
+
+// 引用回复条
+function renderReplyBar() {
+  const bar = $('#replyBar'); if (!bar) return;
+  const m = state.replyTo;
+  if (!m) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const txt = String(m.text || (m.type === 'image' ? '[图片]' : m.type === 'video' ? '[视频]' : m.type === 'audio' ? '[语音]' : m.type === 'document' ? '[文档]' : '消息')).slice(0, 140);
+  bar.innerHTML = `<div class="reply-info"><span class="reply-tag">回复 ${m.dir === 'out' ? '我方' : '客户'}</span><span class="reply-txt">${esc(txt)}</span></div><button class="icon-btn sm" id="replyCancel" title="取消回复">✕</button>`;
+  bar.classList.remove('hidden');
+  $('#replyCancel')?.addEventListener('click', () => { state.replyTo = null; renderReplyBar(); });
 }
 
 // 气泡内「立即翻译」按钮：按条翻译，译文落库缓存，再点不会重复调模型
@@ -648,15 +967,20 @@ async function sendMessage() {
   state.sending = true;
   $('#btnSend').disabled = true;
   $('#btnSend').textContent = '发送中…';
+  const replyMsg = state.replyTo;
   try {
-    const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text } });
+    const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text, replyTo: replyMsg?.id || '' } });
     input.value = '';
     input.style.height = 'auto';
+    state.replyTo = null;
+    renderReplyBar();
+    closePops();
     // 立即把刚发的消息补到界面（不等下一轮刷新），体感更快
     const nowTs = Date.now();
     state.messages.push({
       id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
       text: res.sent || text, translated: res.translated ? (res.original || text) : '', media: '', ts: nowTs, wa_ts: nowTs,
+      reply_to: res.reply_to || '', meta: res.translated ? 'orig' : '',
     });
     renderMessages();
     if (res.translated) toast('已翻译并发送');
@@ -679,26 +1003,420 @@ $('#msgInput').addEventListener('input', (e) => {
   e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px';
 });
 
+// ---------- 消息菜单（右键 / 长按 / ⋯ 按钮） ----------
+let msgMenuPos = null;
+function closeMsgMenu() { $('#msgMenu')?.classList.add('hidden'); }
+function openMsgMenu(id, x, y) {
+  const m = state.messages.find((z) => z.id === id);
+  if (!m) return;
+  const menu = $('#msgMenu');
+  const canTrans = !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[') && !(m.dir === 'out' && /[\u4e00-\u9fff]/.test(String(m.text || '')));
+  const items = [
+    ['reply', '↩️ 回复'],
+    ['copy', '📋 复制'],
+    ...(canTrans ? [['translate', '🌐 立即翻译']] : []),
+    ['forward', '➡️ 转发'],
+    [m.pinned ? 'unpin' : 'pin', m.pinned ? '📌 取消置顶' : '📌 置顶'],
+    [m.starred ? 'unstar' : 'star', m.starred ? '★ 取消星标' : '☆ 添加星标'],
+    ['delete', '🗑 删除（仅本地）'],
+  ];
+  menu.innerHTML = `
+    <div class="mm-reacts">${QUICK_REACTIONS.map((e) => `<button class="mm-react${m.reaction === e ? ' active' : ''}" data-emoji="${e}">${e}</button>`).join('')}<button class="mm-react mm-react-x" data-emoji="" title="取消表情回应">✕</button></div>
+    <div class="mm-list">${items.map(([act, label]) => `<button class="mm-item${act === 'delete' ? ' danger' : ''}" data-act="${act}">${label}</button>`).join('')}</div>`;
+  menu.classList.remove('hidden');
+  const rect = menu.getBoundingClientRect();
+  const vw = window.innerWidth, vh = window.innerHeight;
+  let left = Math.min(Math.max(8, x), vw - rect.width - 8);
+  let top = y;
+  if (top + rect.height > vh - 8) top = Math.max(8, y - rect.height);
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+  msgMenuPos = { id };
+  const onAct = async (act, extra) => {
+    closeMsgMenu();
+    if (act === 'react') {
+      const emoji = m.reaction === extra ? '' : extra;
+      try {
+        const r = await api(`/api/messages/${encodeURIComponent(id)}/react`, { method: 'POST', body: { emoji } });
+        m.reaction = r.reaction ?? emoji;
+        state.threadSig = ''; renderMessages();
+      } catch (err) { toast(err.message); }
+    } else if (act === 'reply') {
+      state.replyTo = m; renderReplyBar(); $('#msgInput')?.focus();
+    } else if (act === 'copy') {
+      const txt = String(m.text || m.translated || '').trim();
+      if (!txt) return toast('没有可复制的文字');
+      try { await navigator.clipboard.writeText(txt); toast('已复制'); }
+      catch { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('已复制'); } catch {} ta.remove(); }
+    } else if (act === 'translate') {
+      if (state.translating.has(id)) return;
+      state.translating.add(id); renderMessages();
+      try { const r = await api(`/api/messages/${encodeURIComponent(id)}/translate`, { method: 'POST' }); m.translated = r.translated || m.translated; state.threadSig = ''; }
+      catch (err) { toast(err.message || '翻译失败'); }
+      finally { state.translating.delete(id); renderMessages(); }
+    } else if (act === 'forward') {
+      openForwardModal(id);
+    } else if (act === 'pin' || act === 'unpin') {
+      try {
+        const val = act === 'pin' ? 1 : 0;
+        await api(`/api/messages/${encodeURIComponent(id)}/pin`, { method: 'POST', body: { pinned: val } });
+        m.pinned = val;
+        if (val) { state.pinned = [m, ...state.pinned.filter((x) => x.id !== m.id)]; } else state.pinned = state.pinned.filter((x) => x.id !== m.id);
+        state.threadSig = ''; renderMessages(); renderPinBar();
+      } catch (err) { toast(err.message); }
+    } else if (act === 'star' || act === 'unstar') {
+      try {
+        const val = act === 'star' ? 1 : 0;
+        await api(`/api/messages/${encodeURIComponent(id)}/star`, { method: 'POST', body: { starred: val } });
+        m.starred = val;
+        state.starred = val ? [m, ...state.starred.filter((x) => x.id !== m.id)] : state.starred.filter((x) => x.id !== m.id);
+        state.threadSig = ''; state.infoSig = ''; renderMessages(); renderInfoPanel();
+      } catch (err) { toast(err.message); }
+    } else if (act === 'delete') {
+      if (!confirm('仅从本机工作台删除这条消息记录（不会撤回对方手机上的消息），确定吗？')) return;
+      try {
+        await api(`/api/messages/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        state.messages = state.messages.filter((x) => x.id !== id);
+        state.starred = state.starred.filter((x) => x.id !== id);
+        state.pinned = state.pinned.filter((x) => x.id !== id);
+        state.threadSig = ''; state.infoSig = '';
+        renderMessages(); renderPinBar(); renderInfoPanel();
+        toast('已从本机删除');
+      } catch (err) { toast(err.message); }
+    }
+  };
+  menu.querySelectorAll('.mm-react').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); onAct('react', b.dataset.emoji); }));
+  menu.querySelectorAll('.mm-item').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); onAct(b.dataset.act); }));
+}
+$('#messages').addEventListener('click', (e) => {
+  const more = e.target.closest('.msg-more');
+  if (more) { e.stopPropagation(); const r = more.getBoundingClientRect(); openMsgMenu(more.dataset.more, r.left - 180, r.bottom + 4); return; }
+  const react = e.target.closest('.reaction-chip');
+  if (react) {
+    const row = react.closest('.msg-row'); if (!row) return;
+    const r = react.getBoundingClientRect(); openMsgMenu(row.dataset.mid, r.left, r.top - 10);
+  }
+});
+$('#messages').addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.msg-row');
+  if (!row) return;
+  e.preventDefault();
+  openMsgMenu(row.dataset.mid, e.clientX, e.clientY);
+});
+// 手机长按消息呼出菜单
+let lpTimer = null, lpStart = null, lpFired = false;
+$('#messages').addEventListener('touchstart', (e) => {
+  const row = e.target.closest('.msg-row');
+  if (!row || e.target.closest('a,video,audio,button')) return;
+  const t = e.touches[0];
+  lpStart = { x: t.clientX, y: t.clientY, id: row.dataset.mid };
+  lpFired = false;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { if (lpStart) { lpFired = true; openMsgMenu(lpStart.id, lpStart.x, lpStart.y); if (navigator.vibrate) try { navigator.vibrate(20); } catch {} } }, 520);
+}, { passive: true });
+$('#messages').addEventListener('touchmove', (e) => {
+  if (!lpStart) return;
+  const t = e.touches[0];
+  if (Math.abs(t.clientX - lpStart.x) > 10 || Math.abs(t.clientY - lpStart.y) > 10) { clearTimeout(lpTimer); lpStart = null; }
+}, { passive: true });
+$('#messages').addEventListener('touchend', () => { clearTimeout(lpTimer); lpStart = null; });
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#msgMenu') && !e.target.closest('.msg-more') && !e.target.closest('.reaction-chip')) closeMsgMenu();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMsgMenu(); closePops(); } });
+window.addEventListener('scroll', () => closeMsgMenu(), true);
+
+// ---------- AI 聊天建议 ----------
+function renderSuggestBar() {
+  const bar = $('#suggestBar'); if (!bar) return;
+  if (!state.suggestOpen) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  let inner = '';
+  if (state.suggestLoading) {
+    inner = '<div class="sg-loading"><span class="spinner"></span> AI 正在结合客户资料与对话生成回复建议…</div>';
+  } else if (state.suggestError) {
+    inner = `<div class="sg-err">${esc(state.suggestError)} <button class="btn sm" id="suggestRetry">重试</button></div>`;
+  } else if (!state.suggestions.length) {
+    inner = '<div class="muted sm">点击「刷新」让 AI 生成回复建议</div>';
+  } else {
+    inner = state.suggestions.map((s, i) => `<button class="sg-item" data-si="${i}">
+      <span class="sg-top"><span class="sg-label">${esc(s.label || ['建议 ' + (i + 1), '推进成交', '解答疑虑'][i] || '建议')}</span><span class="sg-zh">${esc(s.zh)}</span></span>
+      ${s.target && s.target !== s.zh ? `<span class="sg-target">${esc((state.suggestLang || '').toUpperCase())} · ${esc(s.target)}</span>` : ''}
+    </button>`).join('');
+  }
+  bar.innerHTML = `<div class="sg-head"><span class="sg-title">✨ AI 聊天建议</span><span class="muted sm">点击填入输入框，可直接修改后发送</span>
+    <button class="icon-btn sm" id="suggestRefresh" title="刷新建议">↻</button><button class="icon-btn sm" id="suggestClose" title="关闭">✕</button></div>
+    <div class="sg-body">${inner}</div>`;
+  bar.classList.remove('hidden');
+  $('#suggestRefresh')?.addEventListener('click', () => loadSuggestions(true));
+  $('#suggestRetry')?.addEventListener('click', () => loadSuggestions(true));
+  $('#suggestClose')?.addEventListener('click', () => { state.suggestOpen = false; renderSuggestBar(); });
+  bar.querySelectorAll('.sg-item').forEach((b) => b.addEventListener('click', () => {
+    const s = state.suggestions[Number(b.dataset.si)];
+    if (!s) return;
+    const input = $('#msgInput');
+    input.value = s.zh;
+    input.focus();
+    input.dispatchEvent(new Event('input'));
+    toast('已填入建议，点发送即可自动翻译成客户语言');
+  }));
+}
+async function loadSuggestions(force = false) {
+  const jid = state.currentJid; if (!jid) return;
+  if (state.suggestLoading && !force) return;
+  const lastIn = [...state.messages].reverse().find((m) => m.dir === 'in');
+  const key = `${jid}:${lastIn?.id || 'latest'}`;
+  if (!force && state.suggestCache.has(key)) {
+    state.suggestions = state.suggestCache.get(key);
+    state.suggestError = '';
+    state.suggestOpen = true; state.suggestSig = key;
+    renderSuggestBar();
+    return;
+  }
+  const mySeq = ++state.suggestSeq;
+  state.suggestOpen = true;
+  state.suggestLoading = true;
+  state.suggestError = '';
+  state.suggestSig = key;
+  renderSuggestBar();
+  try {
+    const r = await api(`/api/contacts/${encodeURIComponent(jid)}/suggest`, { method: 'POST', body: {} });
+    if (state.currentJid !== jid || mySeq !== state.suggestSeq) return;
+    state.suggestions = r.suggestions || [];
+    state.suggestLang = r.lang || state.contact?.lang || 'en';
+    state.suggestCache.set(key, state.suggestions);
+    if (state.suggestCache.size > 40) { const k0 = state.suggestCache.keys().next().value; state.suggestCache.delete(k0); }
+  } catch (e) {
+    if (state.currentJid !== jid || mySeq !== state.suggestSeq) return;
+    state.suggestError = e.message || '生成失败';
+    state.suggestTried.add(key);
+  } finally {
+    if (mySeq === state.suggestSeq) {
+      state.suggestLoading = false;
+      if (state.currentJid === jid) renderSuggestBar();
+    }
+  }
+}
+function maybeAutoSuggest() {
+  const jid = state.currentJid; if (!jid) return;
+  const lastIn = [...state.messages].reverse().find((m) => m.dir === 'in');
+  if (!lastIn) return;
+  if (Date.now() - lastIn.ts > 48 * 3600 * 1000) return; // 超过 48 小时的历史客户不自动调用，省资源
+  if (String(lastIn.text || '').startsWith('[')) return;
+  // 最后一条是客户发的（待回复）才自动出建议
+  const last = state.messages[state.messages.length - 1];
+  if (!last || last.dir !== 'in') return;
+  const key = `${jid}:${lastIn.id}`;
+  if (state.suggestTried.has(key)) return;
+  loadSuggestions(false);
+}
+$('#btnSuggest').addEventListener('click', () => {
+  if (state.suggestOpen) { state.suggestOpen = false; renderSuggestBar(); return; }
+  if (state.suggestions.length) { state.suggestOpen = true; renderSuggestBar(); return; }
+  loadSuggestions(false);
+});
+
+// ---------- 附件 / 表情 / 快捷回复 ----------
+function insertAtCursor(text) {
+  const el = $('#msgInput');
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? el.value.length;
+  el.value = el.value.slice(0, start) + text + el.value.slice(end);
+  el.selectionStart = el.selectionEnd = start + text.length;
+  el.focus();
+  el.dispatchEvent(new Event('input'));
+}
+$('#btnEmoji').addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('#attachMenu').classList.add('hidden');
+  $('#quickPanel').classList.add('hidden');
+  const panel = $('#emojiPanel');
+  panel.innerHTML = EMOJIS.map((e) => `<button type="button" class="emoji-btn">${e}</button>`).join('');
+  panel.classList.toggle('hidden');
+});
+$('#emojiPanel').addEventListener('click', (e) => {
+  const b = e.target.closest('.emoji-btn'); if (!b) return;
+  insertAtCursor(b.textContent);
+});
+$('#btnAttach').addEventListener('click', (e) => {
+  e.stopPropagation();
+  $('#emojiPanel').classList.add('hidden');
+  $('#quickPanel').classList.add('hidden');
+  $('#attachMenu').classList.toggle('hidden');
+});
+$('#attachMenu').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-attach]'); if (!b) return;
+  const a = b.dataset.attach;
+  if (a === 'media') $('#fileImage').click();
+  else if (a === 'doc') $('#fileDoc').click();
+  else if (a === 'audio') $('#fileAudio').click();
+  else if (a === 'quick') { $('#attachMenu').classList.add('hidden'); openQuickPanel(); }
+});
+function onPickFile(e, forceKind) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) return toast('文件过大（最多 25MB）');
+  let kind = forceKind;
+  if (!kind) {
+    const t = String(file.type || '');
+    kind = t.startsWith('image/') ? 'image' : t.startsWith('video/') ? 'video' : t.startsWith('audio/') ? 'audio' : 'document';
+  }
+  openUploadModal(file, kind);
+}
+$('#fileImage').addEventListener('change', (e) => onPickFile(e));
+$('#fileDoc').addEventListener('change', (e) => onPickFile(e, 'document'));
+$('#fileAudio').addEventListener('change', (e) => onPickFile(e, 'audio'));
+
+function openUploadModal(file, kind) {
+  closePops();
+  if (state.upload?.previewUrl) try { URL.revokeObjectURL(state.upload.previewUrl); } catch {}
+  const previewUrl = (kind === 'image' || kind === 'video' || kind === 'audio') ? URL.createObjectURL(file) : '';
+  state.upload = { file, kind, previewUrl };
+  const body = $('#uploadBody');
+  const sizeKb = file.size > 1024 * 1024 ? (file.size / 1024 / 1024).toFixed(2) + ' MB' : Math.ceil(file.size / 1024) + ' KB';
+  const label = { image: '照片', video: '视频', audio: '音频', document: '文档' }[kind] || '文件';
+  $('#uploadTitle').textContent = `发送${label}`;
+  let preview = '';
+  if (kind === 'image') preview = `<div class="up-preview"><img src="${previewUrl}" alt=""></div>`;
+  else if (kind === 'video') preview = `<div class="up-preview"><video src="${previewUrl}" controls></video></div>`;
+  else if (kind === 'audio') preview = `<div class="up-preview audio"><audio src="${previewUrl}" controls></audio></div>`;
+  else preview = `<div class="up-file"><span class="up-ic">📄</span><div><b>${esc(file.name || label)}</b><div class="muted sm">${esc(sizeKb)}</div></div></div>`;
+  body.innerHTML = `${preview}
+    ${preview ? `<div class="muted sm">${esc(file.name || '')} · ${esc(sizeKb)}</div>` : ''}
+    ${state.replyTo ? `<div class="up-reply">↩️ 将附带引用：${esc(String(state.replyTo.text || '消息').slice(0, 80))}</div>` : ''}
+    <label class="pf-row col"><span>说明文字（可选）</span><textarea id="upCaption" rows="2" maxlength="1000" placeholder="给客户说点什么…"></textarea></label>
+    <div class="modal-foot">
+      <span id="upMsg" class="muted"></span>
+      <button class="btn" id="upCancel">取消</button>
+      <button class="btn primary" id="upSend">发送${label}</button>
+    </div>`;
+  showModal('uploadModal');
+  $('#upCancel').onclick = () => { hideModal('uploadModal'); };
+  $('#upSend').onclick = async () => {
+    const btn = $('#upSend'); if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = '发送中…';
+    try {
+      const fd = new FormData();
+      fd.append('jid', state.currentJid);
+      fd.append('kind', kind);
+      fd.append('file', file, file.name || `${kind}.bin`);
+      fd.append('caption', $('#upCaption')?.value || '');
+      fd.append('replyTo', state.replyTo?.id || '');
+      const r = await api('/api/send-media', { method: 'POST', body: fd });
+      if (state.replyTo) { state.replyTo = null; renderReplyBar(); }
+      hideModal('uploadModal');
+      toast(`已发送${label}`);
+      state.threadSig = '';
+      await loadThread(true);
+      if (r?.id) jumpToMessage(r.id);
+    } catch (e) {
+      $('#upMsg').textContent = e.message || '发送失败';
+      btn.disabled = false; btn.textContent = `发送${label}`;
+    }
+  };
+}
+
+async function loadQuickReplies() {
+  try { const r = await api('/api/quick-replies'); state.quickReplies = r.items || []; state.quickLoaded = true; } catch {}
+}
+async function openQuickPanel() {
+  if (!state.quickLoaded) await loadQuickReplies();
+  const p = $('#quickPanel');
+  p.classList.remove('hidden');
+  renderQuickPanel();
+}
+function renderQuickPanel() {
+  const p = $('#quickPanel'); if (!p || p.classList.contains('hidden')) return;
+  const list = state.quickReplies || [];
+  p.innerHTML = `<div class="qp-head"><span class="sg-title">⚡ 快捷回复</span><button class="icon-btn sm" id="qpClose" title="关闭">✕</button></div>
+    <div class="qp-list">${list.length ? list.map((q) => `<div class="qp-item"><button class="qp-use" data-qid="${q.id}">${q.title ? `<b>${esc(q.title)}</b>` : ''}<span>${esc(q.content)}</span></button><button class="qp-del" data-delq="${q.id}" title="删除">✕</button></div>`).join('') : '<div class="muted sm" style="padding:8px">还没有快捷回复，在下面添加常用话术</div>'}</div>
+    <div class="qp-add"><input id="qrTitle" maxlength="30" placeholder="标题（可选）"><textarea id="qrContent" rows="2" maxlength="800" placeholder="常用话术内容，点击即可填入输入框，发送时自动翻译"></textarea><button class="btn sm primary" id="qrAdd">添加模板</button></div>`;
+  $('#qpClose')?.addEventListener('click', () => p.classList.add('hidden'));
+  p.querySelectorAll('.qp-use').forEach((b) => b.addEventListener('click', () => {
+    const q = state.quickReplies.find((x) => String(x.id) === String(b.dataset.qid));
+    if (q) { insertAtCursor(q.content); p.classList.add('hidden'); toast('已填入快捷回复'); }
+  }));
+  p.querySelectorAll('.qp-del').forEach((b) => b.addEventListener('click', async () => {
+    try { await api(`/api/quick-replies/${b.dataset.delq}`, { method: 'DELETE' }); await loadQuickReplies(); renderQuickPanel(); } catch (e) { toast(e.message); }
+  }));
+  $('#qrAdd')?.addEventListener('click', async () => {
+    const content = ($('#qrContent')?.value || '').trim();
+    if (!content) return toast('请填写话术内容');
+    try {
+      await api('/api/quick-replies', { method: 'POST', body: { title: $('#qrTitle')?.value || '', content } });
+      await loadQuickReplies(); renderQuickPanel(); toast('已添加快捷回复');
+    } catch (e) { toast(e.message); }
+  });
+}
+
+// ---------- 转发弹窗 ----------
+function openForwardModal(msgId) {
+  state.forwardMsgId = msgId;
+  const src = state.messages.find((x) => x.id === msgId);
+  const body = $('#forwardBody');
+  const contacts = (state.contacts || []).filter((c) => c.jid !== state.currentJid);
+  body.innerHTML = `<div class="fwd-src muted sm">转发内容：${esc(String(src?.text || (src?.type ? '[' + src.type + ']' : '')).slice(0, 120))}</div>
+    <input id="fwdSearch" placeholder="搜索客户 姓名 / 编号 / 手机号 / 国家">
+    <div class="fwd-list" id="fwdList">${renderFwdItems(contacts)}</div>`;
+  showModal('forwardModal');
+  const render = (q) => {
+    const list = contacts.filter((c) => {
+      if (!q) return true;
+      const hay = `${c.name || ''} ${c.first_name || ''} ${c.last_name || ''} ${c.code || ''} ${c.phone || ''} ${c.country || ''}`.toLowerCase();
+      return hay.includes(q.toLowerCase());
+    });
+    const box = $('#fwdList'); if (box) box.innerHTML = renderFwdItems(list);
+  };
+  $('#fwdSearch').oninput = (e) => render(e.target.value.trim());
+  $('#fwdList').onclick = async (e) => {
+    const item = e.target.closest('.fwd-item'); if (!item) return;
+    try {
+      await api(`/api/messages/${encodeURIComponent(state.forwardMsgId)}/forward`, { method: 'POST', body: { targetJid: item.dataset.jid } });
+      hideModal('forwardModal');
+      toast(`已转发给 ${item.dataset.name || '客户'}`);
+    } catch (err) { toast(err.message || '转发失败'); }
+  };
+}
+function renderFwdItems(list) {
+  if (!list.length) return '<div class="muted sm" style="padding:16px;text-align:center">没有匹配的客户</div>';
+  return list.slice(0, 200).map((c) => `<button class="fwd-item" data-jid="${esc(c.jid)}" data-name="${esc(displayName(c))}">${avatarHtml(c, 'sm')}<span class="fwd-name">${esc(displayName(c))}</span><span class="muted sm">${esc(c.code || '')} ${esc(c.country || '')}</span></button>`).join('');
+}
+
 // ---------- 接管 / 交还 / 资料 ----------
+function showModal(id) { const el = $('#' + id); if (!el) return; el.classList.remove('hidden'); pushUi(); }
+function hideModal(id) {
+  const el = $('#' + id); if (el) el.classList.add('hidden');
+  if (id === 'uploadModal' && state.upload) {
+    if (state.upload.previewUrl) try { URL.revokeObjectURL(state.upload.previewUrl); } catch {}
+    state.upload = null;
+  }
+}
+
 $('#btnTakeover').addEventListener('click', async () => {
   try {
     await api(`/api/contacts/${encodeURIComponent(state.currentJid)}/status`, { method: 'POST', body: { status: 'human' } });
     toast('已人工接管，AI 静默');
-    state.threadSig = '';
+    state.threadSig = ''; state.infoSig = '';
     loadThread(true);
   } catch (e) { toast(e.message); }
 });
 $('#btnResume').addEventListener('click', async () => {
   try {
-    await api(`/api/contacts/${encodeURIComponent(state.currentJid)}/status`, { method: 'POST', body: { status: 'ai' } });
-    toast('已交还 AI 托管');
-    state.threadSig = '';
+    const r = await api(`/api/contacts/${encodeURIComponent(state.currentJid)}/status`, { method: 'POST', body: { status: 'ai' } });
+    if (r.contact) state.contact = r.contact;
+    toast(r.aiResume ? 'AI 已接管，正在根据对话自动回复…' : '已交还 AI 托管');
+    state.threadSig = ''; state.infoSig = '';
+    renderChatHeader();
+    fastPollThread(30000);
     loadThread(true);
   } catch (e) { toast(e.message); }
 });
 $('#btnInfo').addEventListener('click', () => {
   state.infoOpen = !state.infoOpen;
+  state.infoSig = '';
+  if (state.infoOpen && !state.infoTab) state.infoTab = 'info';
   renderInfoPanel();
+  if (state.infoOpen && window.matchMedia('(max-width: 900px)').matches) pushUi();
 });
 
 // ---------- 客户资料卡（点头像）：看信息 / 添加为客户 ----------
@@ -723,7 +1441,7 @@ async function openProfileModal(jid) {
   if (state.profileJid !== jid) return;
   state.profileContact = c;
   renderProfileModal();
-  $('#profileModal').classList.remove('hidden');
+  showModal('profileModal');
   // 异步补读 WhatsApp 个性签名（失败静默）
   api(`/api/contacts/${encodeURIComponent(jid)}/about`).then((r) => {
     if (state.profileJid !== jid) return;
@@ -744,50 +1462,113 @@ function renderProfileModal() {
   const body = $('#profileModalBody');
   if (!c || !body) return;
   const lt = localTimeStr(c.tz);
-  const isFriend = tagsOf(c).includes('已加好友');
+  const isFriend = !!c.saved || tagsOf(c).includes('已加好友');
+  const cc = countryChip(c);
+  const ad = parseAd(c, []);
   body.innerHTML = `
     <div class="pm-hero">
       ${avatarHtml(c, 'xl')}
       <div class="pm-id">
         <div class="pm-name">${esc(displayName(c))}${c.grade ? ` <span class="badge ${c.grade}">${c.grade} 类</span>` : ''}</div>
-        <div class="pm-sub">${codeChip(c)}${countryChip(c)}</div>
-        <div class="pm-sub">${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
+        <div class="pm-sub">${codeChip(c)} ${cc || ''} ${isFriend ? '<span class="tag saved">已加好友</span>' : ''}</div>
+        <div class="pm-sub">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
       </div>
     </div>
     <div class="pm-grid">
       <div><span class="k">客户编号</span><span class="v">${esc(c.code || '-')}</span></div>
       <div><span class="k">手机号</span><span class="v">${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}</span></div>
-      <div><span class="k">国家 / 地区</span><span class="v">${countryChip(c) || '未知'}</span></div>
-      <div><span class="k">当地当前时间</span><span class="v">${lt ? `${lt}${c.tz ? '（' + esc(c.tz) + '）' : ''}` : '未知'}</span></div>
+      ${cc || lt ? `<div><span class="k">国家 / 地区</span><span class="v">${cc || '-'}</span></div>` : ''}
+      ${lt ? `<div><span class="k">客户当地当前时间</span><span class="v">${lt}${c.tz ? `（${esc(c.tz)}）` : ''}</span></div>` : ''}
       <div><span class="k">语言</span><span class="v">${esc((c.lang || '-').toUpperCase())}</span></div>
       <div><span class="k">最近联系</span><span class="v">${c.last_ts ? fmtDateTime(c.last_ts) : '-'}</span></div>
       <div class="wide"><span class="k">WhatsApp 签名</span><span class="v" id="pmAbout">${state.profileLoading ? '读取中…' : esc(state.profileAbout || '未设置或读取不到')}</span></div>
     </div>
+    ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
     <label class="pf-row"><span>客户昵称</span><input id="pmName" maxlength="80" value="${esc(hasRealName(c) ? c.name : '')}" placeholder="对方未公开昵称时手动填写，如 Carlos"></label>
     <label class="pf-row col"><span>备注</span><textarea id="pmNote" rows="2" maxlength="1500" placeholder="客户背景、需求、报价记录…">${esc(c.note || '')}</textarea></label>
     <div class="pm-tags">${tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('') || '<span class="muted sm">暂无标签</span>'}</div>
     <div class="modal-foot">
       <button class="btn" id="pmOpen">打开对话</button>
-      <button class="btn ${isFriend ? 'primary-ghost' : 'primary'}" id="pmAdd">${isFriend ? '已添加为客户 ✓' : '添加为客户'}</button>
+      <button class="btn ${isFriend ? 'primary-ghost' : 'primary'}" id="pmAdd">${isFriend ? '编辑联系人 / 资料' : '＋ 添加为客户'}</button>
     </div>`;
   $('#pmOpen').onclick = () => {
-    $('#profileModal').classList.add('hidden');
+    hideModal('profileModal');
     setView('chats');
     openChat(c.jid);
   };
-  $('#pmAdd').onclick = async () => {
+  $('#pmAdd').onclick = () => {
     const name = ($('#pmName')?.value || '').trim();
     const note = $('#pmNote')?.value || '';
+    if (name !== (c.name || '') || note !== (c.note || '')) {
+      api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: { name: hasRealName({ name }) ? name : '', note } }).then((r) => {
+        state.profileContact = r.contact;
+        if (state.contact && state.contact.jid === c.jid) { state.contact = r.contact; state.events = r.events || state.events; }
+        state.infoSig = ''; state.threadSig = '';
+      }).catch(() => {});
+    }
+    hideModal('profileModal');
+    openContactAdd(c.jid, { name, note });
+  };
+}
+
+// ---------- 添加联系人（名字/姓氏/手机号/验证 WhatsApp） ----------
+function openContactAdd(jid, pre = {}) {
+  const c = (state.contact && state.contact.jid === jid) ? state.contact
+    : (state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || state.profileContact);
+  if (!c) return toast('客户不存在');
+  const first = c.first_name || '';
+  const last = c.last_name || '';
+  const cc = countryChip(c);
+  const body = $('#contactAddBody');
+  body.innerHTML = `
+    <div class="ca-hero">${avatarHtml(c, 'lg')}<div><div class="ca-name">${esc(displayName(c))}</div><div class="muted sm">${codeChip(c)} ${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}${cc ? ' · ' + cc : ''}</div></div></div>
+    <div class="pf-grid2">
+      <label class="pf-row col"><span>名字 First name</span><input id="caFirst" maxlength="40" placeholder="如 Rubina" value="${esc(first || (pre.name && !c.saved ? pre.name : ''))}"></label>
+      <label class="pf-row col"><span>姓氏 Last name</span><input id="caLast" maxlength="40" placeholder="如 Nazir" value="${esc(last)}"></label>
+    </div>
+    <div class="pf-grid2">
+      <label class="pf-row col"><span>手机号（WhatsApp 号码）</span><input id="caPhone" value="${esc(c.phone ? fmtPhone(c.phone) : '号码待同步（匿名号）')}" readonly></label>
+      <label class="pf-row col"><span>国家 / 地区（识别不到可留空）</span><input id="caCountry" maxlength="40" placeholder="自动识别，可留空" value="${esc(c.country || '')}"></label>
+    </div>
+    <div class="ca-verify-row">
+      <button type="button" class="btn sm" id="caVerify">验证该号码是否注册 WhatsApp</button>
+      <span id="caVerifyMsg" class="muted sm">${c.phone ? '' : '匿名号无法验证'}</span>
+    </div>
+    <label class="pf-row col"><span>客户备注（可选）</span><textarea id="caNote" rows="2" maxlength="1500" placeholder="客户需求、来源、注意事项…">${esc(pre.note ?? c.note ?? '')}</textarea></label>
+    <p class="muted sm ca-tip">说明：WhatsApp 协议无法直接修改你手机通讯录里的联系人；这里会把对方保存到本工作台客户库（标记「已加好友」、保存名字/备注/标签，可随时查看资料、备注和跟进）。</p>
+    <div class="modal-foot">
+      <span id="caMsg" class="muted sm"></span>
+      <button class="btn" id="caCancel">取消</button>
+      <button class="btn primary" id="caSave">保存联系人</button>
+    </div>`;
+  showModal('contactAddModal');
+  $('#caCancel').onclick = () => hideModal('contactAddModal');
+  $('#caVerify').onclick = async () => {
+    const msg = $('#caVerifyMsg');
+    if (!c.phone) { msg.textContent = '没有真实手机号，无法验证'; return; }
+    msg.textContent = '验证中…';
     try {
-      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/add`, { method: 'POST', body: { name, note } });
+      const r = await api(`/api/wa/check-number?phone=${encodeURIComponent(c.phone)}`);
+      if (r.ok === false) msg.textContent = r.error || '验证失败';
+      else if (r.exists) msg.textContent = '✅ 已注册 WhatsApp，可正常聊天';
+      else msg.textContent = '⚠️ 该号码未检测到 WhatsApp 账号';
+    } catch (e) { msg.textContent = e.message || '验证失败'; }
+  };
+  $('#caSave').onclick = async () => {
+    const firstV = ($('#caFirst')?.value || '').trim();
+    const lastV = ($('#caLast')?.value || '').trim();
+    const country = ($('#caCountry')?.value || '').trim();
+    const note = $('#caNote')?.value || '';
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: { first_name: firstV, last_name: lastV, country, note } });
       state.profileContact = r.contact;
-      if (state.contact && state.contact.jid === c.jid) { state.contact = r.contact; state.events = r.events || state.events; }
-      toast('已添加为客户，昵称和备注已保存');
+      if (state.contact && state.contact.jid === jid) { state.contact = r.contact; state.events = r.events || state.events; }
+      hideModal('contactAddModal');
+      toast('已添加为客户并保存联系人资料');
       state.threadSig = ''; state.infoSig = '';
-      renderProfileModal();
       renderContacts();
-      if (state.currentJid === c.jid) loadThread(true);
-    } catch (e) { toast(e.message || '操作失败'); }
+      if (state.currentJid === jid) loadThread(true);
+    } catch (e) { $('#caMsg').textContent = e.message || '保存失败'; }
   };
 }
 
@@ -819,7 +1600,7 @@ function renderWaPill() {
   else if (wa.state === 'qr' || wa.state === 'connecting') { dot.classList.add('warn'); txt.textContent = '等待配对'; }
   else { dot.classList.add('warn'); txt.textContent = '未连接'; }
 }
-$('#btnWa').addEventListener('click', () => { $('#waModal').classList.remove('hidden'); refreshWaModal(); });
+$('#btnWa').addEventListener('click', () => { showModal('waModal'); refreshWaModal(); });
 $('#btnSettings').addEventListener('click', openSettings);
 
 let waModalTimer = null;
@@ -1058,8 +1839,21 @@ async function openSettings() {
   $('#setPayment').value = co.payment || '';
   $('#setShipping').value = co.shipping || '';
   $('#setExtra').value = s.extra_prompt || '';
+  $('#setKbNotes').value = s.kb_notes || '';
+  $('#setFollowEnabled').value = String(s.ai_followup_enabled ?? '1') === '1' ? '1' : '0';
+  $('#setFollowAfter').value = s.ai_followup_after_min || 45;
+  $('#setFollowMax').value = s.ai_max_followups || 3;
   $('#setMsg').textContent = '';
-  $('#settingsModal').classList.remove('hidden');
+  showModal('settingsModal');
+  // 知识库状态
+  const kbEl = $('#kbStats');
+  if (kbEl) {
+    kbEl.textContent = '加载知识库状态…';
+    api('/api/kb/stats').then((k) => {
+      const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
+      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 目录更新于 ' + d : ''}`;
+    }).catch(() => { kbEl.textContent = '知识库状态读取失败'; });
+  }
   await loadLlmCatalog();
   renderSettingsModels();
 }
@@ -1079,6 +1873,10 @@ $('#btnSaveSettings').addEventListener('click', async () => {
   });
   const body = {
     moq: $('#setMoq').value, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
+    kb_notes: $('#setKbNotes').value.trim(),
+    ai_followup_enabled: $('#setFollowEnabled').value,
+    ai_followup_after_min: $('#setFollowAfter').value,
+    ai_max_followups: $('#setFollowMax').value,
     llm_model_chat: $('#setModelChat').value, llm_model_translate: $('#setModelTrans').value,
   };
   if (Object.keys(llm_keys).length) body.llm_keys = llm_keys;
@@ -1539,14 +2337,40 @@ $('#fxRefresh')?.addEventListener('click', async () => { toast('正在刷新汇�
 
 // 进入工作台时初始化下拉与汇率（后续 setView 会再刷新数据）
 fillCurSelects();
+// 手机端输入框变窄：用短占位文案，避免折行被裁切
+(function syncComposerPlaceholder() {
+  const el = $('#msgInput'); if (!el) return;
+  const small = window.matchMedia('(max-width: 900px)').matches;
+  el.placeholder = small ? '输入消息，自动翻译' : '输入中文或英文，自动翻译发送';
+  window.addEventListener('resize', () => {
+    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入消息，自动翻译' : '输入中文或英文，自动翻译发送';
+  });
+})();
 
-// ---------- 弹窗关闭 ----------
+// ---------- 弹窗关闭 / 浏览器返回键 ----------
 document.querySelectorAll('.modal-close').forEach((b) => b.addEventListener('click', () => {
-  $(`#${b.dataset.close}`).classList.add('hidden');
+  hideModal(b.dataset.close);
 }));
 document.querySelectorAll('.modal').forEach((m) => m.addEventListener('click', (e) => {
-  if (e.target === m) m.classList.add('hidden');
+  if (e.target === m) hideModal(m.id);
 }));
+// 点击空白处关闭附件/表情/快捷回复浮层
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#attachMenu') || e.target.closest('#btnAttach') || e.target.closest('#emojiPanel') || e.target.closest('#btnEmoji') || e.target.closest('#quickPanel')) return;
+  $('#attachMenu')?.classList.add('hidden');
+  $('#emojiPanel')?.classList.add('hidden');
+  $('#quickPanel')?.classList.add('hidden');
+});
+// 手机浏览器返回键 / 返回手势：依次关闭菜单 → 弹窗 → 资料抽屉 → 二级页面 → 聊天
+window.addEventListener('popstate', () => {
+  if (!$('#msgMenu').classList.contains('hidden')) { closeMsgMenu(); return; }
+  closePops();
+  const modals = [...document.querySelectorAll('.modal:not(.hidden)')];
+  if (modals.length) { hideModal(modals[modals.length - 1].id); return; }
+  if (state.infoOpen) { state.infoOpen = false; renderInfoPanel(); return; }
+  if (state.view !== 'chats') { setView('chats', true); return; }
+  if (state.currentJid) { closeChat(); return; }
+});
 
 // ---------- 自启 ----------
 boot();

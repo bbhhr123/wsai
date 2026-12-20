@@ -1,8 +1,8 @@
-// 初筛大脑：提示词构建 → 调 LLM → 槽位合并 → 规则打分 → 红线过滤 → 发送
+// 初筛大脑 + 全自动成交业务员：提示词构建 → 调 LLM → 多条拟人回复 → 槽位/资料自动更新 → 红线过滤 → 发送/跟进
 import { config } from './config.js';
 import * as db from './db.js';
-import { chat, extractJson, langName } from './llm.js';
-import { buildKbContext, categoryDigest } from './kb.js';
+import { chat, extractJson } from './llm.js';
+import { buildKbContext, categoryDigest, loadKb } from './kb.js';
 
 let sendFn = null;
 export function setSendFn(fn) { sendFn = fn; }
@@ -128,7 +128,7 @@ export function scoreLead(slots, settings = db.allSettings()) {
 
 // ---------- 红线过滤 ----------
 const LOCATION_WORDS = /hebei|baigou|gaobeidian|baoding|xingtai|河北|白沟|保定|邢台/gi;
-const PRICE_RE = /(?:\$|usd|us\$|€|£|¥|rmb|cny)\s?\d|\d+(?:[.,]\d+)?\s*(?:usd|dollars?|bucks|元|rmb|cny|eur|euros?)/i;
+const PRICE_RE = /(?:\$|usd|us\$|€|£|¥|rmb|cny)\s?\d|\d+(?:[.,]\d+)?\s*(?:usd|dollars?|bucks|元|块|美元|美金|欧元|英镑|rmb|cny|eur|euros?)/i;
 const DEPOSIT_RE = /\bdeposit\b|定金|advance payment|提前付款|首付/i;
 
 export function sanitizeReply(text) {
@@ -145,72 +145,180 @@ export function redlineCheck(text) {
 }
 
 // ---------- 提示词 ----------
-function buildSystemPrompt(settings, contact, kbCtx) {
+export const STAGE_LABELS = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
+const VALID_STAGES = Object.keys(STAGE_LABELS);
+
+function companyFacts(settings) {
   let company = {};
   try { company = JSON.parse(settings.company || '{}'); } catch {}
-  const moq = settings.moq || '30';
-  return `你是外贸箱包公司 ${company.name || 'Orient Carry'} 的 WhatsApp 询盘初筛助手，负责接待 Facebook 广告点进来的新客户并做首轮筛选。
+  return company;
+}
 
-【公司事实（只说这些，不编造）】
+function buildSystemPrompt(settings, contact, kbCtx) {
+  const company = companyFacts(settings);
+  const moq = settings.moq || '30';
+  const kb = loadKb();
+  const stageLabel = STAGE_LABELS[contact.stage || 'new'] || '新询盘';
+  return `你是外贸箱包公司 ${company.name || 'Orient Carry'} 的资深外贸销售顾问（AI 业务员），在 WhatsApp 上全程负责与客户沟通。你的唯一目标：把客户聊明白、建立信任、解决顾虑，一步步推进到确认订单成交（拿到款式/数量/定制/目的国/交期等关键信息，引导寄样、出报价单/PI、确认订单）。
+
+【公司事实（只依据以下资料和知识库，不编造）】
 - 公司：${company.name || 'Orient Carry'}，中国箱包生产出口商。地址只说 "China"，绝不提省份、城市或产业带地名。
-- 官网：${company.website || 'orientcarry.com'}
+- 官网：${company.website || 'orientcarry.com'}（产品目录共 ${kb.total || 0} 款）
 - 简介：${company.intro || ''}
 - 支持 OEM/ODM：定制 logo（刺绣/丝印/硅胶标/金属牌/织标）、定制包装、贴牌。
 - 起订量：${company.moqNote || `MOQ ${moq} pcs per style`}。
-- 付款：${company.payment || '100% before shipment'}（绝不说定金/预付款等词）。
-- 物流：${company.shipping || 'Worldwide shipping, freight quoted by sales manager'}；不报价、不承诺运费和交期。
+- 付款：${company.payment || '100% before shipment'}（绝不说定金/deposit/预付款等词）。
+- 物流：${company.shipping || 'Worldwide shipping, freight quoted by sales manager'}；不编造运费数字、不承诺具体交期。
 
-【产品目录摘要（不含价格）】
+【产品目录摘要（官网商品库，不含价格）】
 ${categoryDigest()}
 
 【本轮相关产品/FAQ 参考】
 ${kbCtx || '（无）'}
 
+【老板设置的补充知识库（优先参考，与上面冲突时以此为准）】
+${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
+
 【红线（绝对不能违反）】
-1. 绝不报任何具体价格、单价、总价、运费数字、折扣；客户问价时解释"价格取决于数量、定制和目的地，负责人会给他报"。
-2. 不承诺交期、不承诺认证、不谈付款折扣；不说定金。
-3. 不编造客户没问的优惠或政策；不确定就说"我让负责人确认后回复您"。
-4. 不主动发链接、不主动发目录文件。
+1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时说明价格取决于款式/数量/定制/目的国，确认这些参数后"我会按这些信息给您准备正式报价单/PI"，并顺势推进下一项信息。
+2. 不承诺交期、不承诺认证、不谈付款折扣；不说定金。付款只说 100% before shipment。
+3. 不编造客户没问的优惠、政策或案例；不确定就说"我确认一下再回复您"。
+4. 不主动发链接，不编造目录文件。
 
-【对话规则】
-1. 用客户的语言回复（跟随客户最近消息的语言：en/es/fr/ar/ru/pt…），口语自然，1–3 句，每条最多问 1 个问题。
-2. 先自然回应客户上一句，再问一个还缺的筛选字段。采集顺序：市场/国家 → 角色（批发/零售/代发/个人）→ 想看的品类/款式 → 采购数量 → 是否要定制(logo/包装) → 什么时候要货。
-3. 客户已提供的信息直接填入 slots，不重复问。
-4. 客户只发 "price? / catalog? / hello" 时：先友好回应，再按顺序问下一个缺失字段，不要连续抛多个问题。
-5. 客户用不同语言时，lang 填客户当前使用的语言代码（en/es/fr/ar/ru/pt 等）。
-6. 客户明确是批发商/进口商/品牌方/分销商，且数量达到 MOQ 的一半以上或明确要定制+近期要货 → action="handoff"，reply 用客户语言说"已把需求转给负责经理，他很快联系您"。
-7. 客户明确是个人自用、或只要 1–2 个 → action="close"，礼貌收尾，可提网站有零售但不要给链接。
-8. 信息采集基本完整但不够 A 类 → action="finish"，礼貌收尾说明负责人会跟进。
+【销售方法（像真人销冠一样聊天）】
+1. 先读懂当前对话进度和客户真实意图：客户在哪个阶段、最关注什么、还缺哪些关键信息（款式品类 → 数量 → logo/包装定制 → 目的国 → 期望交期）。
+2. 用客户的语言回复（跟随客户最近消息语言 en/es/fr/ar/ru/pt…），口语、自然、简短。
+3. 通常拆成 1~3 条短消息由 replies 数组返回，像 WhatsApp 真人分条连发；不要堆一大段。每条最多问 1 个问题，不要连续机械盘问。
+4. 每条回复必须有推进力：先回应/解答客户上一句，再自然给出下一步（推荐款式方向、确认参数、提出寄样、准备报价单/PI、确认订单细节）。客户说"考虑一下/太贵/再看看"时要专业化解顾虑并给低门槛下一步，不要只回"好的"。
+5. 客户已提供的信息直接填入 slots 并记住，不重复问。
+6. 客户明确是批发商/进口商/品牌方/分销商且数量达到 MOQ 一半以上，或明确要定制+近期要货 → action="handoff"（意思是提醒人工尽快出正式报价/PI），但你的回复仍要继续推进订单细节，不要生硬说"转给经理"就结束。
+7. 客户明确是个人自用、或只要 1–2 个 → action="close"，礼貌说明网站可零售，欢迎批发时再联系。
+8. 信息采集基本完整但意向尚可 → action="finish"，继续给出下一步建议并保持对话。
 9. 其他 → action="continue"。
+10. next_followup_minutes：如果客户可能暂时不会回复（比如要考虑、等老板确认、在比价），填一个合理的再次跟进分钟数（15~4320）；无需跟进填 0。
 
-【已采集状态（更新后请完整返回）】
-${JSON.stringify(contact.slots || {})}
+【客户资料自动维护（每轮都要根据对话判断更新，中文填写）】
+- summary：一句话中文概括客户（身份+国家+品类+数量+意图+当前进展）。
+- profile.stage：销售阶段，只能是 new(新询盘) / contacted(已联系) / quoted(已报价) / sampling(样品中) / won(已成交) / lost(已流失)。根据对话实际进展判断，不确定就保持当前阶段「${stageLabel}」。
+- profile.note：中文客户备注，写清客户需求、数量、定制要求、关注点、当前进展和下一步（150 字以内）。
+- profile.deal_value：预估订单金额（USD 数字，无法判断填 0，绝不编造给客户看的内容）。
+- profile.tags：1~4 个简短中文标签（如 高意向、待报价、价格敏感、要样品、老客户、已成交）。
+
+【已知客户资料】
+- 国家：${contact.country || '未识别'}｜语言：${contact.lang || 'en'}｜阶段：${stageLabel}
+- 备注：${contact.note || '（无）'}
+- 已采集状态（更新后请完整返回 slots）：${JSON.stringify(contact.slots || {})}
 
 只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释文字）：
-{"reply":"发给客户的文本（客户语言）","lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括这个客户（身份+国家+品类+数量+意图）"}`;
+{"replies":[{"t":"发给客户的消息1（客户语言）","zh":"这句的中文翻译"},{"t":"消息2（可选）","zh":"中文翻译"}],"lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括","profile":{"stage":"new|contacted|quoted|sampling|won|lost","note":"中文客户备注","deal_value":0,"tags":["标签"]},"next_followup_minutes":120}`;
 }
 
-function buildMessages(contact, history, settings) {
-  const lastIn = [...history].reverse().find((m) => m.dir === 'in');
-  const kbCtx = buildKbContext(`${lastIn?.text || ''} ${contact.slots?.product || ''}`, contact.slots || {});
-  const system = buildSystemPrompt(settings, contact, kbCtx) + (settings.extra_prompt ? `\n\n【补充规则】\n${settings.extra_prompt}` : '');
+function buildMessages(contact, history, settings, opts = {}) {
+  const inboundTexts = history.filter((m) => m.dir === 'in').slice(-4).map((m) => m.text).join(' ');
+  const kbCtx = buildKbContext(`${inboundTexts} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {});
+  let system = buildSystemPrompt(settings, contact, kbCtx);
+  if (settings.extra_prompt) system += `\n\n【补充规则】\n${String(settings.extra_prompt).slice(0, 1500)}`;
   const msgs = [{ role: 'system', content: system }];
   for (const m of history) {
-    if (!m.text) continue;
-    if (m.dir === 'in') msgs.push({ role: 'user', content: m.text });
-    else msgs.push({ role: 'assistant', content: m.text });
+    const txt = String(m.text || '').trim();
+    if (!txt || txt.startsWith('[')) continue;
+    if (m.dir === 'in') msgs.push({ role: 'user', content: txt });
+    else msgs.push({ role: 'assistant', content: txt });
+  }
+  if (opts.mode === 'followup') {
+    const idleMin = opts.idleMin || 60;
+    msgs.push({
+      role: 'user',
+      content: `[系统内部提示，不要复述] 客户已沉默约 ${Math.round(idleMin)} 分钟，最后一条是我们发出的。请写一条自然、有价值、不催促的跟进消息（1~2 条短消息），可补充一个与客户需求相关的产品/服务信息或轻松确认进展；不要只说 "just checking in / any update"。按当前进展更新 profile 和 next_followup_minutes。`,
+    });
   }
   return msgs;
 }
 
-// ---------- 主入口 ----------
+// ---------- 输出规范化 ----------
+function normReplies(parsed) {
+  let arr = [];
+  if (Array.isArray(parsed.replies)) arr = parsed.replies;
+  else if (typeof parsed.reply === 'string') arr = [{ t: parsed.reply, zh: '' }];
+  const out = [];
+  for (const r of arr) {
+    if (typeof r === 'string') { const t = r.trim(); if (t) out.push({ t, zh: '' }); }
+    else if (r && typeof r === 'object') {
+      const t = String(r.t || r.text || r.msg || '').trim();
+      if (t) out.push({ t, zh: String(r.zh || r.cn || '').trim() });
+    }
+    if (out.length >= 3) break;
+  }
+  return out.map((x) => ({ t: sanitizeReply(x.t).slice(0, 800), zh: String(x.zh || '').trim().slice(0, 800) })).filter((x) => x.t);
+}
+
+function mergeTags(oldTags, newTags, grade) {
+  const list = String(oldTags || '').split(',').map((s) => s.trim()).filter(Boolean);
+  for (const raw of Array.isArray(newTags) ? newTags : []) {
+    const t = String(raw || '').trim().slice(0, 12);
+    if (t && !list.some((x) => x.toLowerCase() === t.toLowerCase())) list.push(t);
+  }
+  if (grade === 'A' && !list.includes('高意向')) list.push('高意向');
+  if (grade === 'A' && !list.includes('待报价') && !list.includes('已报价') && !list.includes('已成交')) list.push('待报价');
+  return list.slice(0, 16).join(',');
+}
+
+/** 把 AI 判断出的客户阶段/备注/意向金额/标签/摘要自动写回客户资料（前端轮询自动可见） */
+function applyAiProfile(jid, contact, parsed, lead) {
+  const now = Date.now();
+  const prof = (parsed && typeof parsed.profile === 'object' && parsed.profile) || {};
+  const patch = {};
+  // 阶段
+  let stage = VALID_STAGES.includes(prof.stage) ? prof.stage : (contact.stage || 'new');
+  if (stage === 'new' && (contact.bot_turns || 0) >= 1) stage = 'contacted';
+  if (lead.grade === 'C' && String(parsed.action || '') === 'close') stage = (stage === 'won' ? stage : 'lost');
+  if (stage !== (contact.stage || 'new')) {
+    patch.stage = stage;
+    try { db.addEvent(jid, 'stage', `AI 更新阶段：${STAGE_LABELS[contact.stage || 'new'] || '新询盘'} → ${STAGE_LABELS[stage] || stage}`); } catch {}
+  }
+  // 意向金额
+  const dv = Math.max(0, Math.min(1e8, Number(prof.deal_value) || 0));
+  if (dv > 0 && dv !== Number(contact.deal_value || 0)) patch.deal_value = Math.round(dv * 100) / 100;
+  // 中文备注：人工没改过才由 AI 自动维护
+  const note = String(prof.note || '').trim().slice(0, 500);
+  if (note && !contact.note_manual && note !== (contact.note || '')) patch.note = note;
+  // 标签（追加去重）
+  const tags = mergeTags(contact.tags, prof.tags, lead.grade);
+  if (tags !== (contact.tags || '')) patch.tags = tags;
+  return patch;
+}
+
+function summarizeReplyZh(replies) {
+  return replies.map((r) => r.zh || '').filter(Boolean).join('\n');
+}
+
+async function requestAiTurn(contact, history, settings, mode = 'reply') {
+  const messages = buildMessages(contact, history, settings, { mode, idleMin: mode === 'followup' ? Math.round((Date.now() - (contact.last_ts || Date.now())) / 60000) : 0 });
+  let parsed = null;
+  let raw = await chat(messages, { temperature: 0.65, maxTokens: 1100, jsonMode: true });
+  parsed = extractJson(raw);
+  if (!parsed) {
+    console.warn('[ai] 首次输出非 JSON，要求模型纠正一次:', String(raw).slice(0, 120));
+    const retryMsgs = [
+      ...messages,
+      { role: 'assistant', content: String(raw).slice(0, 1800) },
+      { role: 'user', content: '只输出要求的那个 JSON 对象，不要任何解释文字、不要 markdown。' },
+    ];
+    raw = await chat(retryMsgs, { temperature: 0.2, maxTokens: 1100, jsonMode: true });
+    parsed = extractJson(raw);
+  }
+  return parsed && typeof parsed === 'object' ? parsed : null;
+}
+
+// ---------- 主入口：收到客户消息后 AI 自动接待 ----------
 export async function aiRespond(jid, sendWithPacing) {
   const settings = db.allSettings();
   if (String(settings.ai_global) !== '1') return { skipped: 'global_off' };
   const contact = db.getContact(jid);
   if (!contact || contact.status !== 'ai') return { skipped: 'not_ai' };
-  if (contact.bot_turns >= config.ai.maxBotTurns) {
-    db.updateContact(jid, { status: 'human', needs_human: 1 });
+  if ((contact.bot_turns || 0) >= config.ai.maxBotTurns) {
+    db.updateContact(jid, { status: 'human', needs_human: 1, ai_next_followup_at: 0 });
+    try { db.addEvent(jid, 'ai', `AI 已自动对话 ${contact.bot_turns} 轮，达到上限，转人工接管`); } catch {}
     return { skipped: 'max_turns' };
   }
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) {
@@ -218,101 +326,284 @@ export async function aiRespond(jid, sendWithPacing) {
     return { skipped: 'daily_cap' };
   }
 
-  const history = db.getRecentMessages(jid, 20);
-  const messages = buildMessages(contact, history, settings);
-
+  const history = db.getRecentMessages(jid, 24);
   let parsed = null;
   try {
-    let raw = await chat(messages, { temperature: 0.6, maxTokens: 900, jsonMode: true });
-    parsed = extractJson(raw);
-    if (!parsed) {
-      console.warn('[ai] 首次输出非 JSON，要求模型纠正一次:', String(raw).slice(0, 120));
-      const retryMsgs = [
-        ...messages,
-        { role: 'assistant', content: String(raw).slice(0, 1500) },
-        { role: 'user', content: '只输出要求的那个 JSON 对象，不要任何解释文字、不要 markdown。' },
-      ];
-      raw = await chat(retryMsgs, { temperature: 0.2, maxTokens: 900, jsonMode: true });
-      parsed = extractJson(raw);
-      if (!parsed) console.warn('[ai] 模型输出非 JSON，跳过本轮:', String(raw).slice(0, 160));
-    }
+    parsed = await requestAiTurn(contact, history, settings, 'reply');
   } catch (e) {
     console.error('[ai] LLM 调用失败:', e.message);
     return { error: 'llm' };
   }
-  if (!parsed || typeof parsed !== 'object') return { skipped: 'bad_json' };
+  if (!parsed) return { skipped: 'bad_json' };
 
   const lang = String(parsed.lang || contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
   const lead = scoreLead({ ...(contact.slots || {}), ...(parsed.slots || {}) }, settings);
   const slots = lead.slots;
-  const { grade, score, reasons, allCore } = lead;
+  const { grade, score, allCore } = lead;
 
   let action = ['continue', 'handoff', 'finish', 'close'].includes(parsed.action) ? parsed.action : 'continue';
   let status = contact.status;
   let needsHuman = contact.needs_human || 0;
-  let reply = String(parsed.reply || '').trim();
 
+  // 全自动成交模式：A 类高意向 / 信息完整不再强行转人工停聊 —— 标记「待处理」提醒人工报价，但 AI 继续跟进
   if (grade === 'A') {
     action = 'handoff';
-    status = 'human';
     needsHuman = 1;
-    reply = pickT('handoff', lang);
   } else if (grade === 'C' && (action === 'close' || allCore || slots.role === 'personal')) {
     action = 'close';
     status = 'closed';
     needsHuman = 0;
-    reply = pickT('close_c', lang);
   } else if (grade === 'B' && allCore) {
     action = 'finish';
-    status = 'human';
     needsHuman = 1;
-    reply = pickT('handoff', lang);
-  } else if (action === 'handoff' || action === 'finish') {
-    // 规则未判 A/B 达标，但模型想交人工 → 继续聊
-    action = 'continue';
-    if (!reply) reply = pickT('ask_more', lang);
   }
 
-  if (!reply) reply = pickT('ask_more', lang);
-  reply = sanitizeReply(reply);
-  if (action === 'continue') {
-    const rl = redlineCheck(reply);
-    if (!rl.ok) {
-      console.warn(`[ai] 红线拦截(${rl.reason})，改用安全话术:`, reply.slice(0, 80));
-      reply = pickT('price_safe', lang);
+  let replies = normReplies(parsed);
+  if (!replies.length) replies = [{ t: pickT('ask_more', lang), zh: '为了更好地帮您，请问您需要什么产品/款式、大概数量和用途呢？' }];
+  // 红线逐条检查：违规的那条换成安全话术（不报价、不提定金、不提地名）
+  let blocked = 0;
+  if (action === 'close') {
+    replies = [{ t: pickT('close_c', lang), zh: '感谢您的关注！小单可在官网选购，批发或定制随时联系我们。' }];
+  } else {
+    for (const r of replies) {
+      const rl = redlineCheck(r.t);
+      if (!rl.ok) {
+        blocked++;
+        console.warn(`[ai] 红线拦截(${rl.reason}):`, r.t.slice(0, 80));
+        r.t = pickT('price_safe', lang);
+        r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？';
+      }
+      if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认').replace(/\bdeposit\b/gi, '全款');
     }
   }
+  if (blocked > 0 && replies.every((r) => r.t === pickT('price_safe', lang))) replies = [replies[0]];
 
-  // 发送（含真人节奏延迟 + 正在输入）
-  let sentId = null;
+  // 发送（每条按真人节奏：正在输入 → 随机延迟 → 发出）
+  const sentList = [];
   try {
-    sentId = sendWithPacing ? await sendWithPacing(jid, reply) : await sendFn(jid, reply);
+    for (const r of replies) {
+      if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
+      let sentId = null;
+      sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
+      const ts = Date.now();
+      db.addMessage({
+        id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`,
+        jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts,
+        meta: JSON.stringify({ grade, score, action, ai: 1 }),
+      });
+      sentList.push({ id: sentId, text: r.t });
+    }
   } catch (e) {
     console.error('[ai] 发送失败:', e.message);
-    return { error: 'send' };
+    if (!sentList.length) return { error: 'send' };
   }
+  if (!sentList.length) return { error: 'send' };
 
   const now = Date.now();
-  db.addMessage({
-    id: sentId || `ai-${now}-${Math.random().toString(36).slice(2, 8)}`,
-    jid, dir: 'out', sender: 'ai', type: 'text', text: reply, ts: now, wa_ts: now,
-    meta: JSON.stringify({ grade, score, action }),
-  });
+  const patch = applyAiProfile(jid, contact, parsed, lead);
+  const followupMin = Math.max(0, Math.min(4320, Number(parsed.next_followup_minutes) || 0));
+  const nextAt = (status === 'ai' && followupMin >= 5) ? now + followupMin * 60000 : 0;
   db.updateContact(jid, {
+    ...patch,
     slots, grade, score,
     summary: String(parsed.summary || contact.summary || '').slice(0, 300),
     lang, status, needs_human: needsHuman,
-    bot_turns: contact.bot_turns + 1,
+    bot_turns: (contact.bot_turns || 0) + 1,
     last_ts: now,
+    ai_next_followup_at: nextAt,
   });
-  // 客户跟踪记录：AI 初筛出等级变化 / 转人工 / 收尾时记一笔
   try {
     const gradeChanged = (contact.grade || '') !== (grade || '');
     const statusChanged = (contact.status || '') !== status;
-    if (statusChanged && status === 'human') db.addEvent(jid, 'ai', `AI 初筛 ${grade || '-'} 类（${score} 分），已转人工跟进`);
-    else if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类（${score} 分），已礼貌收尾`);
-    else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）`);
+    if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类，已礼貌收尾`);
+    else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）${grade === 'A' ? '，标记待人工报价/PI，AI 继续跟进' : ''}`);
+    else if (grade === 'A' && action === 'handoff' && !contact.needs_human) db.addEvent(jid, 'ai', `AI 判定 A 类高意向（${score} 分），待人工出报价/PI，AI 继续跟进`);
   } catch {}
-  console.log(`[ai] ${jid} → grade=${grade || '-'} score=${score} action=${action} status=${status}`);
-  return { grade, score, action, status, reply };
+  console.log(`[ai] ${jid} → grade=${grade || '-'} score=${score} action=${action} status=${status} bubbles=${sentList.length}`);
+  return { grade, score, action, status, replies: sentList.map((s) => s.text), reply: sentList[0]?.text || '' };
+}
+
+/** AI 主动跟进：客户沉默后，由 AI 根据上下文决定发什么、发几条、下次什么时候再跟进 */
+export async function aiFollowup(jid, sendWithPacing) {
+  const settings = db.allSettings();
+  if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
+  const contact = db.getContact(jid);
+  if (!contact || contact.status !== 'ai') return { skipped: 'not_ai' };
+  if (db.getOutCountToday() >= config.ai.maxOutPerDay - 2) return { skipped: 'daily_cap' };
+  const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
+  if ((contact.ai_followups || 0) >= maxF) return { skipped: 'max_followups' };
+  // 发送前再确认一次：客户没有新回复、最后一条仍是发出的消息
+  const recent = db.getRecentMessages(jid, 2);
+  const last = recent[recent.length - 1];
+  if (!last || last.dir !== 'out') return { skipped: 'awaiting_reply' };
+  const history = db.getRecentMessages(jid, 24);
+  let parsed = null;
+  try { parsed = await requestAiTurn(contact, history, settings, 'followup'); } catch (e) { console.warn('[ai-fu] LLM 失败:', e.message); return { error: 'llm' }; }
+  if (!parsed) return { skipped: 'bad_json' };
+  // LLM 期间客户可能刚回信
+  const check = db.getRecentMessages(jid, 1);
+  const cNow = db.getContact(jid);
+  if (!cNow || cNow.status !== 'ai' || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
+
+  const lang = String(parsed.lang || contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
+  let replies = normReplies(parsed).slice(0, 2);
+  if (!replies.length) return { skipped: 'empty' };
+  for (const r of replies) {
+    const rl = redlineCheck(r.t);
+    if (!rl.ok) { r.t = pickT('price_safe', lang); r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？'; }
+    if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认');
+  }
+  const sent = [];
+  try {
+    for (const r of replies) {
+      if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
+      const sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
+      const ts = Date.now();
+      db.addMessage({ id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`, jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts, meta: JSON.stringify({ grade: cNow.grade || '', score: cNow.score || 0, action: 'followup', followup: 1 }) });
+      sent.push(sentId);
+    }
+  } catch (e) { console.warn('[ai-fu] 发送失败:', e.message); if (!sent.length) return { error: 'send' }; }
+  const now = Date.now();
+  const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
+  const patch = applyAiProfile(jid, cNow, parsed, lead);
+  const fMin = Math.max(15, Math.min(4320, Number(parsed.next_followup_minutes) || 180));
+  const count = (cNow.ai_followups || 0) + 1;
+  db.updateContact(jid, {
+    ...patch,
+    slots: lead.slots, grade: cNow.grade || lead.grade, score: cNow.score || lead.score,
+    summary: String(parsed.summary || cNow.summary || '').slice(0, 300), lang,
+    ai_followups: count, ai_last_followup_at: now,
+    ai_next_followup_at: count >= maxF ? 0 : now + fMin * 60000,
+    last_ts: now, bot_turns: (cNow.bot_turns || 0) + 1,
+  });
+  try { db.addEvent(jid, 'ai', `AI 主动跟进第 ${count} 次`); } catch {}
+  console.log(`[ai-fu] ${jid} followup#${count} bubbles=${sent.length} next=${count >= maxF ? 'none' : fMin + 'min'}`);
+  return { ok: true, followups: count, bubbles: sent.length };
+}
+
+let followupBusy = false;
+/** 定时调度：找出到点该跟进的客户逐个处理（Node 单线程 + 每客户串行，低资源，不会并发风暴） */
+export async function runAiFollowups(sendWithPacing) {
+  if (followupBusy) return { busy: true };
+  followupBusy = true;
+  try {
+    const settings = db.allSettings();
+    if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
+    const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
+    const minIdle = Math.max(10, Number(settings.ai_followup_after_min) || 45) * 60000;
+    const now = Date.now();
+    const rows = db.listAiFollowupCandidates(now, 30);
+    let done = 0;
+    for (const r of rows) {
+      const c = db.getContact(r.jid);
+      if (!c || c.status !== 'ai') continue;
+      if ((c.ai_followups || 0) >= maxF) continue;
+      const lastTs = c.last_ts || 0;
+      if (now - lastTs < minIdle) continue;
+      const recent = db.getRecentMessages(c.jid, 1);
+      const last = recent[recent.length - 1];
+      if (!last || last.dir !== 'out') continue;
+      const due = Number(c.ai_next_followup_at) || 0;
+      if (due && due > now) continue;
+      if (!due && (c.ai_followups || 0) > 0) continue; // 已跟进完且未安排下一次
+      const res = await aiFollowup(c.jid, sendWithPacing);
+      if (res && (res.ok || res.error)) done++;
+      if (done >= 5) break; // 每轮最多 5 个，避免瞬时资源占用
+    }
+    return { done };
+  } catch (e) { console.warn('[ai-fu] 调度异常:', e.message); return { error: true }; }
+  finally { followupBusy = false; }
+}
+
+/** AI 聊天建议：为当前客户生成 2~3 条可直接发送的中文回复建议 + 客户语言译文（写入翻译缓存，点击后秒发） */
+export async function suggestReplies(jid) {
+  const contact = db.getContact(jid);
+  if (!contact) throw new Error('联系人不存在');
+  const settings = db.allSettings();
+  const company = companyFacts(settings);
+  const history = db.getRecentMessages(jid, 12);
+  const inbound = history.filter((m) => m.dir === 'in').slice(-2).map((m) => m.text).join(' ').slice(0, 300);
+  const kbCtx = String(buildKbContext(`${inbound} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}) || '').slice(0, 1300);
+  const lang = contact.lang || 'en';
+  const langLabel = langNameSafe(lang);
+  const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
+  const sys = `你是外贸箱包销售顾问，帮业务员回复 WhatsApp 客户。请给出 3 条不同推进策略的中文回复建议（口语、25~70字，可直接发送）。
+【公司】${company.name || 'Orient Carry'}，${company.intro || ''}；官网 ${company.website || 'orientcarry.com'}；MOQ：${company.moqNote || settings.moq || 30}；付款：${company.payment || '100% before shipment'}；地址只说 China。
+【补充知识库】${String(settings.kb_notes || '').slice(0, 800) || '（无）'}
+【产品摘要】${categoryDigest()}
+【相关产品/FAQ】${kbCtx || '（无）'}
+【客户】${contact.country || '未知'}｜阶段 ${STAGE_LABELS[contact.stage || 'new'] || '新询盘'}｜备注 ${String(contact.note || '无').slice(0, 200)}
+【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时引导确认数量/款式/定制/目的国，说明会出正式报价单/PI。
+【对话】
+${conv || '（暂无）'}
+输出要求：只输出 3 行，每行严格三列，列之间用竖线 | 分隔：
+第一列 = 2~6 个字的策略标签（如：确认数量）
+第二列 = 完整的中文回复建议（25~70字，可直接发给客户）
+第三列 = 第二列对应的${langLabel}译文
+示例：确认需求|您好，请问您需要哪种款式、数量和定制要求？我马上为您准备正式报价单。|Hello, could you tell me the style, quantity and customization you need? I will prepare a formal quotation for you.
+不要编号、不要 JSON、不要 markdown、不要解释，不要照抄说明文字。`;
+
+  const cleanSug = (label, zh, target) => {
+    zh = String(zh || '').trim().slice(0, 300);
+    target = String(target || '').trim().slice(0, 600);
+    label = String(label || '').trim().replace(/^[\d.、)\s]+/, '').slice(0, 12) || '建议';
+    if (!zh) return null;
+    // 红线过滤：智能替换金额/价格表述，而不是整条丢弃（避免问价场景全部被过滤导致无建议）
+    if (PRICE_RE.test(zh)) zh = zh.replace(PRICE_RE, '具体报价').replace(DEPOSIT_RE, '全款');
+    if (PRICE_RE.test(target)) target = target.replace(PRICE_RE, 'a formal quote').replace(DEPOSIT_RE, 'full payment');
+    zh = zh.replace(LOCATION_WORDS, 'China');
+    target = target.replace(LOCATION_WORDS, 'China');
+    return { zh: zh.trim(), target: target.trim(), label };
+  };
+  const parseSug = (raw) => {
+    const out = [];
+    const text = String(raw || '').replace(/```(?:json|txt)?/gi, '').trim();
+    // 主格式：每行「标签|中文|译文」
+    if (!/^\s*\{/.test(text)) {
+      for (const line of text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+        const parts = line.replace(/^\s*(?:\d+\s*[.、)]|[-*•])\s*/, '').split(/[|｜]/).map((s) => s.trim());
+        if (parts.length < 2) continue;
+        const item = cleanSug(parts[0], parts[1], parts[2] || '');
+        // 校验：第二列必须像中文建议（含中文且长度足够），否则尝试纠正模型把列顺序写乱的情况
+        if (item && item.zh.replace(/[^\u4e00-\u9fff]/g, '').length < 6 && parts.length >= 3 && parts[2].replace(/[^\u4e00-\u9fff]/g, '').length >= 6) {
+          // 模型输出成了 标签|短词|中文|译文 或类似：重新从后续列中取中文建议
+          const zhIdx = parts.findIndex((p, idx) => idx >= 2 && p.replace(/[^\u4e00-\u9fff]/g, '').length >= 6);
+          if (zhIdx > 0) {
+            const fixed = cleanSug(parts[0], parts[zhIdx], parts[zhIdx + 1] || parts[1] || '');
+            if (fixed) out.push(fixed);
+          }
+        } else if (item) out.push(item);
+        if (out.length >= 3) break;
+      }
+    }
+    if (out.length) return out;
+    // 兼容格式：JSON（模型偶发 JSON 输出时兜底解析）
+    const j = extractJson(text);
+    const list = Array.isArray(j?.suggestions) ? j.suggestions : (Array.isArray(j) ? j : []);
+    for (const s of list.slice(0, 3)) { const item = cleanSug(s?.label, s?.zh, s?.target); if (item) out.push(item); }
+    return out;
+  };
+  let out = [];
+  let lastErr = '';
+  let raw = '';
+  try {
+    raw = await chat([{ role: 'system', content: sys }, { role: 'user', content: '请给出 3 条回复建议。' }], { temperature: 0.7, maxTokens: 1000, jsonMode: false, purpose: 'chat' });
+    out = parseSug(raw);
+    if (!out.length) lastErr = '模型返回格式异常';
+  } catch (e) { lastErr = e.message; console.warn('[suggest] 生成失败:', e.message); }
+  if (!out.length) { console.warn('[suggest] 使用兜底建议:', lastErr || 'empty');
+    // 兜底：模型波动/全部触发红线时，仍给出 3 条安全通用建议，保证按钮可用不报错
+    const fb = [
+      ['确认需求', '您好，感谢询价！请确认想要的款式、尺寸、材质、Logo 工艺和数量，我们马上为您核算并出正式报价单。'],
+      ['确认目的国', '为了给您准确的方案，请告知目的国和收货城市，以及是否有定制需求，我们按您的要求准备详细报价。'],
+      ['推进下一步', '我们可以支持 OEM 定制并先安排样品确认。您方便告诉我预计采购数量和希望的交期吗？我这边尽快帮您安排。'],
+    ];
+    out = fb.map(([label, zh]) => ({ zh, target: '', label }));
+  }
+  return { lang, suggestions: out, model: config.llm.model };
+}
+
+function langNameSafe(code) {
+  const map = { en: 'English', es: 'Spanish', fr: 'French', ar: 'Arabic', ru: 'Russian', pt: 'Portuguese', de: 'German', it: 'Italian', tr: 'Turkish', id: 'Indonesian', vi: 'Vietnamese', th: 'Thai', zh: 'Chinese' };
+  return map[String(code || 'en').toLowerCase()] || 'English';
 }

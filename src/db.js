@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS docs (
   updated_ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_docs_updated ON docs(updated_ts DESC);
+CREATE TABLE IF NOT EXISTS quick_replies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT DEFAULT '',
+  content TEXT NOT NULL,
+  created_ts INTEGER NOT NULL
+);
 `);
 
 // ---------- 轻量迁移：老库补列（幂等） ----------
@@ -99,12 +105,40 @@ const NEW_CONTACT_COLS = [
   ['tags', "TEXT DEFAULT ''"],           // 标签，英文逗号分隔
   ['follow_up_at', 'INTEGER DEFAULT 0'], // 下次跟进时间（ms，0=未设置）
   ['follow_up_note', "TEXT DEFAULT ''"], // 跟进事项
+  ['first_name', "TEXT DEFAULT ''"],     // 名字（WhatsApp 联系人表单）
+  ['last_name', "TEXT DEFAULT ''"],      // 姓氏
+  ['saved', 'INTEGER DEFAULT 0'],        // 是否已「添加为联系人 / 加好友」
+  ['auto_translate', 'INTEGER DEFAULT 1'], // 该客户是否自动翻译（1 开 0 关）
+  ['stage', "TEXT DEFAULT 'new'"],       // 销售阶段：new / contacted / quoted / sampling / won / lost
+  ['deal_value', 'REAL DEFAULT 0'],      // 意向金额（USD）
+  ['ai_followups', 'INTEGER DEFAULT 0'], // AI 已主动跟进次数
+  ['ai_next_followup_at', 'INTEGER DEFAULT 0'], // AI 计划下次跟进时间（ms，0=未安排）
+  ['ai_last_followup_at', 'INTEGER DEFAULT 0'],
+  ['note_manual', 'INTEGER DEFAULT 0'],  // 备注是否被人工改过（1=人工锁定，AI 不覆盖）
 ];
 for (const [col, def] of NEW_CONTACT_COLS) {
   if (!contactCols.has(col)) {
     try { db.exec(`ALTER TABLE contacts ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] 迁移列失败', col, e.message); }
   }
 }
+// messages 表补列（老库升级；幂等）
+const msgCols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name));
+const NEW_MSG_COLS = [
+  ['reaction', "TEXT DEFAULT ''"],   // 表情回应（单字符 emoji）
+  ['starred', 'INTEGER DEFAULT 0'],  // 星标
+  ['pinned', 'INTEGER DEFAULT 0'],   // 置顶
+  ['deleted', 'INTEGER DEFAULT 0'],  // 本地删除（不撤回对方）
+  ['reply_to', "TEXT DEFAULT ''"],   // 引用回复 JSON {id,text,dir,sender}
+];
+for (const [col, def] of NEW_MSG_COLS) {
+  if (!msgCols.has(col)) {
+    try { db.exec(`ALTER TABLE messages ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] messages 迁移列失败', col, e.message); }
+  }
+}
+try {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(jid, starred)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(jid, pinned)');
+} catch {}
 
 const DEFAULT_COMPANY = {
   name: 'Orient Carry',
@@ -123,6 +157,12 @@ export const DEFAULT_SETTINGS = {
   a_min_score: '5.5',
   company: JSON.stringify(DEFAULT_COMPANY),
   extra_prompt: '',
+  // 知识库补充资料（公司政策 / 产品说明 / 客户常问问题，AI 接待时会参考）
+  kb_notes: '',
+  // 全自动成交：AI 接管后可在客户沉默一段时间后自动跟进（0 关闭）
+  ai_followup_enabled: '1',
+  ai_followup_after_min: '45',
+  ai_max_followups: '3',
   // 模型选择："provider|model"；留空=按 .env 默认（智谱 LLM_MODEL）
   llm_model_chat: '',
   llm_model_translate: '',
@@ -170,7 +210,8 @@ export function isNumericName(name) {
 export function bestName(...cands) {
   let fallback = '';
   for (const raw of cands) {
-    const s = String(raw || '').trim();
+    // WhatsApp 推送名常见前导 ~（如 ~Rubina Nazir），去掉波浪号只留干净昵称
+    const s = String(raw || '').trim().replace(/^~+\s*/, '');
     if (!s) continue;
     if (!isNumericName(s)) return s;
     if (!fallback) fallback = s;
@@ -348,6 +389,12 @@ export function mergeContactJid(fromJid, toJid) {
           tags: [b.tags, a.tags].filter(Boolean).join(',').split(',').map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).join(','),
           follow_up_at: Math.max(Number(b.follow_up_at) || 0, Number(a.follow_up_at) || 0),
           follow_up_note: b.follow_up_note || a.follow_up_note || '',
+          first_name: b.first_name || a.first_name || '',
+          last_name: b.last_name || a.last_name || '',
+          saved: Math.max(Number(b.saved) || 0, Number(a.saved) || 0),
+          auto_translate: b.auto_translate === 0 || a.auto_translate === 0 ? 0 : 1,
+          stage: (b.stage && b.stage !== 'new') ? b.stage : (a.stage || b.stage || 'new'),
+          deal_value: Math.max(Number(b.deal_value) || 0, Number(a.deal_value) || 0),
         };
         const cols = Object.keys(merged);
         db.prepare(`UPDATE contacts SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE jid = ?`).run(...cols.map((k) => merged[k]), toJid);
@@ -394,9 +441,12 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   else if (filter === 'ai') where.push("status = 'ai'");
   else if (filter === 'closed') where.push("status = 'closed'");
   else if (filter === 'followup') { where.push('follow_up_at > 0 AND follow_up_at <= ?'); args.push(now); } // 到期/逾期待跟进
+  else if (filter === 'saved') where.push('saved = 1');
+  else if (filter.startsWith('stage:')) { where.push('stage = ?'); args.push(filter.slice(6)); }
   if (q) {
-    where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ? OR code LIKE ?)');
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+    where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ? OR code LIKE ? OR first_name LIKE ? OR last_name LIKE ?)');
+    const like = `%${q}%`;
+    args.push(like, like, like, like, like, like, like, like, like);
   }
   const lim = Math.max(1, Math.min(2000, Number(limit) || 500));
   const sql = `SELECT * FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;
@@ -404,16 +454,30 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
 }
 
 export function contactStats() {
-  const rows = db.prepare('SELECT grade, status, needs_human, COUNT(*) AS n FROM contacts GROUP BY grade, status, needs_human').all();
-  const out = { total: 0, A: 0, B: 0, C: 0, todo: 0, ai: 0, human: 0, closed: 0, followup: 0 };
+  const rows = db.prepare('SELECT grade, status, needs_human, stage, COUNT(*) AS n FROM contacts GROUP BY grade, status, needs_human, stage').all();
+  const out = { total: 0, A: 0, B: 0, C: 0, todo: 0, ai: 0, human: 0, closed: 0, followup: 0, saved: 0, won: 0, quoted: 0, sampling: 0, contacted: 0, new: 0, lost: 0 };
   for (const r of rows) {
     out.total += r.n;
     if (r.grade === 'A' || r.grade === 'B' || r.grade === 'C') out[r.grade] += r.n;
     if (r.needs_human) out.todo += r.n;
     if (r.status in out) out[r.status] += r.n;
+    const st = r.stage || 'new';
+    if (st in out) out[st] += r.n;
   }
   try { out.followup = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ?').get(Date.now()).n || 0; } catch {}
+  try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE saved = 1').get().n || 0; } catch {}
   return out;
+}
+
+/** 导出全部客户（CSV 用，不截断） */
+export function exportContacts() {
+  try {
+    return db.prepare('SELECT * FROM contacts ORDER BY last_ts DESC').all().map((r) => {
+      let slots = {};
+      try { slots = JSON.parse(r.slots || '{}'); } catch {}
+      return { ...r, slots };
+    });
+  } catch { return []; }
 }
 
 /** 老联系人补齐国家/时区（启动时跑一次，绝不覆盖人工资料） */
@@ -457,12 +521,12 @@ export function getDueFollowups(sinceTs, nowTs, limit = 10) {
 // 预编译语句复用：批量导入/高频轮询时避免重复编译 SQL
 const stmtHasMsg = db.prepare('SELECT 1 FROM messages WHERE id = ?');
 const stmtAddMsg = db.prepare(
-  `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta)
-   VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta)
+  `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta, reaction, starred, pinned, deleted, reply_to)
+   VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta, @reaction, @starred, @pinned, @deleted, @reply_to)
    ON CONFLICT(id) DO NOTHING`
 );
 const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
-const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts DESC LIMIT ?');
+const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC LIMIT ?');
 const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
 const stmtUntranslated = db.prepare(
   "SELECT id, text, ts FROM messages WHERE jid = ? AND dir = 'in' AND translated = '' AND length(text) > 1 AND substr(text, 1, 1) != '[' ORDER BY ts DESC LIMIT ?"
@@ -478,11 +542,58 @@ export function addMessage(m) {
     id: m.id, jid: m.jid, dir: m.dir, sender: m.sender, type: m.type || 'text',
     text: m.text || '', translated: m.translated || '', media: m.media || '',
     wa_ts: m.wa_ts || 0, ts: m.ts || Date.now(), meta: m.meta || '',
+    reaction: m.reaction || '', starred: m.starred ? 1 : 0, pinned: m.pinned ? 1 : 0,
+    deleted: m.deleted ? 1 : 0, reply_to: m.reply_to || '',
   });
 }
 
 export function setTranslated(id, translated) {
   return stmtSetTranslated.run(translated, id); // 注意占位符顺序：SET translated = ? (1) WHERE id = ? (2)
+}
+
+const MSG_EDITABLE = new Set(['translated', 'reaction', 'starred', 'pinned', 'deleted', 'reply_to', 'text', 'meta']);
+/** 局部更新一条消息（表情回应 / 星标 / 置顶 / 本地删除 / 引用） */
+export function updateMessage(id, fields = {}) {
+  const keys = Object.keys(fields).filter((k) => MSG_EDITABLE.has(k));
+  if (!keys.length) return null;
+  const sets = keys.map((k) => `${k} = ?`);
+  const vals = keys.map((k) => fields[k]);
+  db.prepare(`UPDATE messages SET ${sets.join(', ')} WHERE id = ?`).run(...vals, String(id));
+  return getMessage(id);
+}
+export function setReaction(id, emoji) {
+  return updateMessage(id, { reaction: String(emoji || '').slice(0, 16) });
+}
+export function listStarred(jid) {
+  try { return db.prepare('SELECT * FROM messages WHERE jid = ? AND starred = 1 AND COALESCE(deleted,0) = 0 ORDER BY ts DESC LIMIT 100').all(jid); } catch { return []; }
+}
+export function listPinned(jid) {
+  try { return db.prepare('SELECT * FROM messages WHERE jid = ? AND pinned = 1 AND COALESCE(deleted,0) = 0 ORDER BY ts DESC LIMIT 20').all(jid); } catch { return []; }
+}
+
+// ---------- 快捷回复模板 ----------
+export function listQuickReplies() {
+  try { return db.prepare('SELECT id, title, content, created_ts FROM quick_replies ORDER BY id DESC LIMIT 200').all(); } catch { return []; }
+}
+export function addQuickReply(title, content) {
+  const c = String(content || '').trim().slice(0, 1500);
+  if (!c) return null;
+  const r = db.prepare('INSERT INTO quick_replies(title, content, created_ts) VALUES(?, ?, ?)').run(String(title || '').trim().slice(0, 60), c, Date.now());
+  return db.prepare('SELECT id, title, content, created_ts FROM quick_replies WHERE id = ?').get(r.lastInsertRowid);
+}
+export function deleteQuickReply(id) {
+  return db.prepare('DELETE FROM quick_replies WHERE id = ?').run(Number(id) || 0).changes > 0;
+}
+
+/** AI 自动跟进调度：找出「AI 接管且轮到跟进」的客户 */
+export function listAiFollowupCandidates(now = Date.now(), limit = 30) {
+  try {
+    return db.prepare(
+      `SELECT jid, ai_followups, ai_next_followup_at, last_ts FROM contacts
+       WHERE status = 'ai' AND ai_followups >= 0
+       ORDER BY last_ts DESC LIMIT ?`
+    ).all(limit);
+  } catch { return []; }
 }
 
 export function getMessages(jid, limit = 200) {

@@ -23,6 +23,8 @@ function enqueue(jid, fn) {
 }
 
 let sockRef = null;
+/** 是否处于已连接可用状态（socket 对象存在但尚未登录/断开时 user 为空） */
+function waReady() { return !!(sockRef && sockRef.user && (sockRef.user.id || sockRef.user.lid)); }
 export function bindSocket(sock) { sockRef = sock; }
 
 // ---------- JID 解析：新版 WhatsApp 大量会话改用 @lid 地址，需要映射回手机号 @s.whatsapp.net ----------
@@ -197,23 +199,49 @@ function extract(msg) {
   let type = 'text';
   let media = null;
   let ctx = null;
+  let fileName = '';
 
   if (m.conversation) text = m.conversation;
   else if (m.extendedTextMessage) { text = m.extendedTextMessage.text || ''; ctx = m.extendedTextMessage.contextInfo; }
   else if (m.imageMessage) { text = m.imageMessage.caption || ''; type = 'image'; media = m.imageMessage; ctx = m.imageMessage.contextInfo; }
-  else if (m.videoMessage) { text = m.videoMessage.caption || '[video]'; type = 'video'; media = m.videoMessage; ctx = m.videoMessage.contextInfo; }
-  else if (m.documentMessage) { text = m.documentMessage.caption || `[document: ${m.documentMessage.fileName || 'file'}]`; type = 'document'; media = m.documentMessage; ctx = m.documentMessage.contextInfo; }
-  else if (m.audioMessage) { text = '[voice message]'; type = 'audio'; media = m.audioMessage; ctx = m.audioMessage.contextInfo; }
+  else if (m.videoMessage) { text = m.videoMessage.caption || ''; type = 'video'; media = m.videoMessage; ctx = m.videoMessage.contextInfo; }
+  else if (m.documentMessage) { text = m.documentMessage.caption || ''; type = 'document'; media = m.documentMessage; ctx = m.documentMessage.contextInfo; fileName = String(m.documentMessage.fileName || '').slice(0, 120); }
+  else if (m.audioMessage) { text = ''; type = 'audio'; media = m.audioMessage; ctx = m.audioMessage.contextInfo; }
   else if (m.stickerMessage) { text = '[sticker]'; type = 'sticker'; }
   else if (!m.protocolMessage && !m.reactionMessage && !m.senderKeyDistributionMessage) { text = ''; }
   else return null; // 协议/表情回应等忽略
+
+  // 回复引用：上下文里带 quotedMessage 时提取被引用内容
+  let reply = '';
+  if (ctx?.quotedMessage) {
+    const qm = unwrap(ctx.quotedMessage);
+    let qt = '';
+    if (qm.conversation) qt = qm.conversation;
+    else if (qm.extendedTextMessage) qt = qm.extendedTextMessage.text || '';
+    else if (qm.imageMessage) qt = qm.imageMessage.caption || '[图片]';
+    else if (qm.videoMessage) qt = qm.videoMessage.caption || '[视频]';
+    else if (qm.documentMessage) qt = qm.documentMessage.caption || `[文件: ${qm.documentMessage.fileName || ''}]`;
+    else if (qm.audioMessage) qt = '[语音]';
+    else if (qm.stickerMessage) qt = '[贴纸]';
+    qt = String(qt || '').trim().slice(0, 300);
+    const qid = ctx.stanzaId || '';
+    if (qt || qid) {
+      const known = qid ? db.getMessage(qid) : null;
+      let dir = known?.dir || 'out';
+      if (!known && ctx.participant && sockRef?.user?.id) {
+        // 引用的是自己发的 → out；引用的是对方发的 → in
+        dir = bareUser(ctx.participant) === bareUser(sockRef.user.id) ? 'out' : 'in';
+      }
+      reply = JSON.stringify({ id: qid, text: known?.text?.slice(0, 300) || qt, dir });
+    }
+  }
 
   let ad = '';
   const ext = ctx?.externalAdReply;
   if (ext) {
     ad = JSON.stringify({ title: ext.title || '', body: ext.body || '', sourceUrl: ext.sourceUrl || '', ctwaClid: ext.ctwaClid || ext.sourceId || '' });
   }
-  return { text: String(text || '').trim(), type, media, ad, m };
+  return { text: String(text || '').trim(), type, media, ad, reply, m, fileName };
 }
 
 async function saveMedia(waMsg, media, id) {
@@ -231,7 +259,7 @@ async function saveMedia(waMsg, media, id) {
 
 /** 真人节奏发送：先“正在输入”，随机延迟后发出；返回消息 id */
 export async function sendPaced(jid, text) {
-  if (!sockRef) throw new Error('WhatsApp 未连接');
+  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   const min = config.ai.paceMinMs, max = config.ai.paceMaxMs;
   const base = Math.floor(min + Math.random() * (max - min));
   const extra = Math.min(2600, Math.floor(String(text).length * 30));
@@ -249,14 +277,36 @@ export async function sendPaced(jid, text) {
 setSendFn(sendPaced);
 
 /** 人工即时发送：不等待模拟打字延迟（翻译完立刻发），保证你网页发消息给客户是秒发 */
-export async function sendNow(jid, text) {
-  if (!sockRef) throw new Error('WhatsApp 未连接');
+export async function sendNow(jid, text, opts = {}) {
+  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
-  const sent = await sockRef.sendMessage(jid, { text });
+  const quoted = opts.quoted && opts.quoted.id ? {
+    key: { remoteJid: jid, fromMe: opts.quoted.dir === 'out', id: opts.quoted.id },
+    message: { conversation: String(opts.quoted.text || ' ').slice(0, 500) },
+  } : undefined;
+  let sent;
+  try {
+    sent = await sockRef.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+  } catch (e) {
+    // 被引用的旧消息可能已不在对方服务器，退化为普通文本发送，确保消息不丢
+    if (!quoted) throw e;
+    console.warn('[send] 引用回复失败，改为普通发送:', e.message);
+    sent = await sockRef.sendMessage(jid, { text });
+  }
   const id = sent?.key?.id || '';
   if (id) sentIds.add(id);
   db.bumpOutCount();
   return id;
+}
+
+/** 由被回复消息构造引用信息（存 DB reply_to 字段 + 协议层 quoted） */
+function buildReplyTo(jid, replyId) {
+  if (!replyId) return { stored: '', quoted: null };
+  const m = db.getMessage(String(replyId));
+  if (!m || m.jid !== jid) return { stored: '', quoted: null };
+  const preview = String(m.text || '').trim() || (m.type === 'image' ? '[图片]' : m.type === 'video' ? '[视频]' : m.type === 'audio' ? '[语音]' : m.type === 'document' ? '[文件]' : '');
+  const info = { id: m.id, text: preview.slice(0, 300), dir: m.dir, sender: m.sender };
+  return { stored: JSON.stringify(info), quoted: info };
 }
 
 async function handleOne(sock, m) {
@@ -265,16 +315,26 @@ async function handleOne(sock, m) {
   const id = m.key.id || `${Date.now()}`;
   const waTs = waTsMs(m.messageTimestamp) || Date.now();
   const fromMe = !!m.key.fromMe;
+  const raw = unwrap(m.message);
+  // 表情回应（reactionMessage）：更新被回应消息的 reaction，不建会话、不算未读
+  if (raw?.reactionMessage) {
+    const r = raw.reactionMessage;
+    const targetId = r.key?.id;
+    if (targetId && db.hasMessage(targetId)) {
+      try { db.setReaction(targetId, String(r.text || '').trim()); } catch {}
+    }
+    return;
+  }
   const ex = extract(m.message);
   if (!ex) return;
-  const { text, type, media, ad } = ex;
+  const { text, type, media, ad, reply, fileName: docName } = ex;
   if (!fromMe && !text && !media) return; // 协议/空内容消息不建会话
 
   if (fromMe) {
     if (sentIds.has(id) || db.hasMessage(id)) return; // 自己程序发的回声
     // 手机/其它设备手动发的 → 人工已接手
     db.touchContact(jid, '', '');
-    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text, ts: Date.now(), wa_ts: waTs });
+    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text, ts: Date.now(), wa_ts: waTs, meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
     db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
     if (c && c.status === 'ai') {
@@ -293,9 +353,13 @@ async function handleOne(sock, m) {
 
   const pushName = m.pushName || '';
   const { contact, isNew } = db.touchContact(jid, pushName, ad);
-  db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || `[${type}]`, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: ad || '' });
+  const metaIn = ad || (docName ? JSON.stringify({ fileName: docName }) : '');
+  db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type}]`, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: metaIn, reply_to: reply || '' });
   db.bumpLastTs(jid, Date.now());
   db.bumpUnread(jid);
+
+  // 客户回复了：重置 AI 自动跟进节奏与计数
+  db.updateContact(jid, { ai_followups: 0, ai_next_followup_at: 0 });
 
   // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
   if (contact.status === 'closed') {
@@ -307,7 +371,9 @@ async function handleOne(sock, m) {
   enqueue(jid, async () => {
     // 翻译成中文 与 AI 初筛/回复 并行执行（AI 用客户原话，不依赖译文），少等一次模型时间
     const trJob = (async () => {
-      if (text && text !== '[voice message]' && text !== '[sticker]') {
+      const c0 = db.getContact(jid);
+      if (c0 && c0.auto_translate === 0) return; // 该客户关闭了自动翻译
+      if (text && !text.startsWith('[')) {
         try {
           const zh = await translateToZh(text);
           if (zh) db.setTranslated(id, zh);
@@ -463,7 +529,7 @@ export async function importHistory(ev = {}) {
       if (!waTs || waTs < cutoff) { skippedOld++; continue; }
       const ex = extract(m.message);
       if (!ex) { skippedEmpty++; continue; }
-      const { text, type, ad, media } = ex;
+      const { text, type, ad, media, fileName: docName } = ex;
       const fromMe = !!m.key.fromMe;
       // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
       if (!text && !media) { skippedEmpty++; continue; }
@@ -475,7 +541,7 @@ export async function importHistory(ev = {}) {
       }
       db.addMessage({
         id, jid, dir: fromMe ? 'out' : 'in', sender: fromMe ? 'human' : 'customer', type,
-        text: text || `[${type}]`, ts: waTs, wa_ts: waTs, meta: ad || '',
+        text: text || `[${type}]`, ts: waTs, wa_ts: waTs, meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
       });
       added++; historyImported++;
       const prev = lastByJid.get(jid) || 0;
@@ -605,10 +671,11 @@ export function cleanupMedia({
   } catch (e) { console.warn('[media-clean]', e.message); return 0; }
 }
 
-/** 网页后台人工发送：中文/英文自动翻成客户语言再发（优先队列 + 超时兜底，尽量秒发） */
-export async function humanSend(jid, text) {
+/** 网页后台人工发送：中文/英文自动翻成客户语言再发（优先队列 + 超时兜底，尽量秒发）；支持引用回复 */
+export async function humanSend(jid, text, opts = {}) {
   const t = String(text || '').trim();
   if (!t) throw new Error('内容为空');
+  if (t.length > 4000) throw new Error('内容过长（最多 4000 字）');
   const c = db.getContact(jid);
   if (!c) throw new Error('联系人不存在');
   const lang = (c.lang || 'en').toLowerCase();
@@ -624,18 +691,160 @@ export async function humanSend(jid, text) {
     console.warn('[send] 翻译失败/超时，原样发送:', e.message);
     out = t;
   }
-  const sentId = await sendNow(jid, out); // 不再等待模拟打字延迟
+  const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
+  const sentId = await sendNow(jid, out, { quoted }); // 不再等待模拟打字延迟
   const now = Date.now();
   // 我发出的中文不送翻译：这里只把"我输入的原文"存进 translated（若与发出的语言不同），界面按「原文」展示
   db.addMessage({
     id: sentId || `hm-${now}-${Math.random().toString(36).slice(2, 8)}`,
     jid, dir: 'out', sender: 'human', type: 'text',
-    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, meta: out === t ? '' : 'orig',
+    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, meta: out === t ? '' : 'orig', reply_to: stored,
   });
-  db.updateContact(jid, { status: 'human', needs_human: 0 });
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(jid, now);
   db.clearUnread(jid);
-  return { sent: out, original: t, translated: out !== t, id: sentId };
+  return { sent: out, original: t, translated: out !== t, id: sentId, reply_to: stored };
+}
+
+const MEDIA_KINDS = ['image', 'video', 'audio', 'document'];
+export function mimeFromFile(name = '') {
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  const map = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+    mp4: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', webm: 'video/webm',
+    mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac',
+    pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    csv: 'text/csv', txt: 'text/plain', zip: 'application/zip', rar: 'application/vnd.rar',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+/** 网页后台发送媒体（图片/视频/音频/文档）：直接走 Baileys 协议发送，同时本地落盘便于聊天窗回显 */
+export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = '', kind = 'document', caption = '', replyTo = '' } = {}) {
+  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  const c = db.getContact(jid);
+  if (!c) throw new Error('联系人不存在');
+  if (!buffer || !buffer.length) throw new Error('文件为空');
+  if (buffer.length > 25 * 1024 * 1024) throw new Error('文件过大（最多 25MB）');
+  const k = MEDIA_KINDS.includes(kind) ? kind : 'document';
+  const mime = String(mimetype || '').trim() || mimeFromFile(fileName);
+  const cap = String(caption || '').trim().slice(0, 1024);
+  const now = Date.now();
+  const mid = `om-${now}-${Math.random().toString(36).slice(2, 8)}`;
+  const ext = (String(fileName || '').split('.').pop() || mimeExt(mime, k)).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
+  const storedName = `${mid}.${ext}`;
+  fs.mkdirSync(config.mediaDir, { recursive: true });
+  const filePath = path.join(config.mediaDir, storedName);
+  fs.writeFileSync(filePath, buffer);
+  const safeFileName = String(fileName || `${k}.${ext}`).replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || `${k}.${ext}`;
+  // 说明文字与真人发消息一致：中文自动翻成客户语言（优先队列 + 超时兜底），避免把中文说明直接发给客户
+  let outCap = cap;
+  let capTranslated = false;
+  if (cap && /[\u4e00-\u9fff]/.test(cap)) {
+    try {
+      const lang = (c.lang || 'en').toLowerCase();
+      const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 9000);
+      const tr = await Promise.race([
+        translateToLang(cap, lang, { priority: true }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
+      ]);
+      if (tr && tr !== cap) { outCap = tr; capTranslated = true; }
+    } catch (e) { console.warn('[send-media] 说明翻译失败/超时，原样发送:', e.message); }
+  }
+  const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap }
+    : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap }
+    : k === 'audio' ? { audio: buffer, mimetype: mime }
+    : { document: buffer, mimetype: mime, fileName: safeFileName, caption: outCap };
+  const { stored, quoted } = buildReplyTo(jid, replyTo);
+  let sent;
+  try {
+    if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
+    sent = await sockRef.sendMessage(jid, content, quoted ? { quoted } : undefined);
+  } catch (e) {
+    try { fs.unlinkSync(filePath); } catch {}
+    throw e;
+  }
+  const sentId = sent?.key?.id || mid;
+  if (sent?.key?.id) sentIds.add(sent.key.id);
+  db.bumpOutCount();
+  const metaOut = JSON.stringify({ ...(k === 'document' ? { fileName: safeFileName } : {}), ...(capTranslated ? { orig: true } : {}) });
+  db.addMessage({
+    id: sentId, jid, dir: 'out', sender: 'human', type: k,
+    text: outCap, translated: capTranslated ? cap : '', media: storedName, ts: now, wa_ts: now,
+    meta: (k === 'document' || capTranslated) ? metaOut : '', reply_to: stored,
+  });
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+  db.bumpLastTs(jid, now);
+  db.clearUnread(jid);
+  return { id: sentId, type: k, media: storedName, fileName: safeFileName, caption: outCap };
+}
+
+/** 表情回应：给某条消息点/取消 emoji（通过 Baileys react 协议发送，并更新本地记录） */
+export async function reactToMessage(messageId, emoji) {
+  const m = db.getMessage(String(messageId || ''));
+  if (!m) throw new Error('消息不存在');
+  const text = String(emoji || '').trim().slice(0, 16);
+  if (waReady()) {
+    try {
+      const key = { remoteJid: m.jid, fromMe: m.dir === 'out', id: m.id };
+      await sockRef.sendMessage(m.jid, { react: { text, key } });
+    } catch (e) {
+      console.warn('[react] 协议发送失败（仅本地生效）:', e.message);
+    }
+  }
+  db.setReaction(m.id, text);
+  return { id: m.id, reaction: text };
+}
+
+/** 转发消息到另一个客户：文本原样发送（不翻译），媒体直接重发原文件 */
+export async function forwardMessage(messageId, targetJid) {
+  const src = db.getMessage(String(messageId || ''));
+  if (!src) throw new Error('原消息不存在');
+  const target = db.getContact(String(targetJid || ''));
+  if (!target) throw new Error('目标客户不存在');
+  if (target.jid === src.jid) throw new Error('不能转发给同一客户');
+  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  const now = Date.now();
+  if (MEDIA_KINDS.includes(src.type) && src.media) {
+    const fp = path.join(config.mediaDir, src.media);
+    if (fs.existsSync(fp)) {
+      const buffer = fs.readFileSync(fp);
+      const res = await humanSendMedia(target.jid, {
+        buffer, mimetype: mimeFromFile(src.media), fileName: `${src.type}.${src.media.split('.').pop() || 'bin'}`,
+        kind: src.type, caption: src.text || '', replyTo: '',
+      });
+      return { ok: true, to: target.jid, type: src.type, id: res.id };
+    }
+  }
+  const text = String(src.text || '').trim();
+  if (!text) throw new Error('该消息没有可转发的内容');
+  const sentId = await sendNow(target.jid, text);
+  db.addMessage({ id: sentId || `fw-${now}-${Math.random().toString(36).slice(2, 8)}`, jid: target.jid, dir: 'out', sender: 'human', type: 'text', text, translated: '', ts: now, wa_ts: now });
+  db.updateContact(target.jid, { status: 'human', needs_human: 0 });
+  db.bumpLastTs(target.jid, now);
+  return { ok: true, to: target.jid, type: 'text', id: sentId };
+}
+
+/** 点击「交还 AI」后立即让 AI 接管：客户在等回复 → 马上生成回复；刚回过 → 安排稍后自动跟进 */
+export function resumeAi(jid) {
+  return enqueue(jid, async () => {
+    const c = db.getContact(jid);
+    if (!c || c.status !== 'ai') return { skipped: 'not_ai' };
+    const settings = db.allSettings();
+    if (String(settings.ai_global) !== '1') return { skipped: 'global_off' };
+    const recent = db.getRecentMessages(jid, 1);
+    const last = recent[recent.length - 1];
+    if (!last || last.dir === 'in') {
+      return aiRespond(jid, sendPaced);
+    }
+    // 最后一条是我们发的：不重复发，按设置安排一个 AI 自动跟进时间
+    const afterMin = Math.max(10, Number(settings.ai_followup_after_min) || 45);
+    const due = Math.max(Number(c.ai_next_followup_at) || 0, (last.ts || Date.now()) + afterMin * 60000);
+    db.updateContact(jid, { ai_next_followup_at: due, ai_followups: 0 });
+    return { scheduled: due };
+  });
 }
 
 /** 单条消息「立即翻译」（气泡按钮触发）：来向译成中文 / 我方向译回中文，译文入库缓存 */
