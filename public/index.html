@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=21">
+  <link rel="stylesheet" href="/style.css?v=22">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -313,6 +313,8 @@
           <label>付款方式<input id="setPayment" type="text"></label>
         </div>
         <label>物流口径<input id="setShipping" type="text"></label>
+        <label>样品政策（硬性 AI 规定：默认样品收费、不主动提寄样）<textarea id="setSamplePolicy" rows="2" maxlength="500" placeholder="样品收费：不主动提出邮寄样品或安排做样；只有客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。"></textarea></label>
+        <p class="muted" style="font-size:12px;margin:-2px 0 0">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
 
         <div class="llm-box">
           <div class="llm-title">知识库（官网产品目录 + FAQ + 你的补充资料）</div>
@@ -353,6 +355,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=21"></script>
+  <script src="/app.js?v=22"></script>
 </body>
 </html>

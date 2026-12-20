@@ -1179,3 +1179,11 @@ body { overflow: hidden; }
   /* 窄屏保持抽屉式，不挤压聊天区 */
   .info-drawer { width: min(400px, 92vw); flex-basis: auto; }
 }
+
+/* v0.7.17 WhatsApp 气泡回执（已发送 ✓ / 已送达 ✓✓ / 已读 蓝色✓✓） */
+.mticks { display: inline-flex; align-items: center; font-size: 12px; line-height: 1; font-weight: 700; letter-spacing: -0.22em; padding-right: 0.22em; color: rgba(233, 237, 239, .62); user-select: none; flex: none; }
+.mticks.sent { color: rgba(233, 237, 239, .62); }
+.mticks.delivered { color: rgba(233, 237, 239, .62); }
+.mticks.read { color: #53bdeb; text-shadow: 0 0 6px rgba(83, 189, 235, .28); }
+.mticks.failed { color: #f87171; letter-spacing: 0; padding-right: 0; }
+.msg-row.out .meta .mticks { opacity: .98; }

@@ -825,7 +825,6 @@ function renderChatHeader() {
   $('#chatSub').textContent = sub;
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
-  const fav = $('#btnFavContact'); if (fav) fav.classList.toggle('on', isWaAdded(c));
 }
 
 // 对话页默认提示：未保存为联系人的会话显示「是否添加此联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
@@ -1244,6 +1243,17 @@ function mediaHtmlOf(m) {
 const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]', '[audio]']);
 const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' };
 
+// 我方消息回执：✓ 已发送 → ✓✓ 已送达 → 蓝色✓✓ 已读（与 WhatsApp 一致）
+function receiptHtml(m) {
+  if (!m || m.dir !== 'out') return '';
+  const ack = Number(m.ack || 0);
+  if (ack >= 3) return `<span class="mticks read" title="客户已读" aria-label="已读">✓✓</span>`;
+  if (ack === 2) return `<span class="mticks delivered" title="已送达客户手机" aria-label="已送达">✓✓</span>`;
+  if (ack === 1) return `<span class="mticks sent" title="已发送到 WhatsApp" aria-label="已发送">✓</span>`;
+  if (ack < 0) return `<span class="mticks failed" title="发送失败" aria-label="发送失败">!</span>`;
+  return '';
+}
+
 function renderMessages() {
   const box = $('#messages');
   const nearBottom = stickBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
@@ -1301,7 +1311,7 @@ function renderMessages() {
         ${mediaHtml}
         ${bodyText}
         ${trHtml}
-        <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}${flags}<span class="mtime">${fmtTime(m.ts, false)}</span>${more}</div>
+        <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}${flags}<span class="mtime">${fmtTime(m.ts, false)}</span>${receiptHtml(m)}${more}</div>
         ${reaction}
       </div>
     </div>`;
@@ -2230,9 +2240,11 @@ function renderWaModal() {
 // ---------- 设置弹窗 ----------
 let llmCatalog = null;
 
-async function loadLlmCatalog() {
-  try { llmCatalog = await api('/api/llm/catalog'); }
-  catch { llmCatalog = { providers: [], chat: '', translate: '' }; }
+async function loadLlmCatalog(force = false) {
+  try {
+    const url = force ? `/api/llm/catalog?_=${Date.now()}` : '/api/llm/catalog';
+    llmCatalog = await api(url, { cache: 'no-store' });
+  } catch { llmCatalog = { providers: [], chat: '', translate: '' }; }
   return llmCatalog;
 }
 
@@ -2334,7 +2346,7 @@ function renderLlmProviders() {
         const body = { llm_keys: typed ? { [pid]: typed } : {} };
         if (pid === 'custom') body.llm_custom = { baseUrl: $('#llmCustomBase')?.value || '', models: $('#llmCustomModels')?.value || '' };
         await api('/api/settings', { method: 'POST', body });
-        await loadLlmCatalog();
+        await loadLlmCatalog(true);
         const p2 = (llmCatalog.providers || []).find((x) => x.id === pid);
         if (p2) Object.assign(p, p2);
         if (inp) inp.value = '';
@@ -2360,7 +2372,7 @@ function renderLlmProviders() {
         fetchedCount = r.count || (r.ids || []).length || 0;
       }
     } catch (e) { fetchErr = e.message || '自动获取模型失败'; }
-    await loadLlmCatalog();
+    await loadLlmCatalog(true);
     const p2 = (llmCatalog.providers || []).find((x) => x.id === pid) || p;
     const all = (p2.models || []).map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean);
     // 从全部模型里挑一个用于对话测试：排除明显非对话模型，优先推荐型号
@@ -2425,6 +2437,7 @@ async function openSettings() {
   $('#setMoqNote').value = co.moqNote || '';
   $('#setPayment').value = co.payment || '';
   $('#setShipping').value = co.shipping || '';
+  $('#setSamplePolicy').value = s.sample_policy || '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。';
   $('#setExtra').value = s.extra_prompt || '';
   $('#setKbNotes').value = s.kb_notes || '';
   $('#setFollowEnabled').value = String(s.ai_followup_enabled ?? '1') === '1' ? '1' : '0';
@@ -2438,7 +2451,7 @@ async function openSettings() {
     kbEl.textContent = '加载知识库状态…';
     api('/api/kb/stats').then((k) => {
       const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
-      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 目录更新于 ' + d : ''}`;
+      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${k.playbook?.loaded ? k.playbook.sections + ' 章节' : '未加载'} · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 目录更新于 ' + d : ''}`;
     }).catch(() => { kbEl.textContent = '知识库状态读取失败'; });
   }
   await loadLlmCatalog();
@@ -2467,6 +2480,7 @@ $('#btnSaveSettings').addEventListener('click', async () => {
   const body = {
     moq: $('#setMoq').value, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
     kb_notes: $('#setKbNotes').value.trim(),
+    sample_policy: $('#setSamplePolicy').value.trim(),
     ai_followup_enabled: $('#setFollowEnabled').value,
     ai_followup_after_min: $('#setFollowAfter').value,
     ai_max_followups: $('#setFollowMax').value,

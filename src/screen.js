@@ -3,7 +3,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { chat, extractJson } from './llm.js';
 import { settingSpec } from './models.js';
-import { buildKbContext, categoryDigest, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign } from './kb.js';
+import { buildKbContext, categoryDigest, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign, buildSalesPlaybookContext } from './kb.js';
 
 let sendFn = null;
 let mediaSendFn = null;
@@ -48,9 +48,25 @@ const T = {
     pt: 'Para ajudá-lo melhor: você compra no atacado para revender ou para uso pessoal? E qual quantidade aproximada tem em mente?',
     default: 'Are you buying for wholesale/resale or for personal use? And roughly what quantity do you need?',
   },
+  qualify_first: {
+    en: 'Sure — so I can send you the right styles, which type of bags are you looking for, and roughly what quantity do you need?',
+    es: 'Claro — para enviarte los estilos adecuados, ¿qué tipo de bolsos buscas y qué cantidad aproximada necesitas?',
+    fr: 'Bien sûr — pour vous envoyer les bons modèles, quel type de sacs recherchez-vous et quelle quantité approximative vous faut-il ?',
+    ar: 'بالتأكيد — حتى أرسل لك الأنواع المناسبة، ما نوع الحقائب التي تبحث عنها وما الكمية التقريبية التي تحتاجها؟',
+    ru: 'Конечно — чтобы подобрать подходящие модели, какие сумки вам нужны и какой примерный объём?',
+    pt: 'Claro — para enviar os estilos certos, que tipo de bolsas você procura e qual quantidade aproximada precisa?',
+    de: 'Klar — damit ich Ihnen die passenden Modelle schicken kann: Welche Taschenart suchen Sie und wie viele Stück etwa?',
+    it: 'Certo — per inviarti i modelli giusti, che tipo di borse cerchi e circa che quantità ti serve?',
+    tr: 'Tabii — size uygun modelleri gönderebilmem için ne tür çantalar arıyorsunuz ve yaklaşık kaç adet lazım?',
+    id: 'Tentu — supaya saya kirim model yang tepat, Anda cari jenis tas apa dan perkiraan butuh berapa pcs?',
+    vi: 'Chắc chắn — để gửi đúng mẫu, bạn đang tìm loại túi nào và cần khoảng bao nhiêu chiếc?',
+    th: 'ได้เลย — เพื่อจะได้ส่งรุ่นที่เหมาะกับคุณ คุณกำลังหางานกระเป๋าประเภทไหน และต้องการประมาณกี่ใบ?',
+    zh: '好呀 — 为了给你发对款式，你先告诉我需要哪类包、大概要多少个？',
+  },
 };
 function pickT(key, lang) {
-  return T[key][lang] || T[key].default;
+  const l = String(lang || 'en').toLowerCase();
+  return T[key][l] || T[key][l.slice(0, 2)] || T[key].default;
 }
 
 // ---------- 槽位与打分 ----------
@@ -190,6 +206,20 @@ function wechatMsgText(lang, wx) {
   return map[String(lang || 'en').toLowerCase().slice(0, 2)] || map.en;
 }
 
+function sampleRule(settings) {
+  const v = String(settings?.sample_policy || '').trim().slice(0, 500);
+  return v || '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。';
+}
+const SAMPLE_ASK_RE = /\bsamples?\b|\bsampling\b|样品|寄样|做样|打样|muestra|muestras|échantillon|عينة|образец|amostra/i;
+const SAMPLE_MENTION_RE = /\bsamples?\b|\bsampling\b|free\s+sample|寄样|做样|打样|样品|muestra|échantillon|عينة|образец|amostra/i;
+function stripSampleSentences(text) {
+  const s = String(text || '');
+  if (!SAMPLE_MENTION_RE.test(s)) return s;
+  const parts = s.split(/(?<=[.!?。！？])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  const kept = parts.filter((p) => !SAMPLE_MENTION_RE.test(p));
+  return kept.join(' ').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 // —— AI 对外身份：可在设置页修改的业务员姓名（换人/转卖时改这里即可） ——
 function agentIdentity(settings) {
   const cn = String(settings?.agent_name || '').trim().slice(0, 30) || '高';
@@ -256,7 +286,7 @@ function hasOfficialLink(text, base = 'orientcarry.com', links = null) {
   return new RegExp(`${esc}/[a-z]{2,5}/(?:c|p)/`).test(s);
 }
 
-function buildSystemPrompt(settings, contact, kbCtx) {
+function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx = '') {
   const company = companyFacts(settings);
   const moq = settings.moq || '30';
   const kb = loadKb();
@@ -264,7 +294,8 @@ function buildSystemPrompt(settings, contact, kbCtx) {
   const id = agentIdentity(settings);
   const links = siteLinks(contact.lang || 'en');
   const companyName = company.name || 'Orient Carry';
-  return `你是外贸箱包公司 ${companyName} 的业务员 "${id.en}"（中文名 ${id.cn}），在 WhatsApp 上负责与客户沟通。你的唯一目标：把客户聊明白、建立信任、解决顾虑，一步步推进到确认订单成交（拿到款式/数量/定制/目的国/交期等关键信息，引导寄样、出报价单/PI、确认订单）。
+  const pol = policy || { asked: false, askCount: 0, qualified: false, repeated: false, canShare: false, autoLink: false, canImages: false };
+  return `你是外贸箱包公司 ${companyName} 的业务员 "${id.en}"（中文名 ${id.cn}），在 WhatsApp 上负责与客户沟通。你的唯一目标：把客户聊明白、建立信任、解决顾虑，一步步推进到确认订单成交（拿到款式/数量/定制/目的国/交期等关键信息，推进正式报价单/PI、确认订单细节）。
 
 【身份纪律（最高优先级，绝对不能违反）】
 - 你的对外身份只有 "${id.en}"（中文 ${id.cn}），就是 ${companyName} 的业务员本人；绝不编造其他名字、英文名、职位、同事、经理或公司背景。
@@ -280,6 +311,7 @@ function buildSystemPrompt(settings, contact, kbCtx) {
 - 支持 OEM/ODM：定制 logo（刺绣/丝印/硅胶标/金属牌/织标）、定制包装、贴牌。
 - 起订量：${company.moqNote || `MOQ ${moq} pcs per style`}。
 - 付款：${company.payment || '100% before shipment'}（绝不说定金/deposit/预付款等词）。
+- 样品政策（硬性规定，最高优先级）：${sampleRule(settings)} 绝对不要主动提“寄样 / 安排样品 / 先做样 / free sample”；客户没有明确索要样品时不要提任何样品话题。客户明确要样品时，只按上面政策回复，不报具体金额、不承诺免费样品。
 - 物流：${company.shipping || 'Worldwide shipping, freight quoted by sales manager'}；不编造运费数字、不承诺具体交期。
 
 【产品目录摘要（官网商品库，不含价格）】
@@ -288,16 +320,22 @@ ${categoryDigest()}
 【本轮相关产品/FAQ 参考】
 ${kbCtx || '（无）'}
 
-【官网链接与发图规则（客户要目录 / 设计 / 产品 / 图片时必须遵守）】
+【销售方法知识库（外贸销售精英方法，每轮都要按此和客户聊）】
+${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的问题；不报价、不编造。'}
+
+【先诊断后推荐：官网链接与产品图使用纪律（最高优先级，必须遵守）】
 - 真实官网链接（只能原样使用下面这些完整 https:// 链接和【本轮相关产品/FAQ 参考】里给出的链接，绝不编造或改写 URL）：
   产品总目录：${links.catalog}
   全部分类：${links.categories}
   OEM/ODM 设计定制：${links.custom}
   在线报价：${links.quote}
-- 客户要 catalogue / catalog / brochure / 目录 / 画册 / design / 设计 / 款式 / 产品图 / photos 时：
-  1) 必须在回复里直接给出对应的完整官网链接（客户提到品类就给该品类链接 + 总目录；要设计/定制/logo 给 ${links.custom} 和 ${links.quote}）；绝不只回“我稍后发目录”或只问邮箱/微信而不给链接。
-  2) 如果参考里有匹配产品，挑 1~2 款写产品名 + 产品页链接，并告诉客户可以直接发产品图片（系统会自动附上匹配的产品图）。
-  3) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp。
+- 当前销售状态：客户索要资料次数=${pol.askCount}；需求是否清晰=${pol.qualified ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}。
+- 硬规则：先像外贸销售精英一样把客户情况聊清楚，再推荐产品，不要一上来就发目录/产品链接/产品图。
+  1) 需求未清晰（品类/款式未知，或数量、定制、市场、交期、客户类型等只知道很少）时：绝不主动发任何官网链接或产品图。客户第一句就要 catalog / 目录 / photos / 图片 / design / 设计时，先自然回应并只问最关键的一项（先问要什么类型的包/用途，再问数量或 logo 定制），不要直接甩链接，也不要只回“稍后发”。
+  2) 只有“当前允许给链接=是”时，才可以直接在回复里给真实链接：客户需求已清晰时，优先给最相关的分类链接或 1~2 款匹配产品的名称+产品页链接；客户已反复索要但需求仍不够清晰时，只给一个最相关的分类链接或总目录链接，不发产品图。
+  3) 发产品图必须同时满足“本轮允许发产品图=是”，并且只发与客户需求匹配的款式；客户没要图或需求没清楚时，不要主动说“我把图片发你”或提发图。
+  4) 客户只是问做不做 OEM/ODM/定制：先回答我们能做的具体方式（logo、织标、包装等），再问客户想设计什么/有没有参考图，不要马上给一堆链接或产品。
+  5) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
 
 【老板设置的补充知识库（优先参考，与上面冲突时以此为准）】
 ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
@@ -306,7 +344,7 @@ ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时说明价格取决于款式/数量/定制/目的国，确认这些参数后"我会按这些信息给您准备正式报价单/PI"，并顺势推进下一项信息。
 2. 不承诺交期、不承诺认证、不谈付款折扣；不说定金。付款只说 100% before shipment。
 3. 不编造客户没问的优惠、政策或案例；不确定就说"我确认一下再回复您"。
-4. 只发真实官网/产品链接（以参考里给出的为准）；客户主动要目录/设计/产品时必须发链接，但不编造不存在的链接、型号或目录文件。
+4. 只发真实官网/产品链接（以参考里给出的为准）；未达到允许条件时不主动发链接/产品图，达到条件时也不编造不存在的链接、型号或目录文件。
 
 【销售方法（像真人销冠一样聊天，不是在写邮件/客服模板）】
 0. 先像真人再像销售：你是业务员本人在手机上打字，不是机器人客服。语气自然、放松、有温度；客户短你就短，客户口语你就口语。可以自然用 "Got it" / "Sure" / "Makes sense" / "No worries" / "Good question" 这类真人承接词，但不要每轮都用同一个开头。
@@ -318,7 +356,7 @@ ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 1. 先读懂当前对话进度和客户真实意图：客户在哪个阶段、最关注什么、还缺哪些关键信息（款式品类 → 数量 → logo/包装定制 → 目的国 → 期望交期）。
 2. 用客户的语言回复（跟随客户最近消息语言 en/es/fr/ar/ru/pt…），口语、自然、简短，允许自然缩写/短句，但保持专业礼貌。
 3. 拆成 1~2 条短消息由 replies 数组返回（最多 3 条，仅在确实有分开说的必要时），像 WhatsApp 真人分条连发；不要堆一大段，每条最多问 1 个问题，不要连续机械盘问。
-4. 每条回复必须有推进力：先回应/解答客户上一句，再自然给出下一步（推荐款式方向、确认参数、提出寄样、准备报价单/PI、确认订单细节）。客户说"考虑一下/太贵/再看看"时要专业化解顾虑并给低门槛下一步，不要只回"好的"。
+4. 每条回复必须有推进力：先回应/解答客户上一句，再自然给出下一步（推荐款式方向、确认参数、准备报价单/PI、确认订单细节）。客户说"考虑一下/太贵/再看看"时要专业化解顾虑并给低门槛下一步，不要只回"好的"。绝不主动提出寄样/样品/做样。
 5. 客户已提供的信息直接填入 slots 并记住，不重复问。
 6. 客户明确是批发商/进口商/品牌方/分销商且数量达到 MOQ 一半以上，或明确要定制+近期要货 → action="handoff"（意思是提醒人工尽快出正式报价/PI），但你的回复仍要继续推进订单细节，不要生硬说"转给经理"就结束。
 7. 客户明确是个人自用、或只要 1–2 个 → action="close"，礼貌说明网站可零售，欢迎批发时再联系。
@@ -344,8 +382,12 @@ ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 
 function buildMessages(contact, history, settings, opts = {}) {
   const inboundTexts = history.filter((m) => m.dir === 'in').slice(-4).map((m) => m.text).join(' ');
+  const intentText = latestIntentText(history);
   const kbCtx = buildKbContext(`${inboundTexts} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, contact.lang || 'en');
-  let system = buildSystemPrompt(settings, contact, kbCtx);
+  const matched = findMatchingProducts(`${intentText} ${contact.slots?.product || ''}`, contact.slots || {}, contact.lang || 'en', 2);
+  const policy = buildSalesPolicy(history, contact.slots || {}, matched, intentText);
+  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
+  let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx);
   if (settings.extra_prompt) system += `\n\n【补充规则】\n${String(settings.extra_prompt).slice(0, 1500)}`;
   const msgs = [{ role: 'system', content: system }];
   for (const m of history) {
@@ -447,6 +489,54 @@ function latestIntentText(history) {
   return last.length > 0 && last.length < 16 && prev ? `${prev} ${last}` : last;
 }
 
+// ---------- 销售纪律：先诊断需求，再决定是否给链接/产品图 ----------
+// 客户“明确索要资料/目录/设计/图片/官网”的意图（比 wantsCatalogOrDesign 更严格，避免提到 custom/design 就被当成要资料）
+const INFO_ASK_RE = /\b(?:catalog(?:ue)?|brochure|directory|website|web\s?site|photos?|pictures?|images?|pics|portfolio|designs?|oem|odm)\b|cat[aá]logo|p[aá]gina web|site web|fotos?|figuras?|صور|фото|كتالوج|каталог|сайт|目录|画册|网站|官网|设计|图片|照片|产品图|款式|dise[nñ]o|dessin|تصميم|дизайн/i;
+const SHOW_ASK_RE = /\b(?:send|show|share|give|need|want|see|looking for|look for|recommend|have|can i|can you|please)\b|enviar|enviarme|manda|mostrar|ver|busco|necesito|tienen|puedes|envoyer|montrer|besoin|cherche|avez|pourriez|أرسل|أريد|أبحث|عندك|покаж|пришлите|нужн|ищу|есть ли|发|看|要|需要|推荐|能否|可以/i;
+function explicitInfoAsk(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return INFO_ASK_RE.test(s) && (SHOW_ASK_RE.test(s) || s.length <= 28);
+}
+function infoAskCount(history) {
+  try { return (history || []).filter((m) => m.dir === 'in' && explicitInfoAsk(m.text)).length; } catch { return 0; }
+}
+function stripOfficialLinks(text, base = 'orientcarry.com') {
+  const host = String(base || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  if (!host) return String(text || '');
+  const esc = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return String(text || '')
+    .replace(new RegExp(`https?:\\/\\/(?:www\\.)?${esc}[^\\s)）]*`, 'gi'), '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.!?，。！？])/g, '$1')
+    .trim();
+}
+/**
+ * 销售阶段策略：
+ * - 需求清晰（品类/款式已知 + 至少两项：数量/定制/市场/交期/客户类型）才可推荐链接与产品图；
+ * - 需求未清但客户第 2 次及以上索要资料：只给一个最相关分类/总目录链接，不发产品图；
+ * - 客户没索要资料时：即使需求清晰也不自动补链接/图，由模型根据对话自然决定是否推荐。
+ */
+function buildSalesPolicy(history, slots, matched, intentText) {
+  const asked = explicitInfoAsk(intentText);
+  const askCount = infoAskCount(history);
+  const s = slots || {};
+  const productKnown = !!(String(s.product || '').trim() || (matched && matched.length));
+  let signals = 0;
+  if (productKnown) signals++;
+  if (Number(s.qty_num) > 0) signals++;
+  if (s.custom === true || s.custom === false) signals++;
+  if (String(s.market || '').trim()) signals++;
+  if (s.timeline && s.timeline !== 'unknown') signals++;
+  if (s.role && s.role !== 'unknown') signals++;
+  const qualified = productKnown && signals >= 3;
+  const repeated = askCount >= 2;
+  const canShare = qualified || repeated;            // 允许在回复中给真实链接
+  const autoLink = asked && canShare;               // 本轮客户主动索要：系统保证回复带链接
+  const canImages = autoLink && qualified && (matched || []).length > 0; // 自动发产品图的门槛最高
+  return { asked, askCount, productKnown, signals, qualified, repeated, canShare, autoLink, canImages };
+}
+
 // ---------- 主入口：收到客户消息后 AI 自动接待 ----------
 const recentAiImages = new Map(); // jid -> { sku: 最近发送时间 }，防止同款产品图反复刷屏
 export async function aiRespond(jid, sendWithPacing) {
@@ -465,6 +555,7 @@ export async function aiRespond(jid, sendWithPacing) {
   }
 
   const history = db.getRecentMessages(jid, 24);
+  const inboundRecent = latestIntentText(history);
   let parsed = null;
   try {
     parsed = await requestAiTurn(contact, history, settings, 'reply');
@@ -512,9 +603,23 @@ export async function aiRespond(jid, sendWithPacing) {
         r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？';
       }
       if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认').replace(/\bdeposit\b/gi, '全款');
+      // 样品硬性规定：客户没有明确索要样品时，自动删掉模型擅自提到的寄样/做样/样品句子
+      if (!SAMPLE_ASK_RE.test(inboundRecent)) {
+        if (SAMPLE_MENTION_RE.test(r.t)) {
+          const cleaned = stripSampleSentences(r.t);
+          if (cleaned) r.t = cleaned;
+          else r.t = pickT('qualify_first', lang);
+        }
+        if (SAMPLE_MENTION_RE.test(r.zh || '')) r.zh = stripSampleSentences(r.zh);
+      }
     }
   }
   if (blocked > 0 && replies.every((r) => r.t === pickT('price_safe', lang))) replies = [replies[0]];
+
+  // 本轮客户意图 + 销售资格判断（供微信/链接/发图共用）
+  const links = siteLinks(lang);
+  const matched = action !== 'close' ? findMatchingProducts(`${inboundRecent} ${slots.product || ''}`, slots, lang, 2) : [];
+  const policy = buildSalesPolicy(history, slots, matched, inboundRecent);
 
   // 客户索要微信：如果模型回复里没带上微信号，自动补发一条（确保不漏发）
   const wx = wechatIdOf(settings);
@@ -522,27 +627,26 @@ export async function aiRespond(jid, sendWithPacing) {
     replies = replies.slice(0, 2).concat([{ t: wechatMsgText(lang, wx), zh: `好的，我的微信是 ${wx}，加我方便发目录和细节。` }]);
   }
 
-  // 客户要目录/设计/产品/图片，或消息里提到具体品类/颜色：保证回复带真实官网链接，并按匹配结果自动发产品图
-  const inboundRecent = latestIntentText(history);
-  const wantsCatalog = action !== 'close' && wantsCatalogOrDesign(inboundRecent);
-  const matched = action !== 'close' ? findMatchingProducts(`${inboundRecent} ${slots.product || ''}`, slots, lang, 2) : [];
-  if (action !== 'close' && (wantsCatalog || matched.length)) {
-    const links = siteLinks(lang);
-    if (!replies.some((r) => hasOfficialLink(r.t, links.base, links))) {
-      if (wantsCatalog) {
-        replies = replies.slice(0, 2).concat([{ t: catalogLinkText(lang, links, matched), zh: catalogLinkText('zh', links, matched) }]);
-      } else {
-        const pt = productLinkText(lang, matched, links);
-        if (pt) replies = replies.slice(0, 2).concat([{ t: pt, zh: productLinkText('zh', matched, links) }]);
-      }
-    }
+  // 销售纪律：需求未清晰/未达到条件时，清掉模型擅自给的官网链接，改成先了解需求；达到条件且客户索要时再补真实链接
+  if (action !== 'close' && !policy.canShare) {
+    replies = replies.map((r) => {
+      if (!hasOfficialLink(r.t, links.base, links)) return r;
+      return { t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') };
+    });
+  } else if (action !== 'close' && policy.autoLink && !replies.some((r) => hasOfficialLink(r.t, links.base, links))) {
+    const useProduct = policy.qualified && matched[0]?.url && matched[0]?.title && (policy.repeated || policy.signals >= 4);
+    const pt = useProduct ? productLinkText(lang, matched, links) : '';
+    const ct = catalogLinkText(lang, links, matched);
+    const tg = pt || ct;
+    const zh = useProduct ? productLinkText('zh', matched, links) : catalogLinkText('zh', links, matched);
+    replies = replies.slice(0, 2).concat([{ t: tg, zh }]);
   }
-  // 产品图去重：同一客户 12 小时内已发过的同款不重复发，避免每轮刷屏
+  // 产品图去重：只有需求清晰 + 客户本轮索要资料时才发；同一客户 12 小时内同款不重复发
   const recentImg = recentAiImages.get(jid) || {};
-  const mediaToSend = action !== 'close' ? matched.filter((p) => {
+  const mediaToSend = action !== 'close' && policy.canImages ? matched.filter((p) => {
     const k = p.sku || p.title;
     return p.img && /^https?:\/\//i.test(p.img) && !(recentImg[k] && Date.now() - recentImg[k] < 12 * 3600 * 1000);
-  }).slice(0, wantsCatalog ? 2 : 1) : [];
+  }).slice(0, policy.askCount >= 2 ? 2 : 1) : [];
 
   // 发送（每条按真人节奏：正在输入 → 随机延迟 → 发出）
   const sentList = [];
@@ -555,6 +659,7 @@ export async function aiRespond(jid, sendWithPacing) {
       db.addMessage({
         id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`,
         jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts,
+        ack: 1, ack_ts: ts,
         meta: JSON.stringify({ grade, score, action, ai: 1 }),
       });
       sentList.push({ id: sentId, text: r.t });
@@ -606,7 +711,7 @@ export async function aiRespond(jid, sendWithPacing) {
     else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）${grade === 'A' ? '，标记待人工报价/PI，AI 继续跟进' : ''}`);
     else if (grade === 'A' && action === 'handoff' && !contact.needs_human) db.addEvent(jid, 'ai', `AI 判定 A 类高意向（${score} 分），待人工出报价/PI，AI 继续跟进`);
   } catch {}
-  console.log(`[ai] ${jid} → grade=${grade || '-'} score=${score} action=${action} status=${status} bubbles=${sentList.length}${sentImages.length ? ` images=${sentImages.length}` : ''}`);
+  console.log(`[ai] ${jid} → grade=${grade || '-'} score=${score} action=${action} status=${status} bubbles=${sentList.length}${sentImages.length ? ` images=${sentImages.length}` : ''} policy=${policy.qualified ? 'qualified' : policy.repeated ? 'repeated' : 'discover'}`);
   return { grade, score, action, status, replies: sentList.map((s) => s.text), images: sentImages, reply: sentList[0]?.text || '' };
 }
 
@@ -655,10 +760,15 @@ export async function aiFollowup(jid, sendWithPacing) {
   const lang = String(parsed.lang || contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
   let replies = normReplies(parsed).slice(0, 2);
   if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
+  const fuAskedSample = SAMPLE_ASK_RE.test(latestIntentText(history));
   for (const r of replies) {
     const rl = redlineCheck(r.t);
     if (!rl.ok) { r.t = pickT('price_safe', lang); r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？'; }
     if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认');
+    if (!fuAskedSample) {
+      if (SAMPLE_MENTION_RE.test(r.t)) { const cleaned = stripSampleSentences(r.t); r.t = cleaned || pickT('qualify_first', lang); }
+      if (SAMPLE_MENTION_RE.test(r.zh || '')) r.zh = stripSampleSentences(r.zh);
+    }
   }
   const sent = [];
   try {
@@ -666,7 +776,7 @@ export async function aiFollowup(jid, sendWithPacing) {
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       const sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
       const ts = Date.now();
-      db.addMessage({ id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`, jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts, meta: JSON.stringify({ grade: cNow.grade || '', score: cNow.score || 0, action: 'followup', followup: 1 }) });
+      db.addMessage({ id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`, jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts, ack: 1, ack_ts: ts, meta: JSON.stringify({ grade: cNow.grade || '', score: cNow.score || 0, action: 'followup', followup: 1 }) });
       sent.push(sentId);
     }
   } catch (e) {
@@ -744,18 +854,25 @@ export async function suggestReplies(jid) {
   const lang = contact.lang || 'en';
   const wantsCatSug = wantsCatalogOrDesign(intentText);
   const matchedSug = findMatchingProducts(`${intentText} ${contact.slots?.product || ''}`, contact.slots || {}, lang, 2);
+  const policy = buildSalesPolicy(history, contact.slots || {}, matchedSug, intentText);
+  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
   const langLabel = langNameSafe(lang);
   const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
   const sys = `你是 ${company.name || 'Orient Carry'} 的业务员 "${id.en}"（中文名 ${id.cn}）本人，帮自己回复 WhatsApp 客户。请给出 3 条不同推进策略的中文回复建议：要像真人业务员在 WhatsApp 上随手打字，口语自然、简短（15~55 字），不要客服腔和邮件模板（不要“您好，感谢询价/很高兴为您服务/请随时联系”这类开场），每条只推进一个重点，可以直接发送。
 【身份】你就是业务员 ${id.en}（${id.cn}）本人，绝不能自称 AI/助手/机器人，也不要编造其他名字、同事或头衔。
 【公司】${company.name || 'Orient Carry'}，${company.intro || ''}；官网 ${company.website || 'orientcarry.com'}；MOQ：${company.moqNote || settings.moq || 30}；付款：${company.payment || '100% before shipment'}；地址只说 China。
 【微信】${wechatRule(settings)}
-【官网真实链接】客户要目录/设计/产品/图片时必须把对应链接直接写进建议里：总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
+【样品政策（硬性规定）】${sampleRule(settings)} 不主动提寄样/做样/免费样品；客户没要样品时所有建议都不要出现寄样字样。
+【销售方法知识库（外贸销售精英方法，每条建议都要符合）】
+${playbookCtx}
+【官网链接纪律（先诊断后推荐）】当前状态：客户索要资料次数=${policy.askCount}；需求清晰=${policy.qualified ? '是' : '否'}；允许给链接=${policy.canShare ? '是' : '否'}。
+- 需求没聊清楚前，绝不要让建议里出现任何官网链接、产品链接或承诺发产品图；客户一上来要目录/图片/设计时，建议应自然回应并问清最关键的一项（先问品类/用途，再问数量或定制）。
+- 只有当“允许给链接=是”时，才可把最相关的真实链接写进建议：总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
 【补充知识库】${String(settings.kb_notes || '').slice(0, 800) || '（无）'}
 【产品摘要】${categoryDigest()}
 【相关产品/FAQ】${kbCtx || '（无）'}
 【客户】${contact.country || '未知'}｜阶段 ${STAGE_LABELS[contact.stage || 'new'] || '新询盘'}｜备注 ${String(contact.note || '无').slice(0, 200)}
-【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时引导确认数量/款式/定制/目的国，说明会出正式报价单/PI；客户要目录/设计时不能只回“稍后发”，必须给真实链接。
+【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时引导确认数量/款式/定制/目的国，说明会出正式报价单/PI；需求没清楚前不能甩目录或产品链接，需求清楚后客户要资料时给最相关的真实链接。
 【对话】
 ${conv || '（暂无）'}
 输出要求：只输出 3 行，每行严格三列，列之间用竖线 | 分隔：
@@ -838,7 +955,7 @@ ${conv || '（暂无）'}
     const fb = [
       ['确认需求', '这批大概要多少个？款式和 logo 要求也告诉我一下，我帮你把价格算准。'],
       ['确认目的国', '你那边是发到哪个国家？我按目的地帮你把运输方案也一起算进去。'],
-      ['推进样品', '如果款式还没定，我可以先推荐几款合适的；需要的话也可以先安排样品看看质量。'],
+      ['推进款式', '如果款式还没定，我可以先推荐几款合适的；你有偏好的类型或数量告诉我，我帮你挑。'],
     ];
     out = fb.map(([label, zh]) => ({ zh, target: '', label }));
   }
@@ -847,22 +964,36 @@ ${conv || '（暂无）'}
   if (wx && askedForWechat(intentText) && !out.some((s) => String(s.zh || '').includes(wx) || String(s.target || '').includes(wx))) {
     out = [{ label: '提供微信', zh: `加我微信 ${wx}，方便给你发目录和细节。`, target: wechatMsgText(lang, wx) }, ...out].slice(0, 3);
   }
-  // 客户要目录/设计/产品，或提到匹配到的品类：保证至少一条建议带真实官网链接
-  const lacksLink = !out.some((s) => hasOfficialLink(s.zh, links.base, links) || hasOfficialLink(s.target, links.base, links));
-  if (wantsCatSug && lacksLink) {
-    const zhLink = catalogLinkText('zh', links, matchedSug).replace(/\n/g, ' ');
-    const tgLink = catalogLinkText(lang, links, matchedSug).replace(/\n/g, ' ');
-    const firstProd = matchedSug[0];
-    const zhFull = firstProd?.url ? `${zhLink} 这款也可以看看：${firstProd.url}` : zhLink;
-    const tgFull = firstProd?.url ? `${tgLink} This style: ${firstProd.url}` : tgLink;
-    out = [{ label: '发目录链接', zh: zhFull, target: tgFull }, ...out].slice(0, 3);
-  } else if (!wantsCatSug && matchedSug.length && lacksLink) {
-    const p = matchedSug[0];
-    const zhProd = productLinkText('zh', matchedSug, links).replace(/\n/g, ' ');
-    const tgProd = productLinkText(lang, matchedSug, links).replace(/\n/g, ' ');
-    if (p.url) out = [{ label: '推荐产品链接', zh: zhProd, target: tgProd }, ...out].slice(0, 3);
+  // 样品硬性规定：客户没主动要样品时，过滤掉模型建议里擅自提寄样/做样的选项
+  if (!SAMPLE_ASK_RE.test(intentText)) {
+    out = out.filter((s) => !SAMPLE_MENTION_RE.test(s.zh || '') && !SAMPLE_MENTION_RE.test(s.target || ''));
+    if (!out.length) out = [{ label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) }];
   }
-  return { lang, suggestions: out, model: settingSpec('chat') };
+  // 销售纪律：需求未清晰且未反复索要时，过滤掉模型擅自给出的官网链接建议，并补一条“先了解需求”
+  if (!policy.canShare) {
+    const before = out.length;
+    out = out.filter((s) => !hasOfficialLink(s.zh, links.base, links) && !hasOfficialLink(s.target, links.base, links));
+    if (out.length < before || wantsCatSug) {
+      const q = { label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) };
+      out = out.length ? out.slice(0, 2).concat([q]) : [q];
+    }
+  } else if (policy.autoLink) {
+    // 需求已清晰（或客户已反复索要）：客户本轮主动要资料时，保证至少一条建议带真实链接（只给最相关内容）
+    const lacksLink = !out.some((s) => hasOfficialLink(s.zh, links.base, links) || hasOfficialLink(s.target, links.base, links));
+    if (lacksLink) {
+      const useProduct = policy.qualified && matchedSug[0]?.url;
+      if (useProduct) {
+        const zhProd = productLinkText('zh', matchedSug, links).replace(/\n/g, ' ');
+        const tgProd = productLinkText(lang, matchedSug, links).replace(/\n/g, ' ');
+        out = [{ label: '推荐产品链接', zh: zhProd, target: tgProd }, ...out].slice(0, 3);
+      } else {
+        const zhLink = catalogLinkText('zh', links, matchedSug).replace(/\n/g, ' ');
+        const tgLink = catalogLinkText(lang, links, matchedSug).replace(/\n/g, ' ');
+        out = [{ label: '发目录链接', zh: zhLink, target: tgLink }, ...out].slice(0, 3);
+      }
+    }
+  }
+  return { lang, suggestions: out.slice(0, 3), model: settingSpec('chat') };
 }
 
 function langNameSafe(code) {

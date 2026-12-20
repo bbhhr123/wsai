@@ -5,6 +5,52 @@ import path from 'node:path';
 import { ROOT } from './config.js';
 
 const KB_FILE = path.join(ROOT, 'data', 'kb', 'kb.json');
+const PLAYBOOK_FILE = path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
+let playbookCache = { mtime: 0, data: null };
+
+export function loadSalesPlaybook() {
+  try {
+    const st = fs.statSync(PLAYBOOK_FILE);
+    if (!playbookCache.data || playbookCache.mtime !== st.mtimeMs) {
+      playbookCache = { mtime: st.mtimeMs, data: JSON.parse(fs.readFileSync(PLAYBOOK_FILE, 'utf8')) };
+    }
+    return playbookCache.data;
+  } catch {
+    if (!playbookCache.data) playbookCache.data = { version: '', title: '', core: [], discovery: {}, catalog_policy: [], objections: {}, followup: [], whatsapp: [] };
+    return playbookCache.data;
+  }
+}
+
+export function salesPlaybookStats() {
+  const pb = loadSalesPlaybook();
+  const sections = ['core', 'discovery', 'catalog_policy', 'objections', 'followup', 'whatsapp'].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
+  let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
+  return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
+}
+
+/** 按对话内容/阶段挑选销售方法片段，注入系统提示词（只取相关片段，不整库塞给模型） */
+export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
+  const pb = loadSalesPlaybook();
+  const s = String(text || '').toLowerCase();
+  const out = [];
+  out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
+  for (const line of (pb.core || []).slice(0, 8)) out.push(`- ${line}`);
+  const disc = pb.discovery || {};
+  if (disc.order && disc.order.length) out.push(`需求诊断顺序：${disc.order.join(' → ')}（一次只问一个最关键的）`);
+  for (const line of (disc.rules || []).slice(0, 4)) out.push(`- ${line}`);
+  if (/catalog|cat[aá]logo|目录|brochure|design|dise[nñ]o|设计|website|photo|picture|image|图|款式|oem|odm|logo/i.test(s) || stage === 'new') {
+    for (const line of (pb.catalog_policy || []).slice(0, 4)) out.push(`- ${line}`);
+  }
+  if (/price|expensive|cheap|discount|cost|precio|caro|prix|cher|سعر|цена|дорого|price|贵|价格|报价|比价|competitor|sample|quality/.test(s)) {
+    const obj = pb.objections || {};
+    for (const k of ['price', 'thinking', 'sample', 'trust', 'competitor', 'no_reply']) {
+      if (Array.isArray(obj[k]) && obj[k].length) out.push(`- 异议处理(${k})：${obj[k][0]}`);
+    }
+  }
+  if (Array.isArray(pb.followup) && pb.followup.length) out.push('跟进节奏：' + pb.followup.slice(0, 3).join(' '));
+  for (const line of (pb.whatsapp || []).slice(0, 5)) out.push(`- ${line}`);
+  return out.join('\n').slice(0, 1800);
+}
 
 let cache = { mtime: 0, kb: null };
 

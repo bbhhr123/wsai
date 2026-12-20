@@ -56,6 +56,55 @@ let sockRef = null;
 function waReady() { return !!(sockRef && sockRef.user && (sockRef.user.id || sockRef.user.lid)); }
 export function bindSocket(sock) { sockRef = sock; }
 
+// ---------- 消息回执（已发送 ✓ → 已送达 ✓✓ → 已读 蓝色✓✓） ----------
+// Baileys/WhatsApp 状态：0 ERROR, 1 PENDING, 2 SERVER_ACK(已发送), 3 DELIVERY_ACK(已送达), 4 READ(已读), 5 PLAYED
+export function ackFromWaStatus(status) {
+  const n = Number(status);
+  if (n === 2) return 1;
+  if (n === 3) return 2;
+  if (n === 4) return 3;
+  if (n === 5) return 4;
+  if (n === 0) return -1;
+  return 0;
+}
+function tsMsOf(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return Date.now();
+  return n > 1e12 ? n : n * 1000;
+}
+/** 处理 messages.update（状态变更：已发送/已送达/已读/失败） */
+export function handleMessageUpdates(list = []) {
+  let changed = 0;
+  for (const u of Array.isArray(list) ? list : []) {
+    try {
+      const id = u?.key?.id;
+      if (!id) continue;
+      const ack = ackFromWaStatus(u?.update?.status);
+      if (!ack) continue;
+      if (db.setMessageAck(id, ack, Date.now())) changed++;
+    } catch {}
+  }
+  return changed;
+}
+/** 处理 message-receipt.update（带送达/已读时间戳） */
+export function handleReceiptUpdates(list = []) {
+  let changed = 0;
+  for (const item of Array.isArray(list) ? list : []) {
+    try {
+      const id = item?.key?.id;
+      const rc = item?.receipt || {};
+      if (!id) continue;
+      let ack = 0, ts = 0;
+      if (rc.playedTimestamp) { ack = 4; ts = tsMsOf(rc.playedTimestamp); }
+      else if (rc.readTimestamp) { ack = 3; ts = tsMsOf(rc.readTimestamp); }
+      else if (rc.receiptTimestamp) { ack = 2; ts = tsMsOf(rc.receiptTimestamp); }
+      if (!ack) continue;
+      if (db.setMessageAck(id, ack, ts)) changed++;
+    } catch {}
+  }
+  return changed;
+}
+
 // 按需向手机端补拉某个会话的历史消息（只用于回填历史图片/文件等缺失媒体；每会话 5 分钟最多 1 次）
 const chatHistorySyncAt = new Map();
 export async function requestChatHistoryForMedia(jid, opts = {}) {
@@ -681,7 +730,7 @@ export async function sendAiImage(jid, url, caption = '', meta = {}) {
   db.bumpOutCount();
   db.addMessage({
     id: sentId, jid, dir: 'out', sender: 'ai', type: 'image', text: cap, translated: '', media: storedName,
-    ts: now, wa_ts: now, meta: JSON.stringify({ ...(meta || {}), ai: 1, productImage: 1 }),
+    ts: now, wa_ts: now, ack: 1, ack_ts: now, meta: JSON.stringify({ ...(meta || {}), ai: 1, productImage: 1 }),
   });
   db.bumpLastTs(jid, now);
   return { ok: true, id: sentId, media: storedName };
@@ -749,7 +798,7 @@ async function handleOne(sock, m) {
     let mediaName = '';
     if (media) mediaName = await saveMedia(m, media, id);
     const fallbackText = text || (media ? mediaPlaceholder(type) : '');
-    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
+    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, ack: ackFromWaStatus(m.status) || 1, ack_ts: Date.now(), meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
     if (media && !mediaName) queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
     db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
@@ -995,7 +1044,9 @@ export async function importHistory(ev = {}) {
       }
       db.addMessage({
         id, jid, dir: fromMe ? 'out' : 'in', sender: fromMe ? 'human' : 'customer', type,
-        text: text || mediaPlaceholder(type), ts: waTs, wa_ts: waTs, meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
+        text: text || mediaPlaceholder(type), ts: waTs, wa_ts: waTs,
+        ack: fromMe ? ackFromWaStatus(m.status) : 0, ack_ts: 0,
+        meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
       });
       if (media) pushMediaJob(m, id, jid, ex);
       added++; historyImported++;
@@ -1173,7 +1224,8 @@ export async function humanSend(jid, text, opts = {}) {
   db.addMessage({
     id: sentId || `hm-${now}-${Math.random().toString(36).slice(2, 8)}`,
     jid, dir: 'out', sender: 'human', type: 'text',
-    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, meta: out === t ? '' : 'orig', reply_to: stored,
+    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, ack: 1, ack_ts: now,
+    meta: out === t ? '' : 'orig', reply_to: stored,
   });
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(jid, now);
@@ -1253,6 +1305,7 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   db.addMessage({
     id: sentId, jid, dir: 'out', sender: 'human', type: k,
     text: outCap, translated: capTranslated ? cap : '', media: storedName, ts: now, wa_ts: now,
+    ack: 1, ack_ts: now,
     meta: (k === 'document' || capTranslated) ? metaOut : '', reply_to: stored,
   });
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
@@ -1301,7 +1354,7 @@ export async function forwardMessage(messageId, targetJid) {
   const text = String(src.text || '').trim();
   if (!text) throw new Error('该消息没有可转发的内容');
   const sentId = await sendNow(target.jid, text);
-  db.addMessage({ id: sentId || `fw-${now}-${Math.random().toString(36).slice(2, 8)}`, jid: target.jid, dir: 'out', sender: 'human', type: 'text', text, translated: '', ts: now, wa_ts: now });
+  db.addMessage({ id: sentId || `fw-${now}-${Math.random().toString(36).slice(2, 8)}`, jid: target.jid, dir: 'out', sender: 'human', type: 'text', text, translated: '', ts: now, wa_ts: now, ack: 1, ack_ts: now });
   db.updateContact(target.jid, { status: 'human', needs_human: 0 });
   db.bumpLastTs(target.jid, now);
   return { ok: true, to: target.jid, type: 'text', id: sentId };

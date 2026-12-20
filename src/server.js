@@ -15,7 +15,7 @@ import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, ch
 import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
-import { loadKb } from './kb.js';
+import { loadKb, salesPlaybookStats } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { chatDirect } from './llm.js';
@@ -47,6 +47,11 @@ app.onError((err, c) => {
 app.use('*', compress({ threshold: 1024 }));
 // 兼容压缩后浏览器回传的弱 ETag（W/"..."）
 const normEtag = (v) => String(v || '').replace(/^W\//, '').trim();
+// 接口默认不缓存（联系人/会话接口自己设置的 private no-cache 保留），避免模型目录/设置被浏览器旧缓存覆盖
+app.use('/api/*', async (c, next) => {
+  await next();
+  try { if (!c.res.headers.get('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store'); } catch {}
+});
 
 // 基础安全响应头 + 请求体大小限制（防止超大 JSON 打爆内存）
 app.use('*', async (c, next) => {
@@ -124,6 +129,7 @@ app.get('/api/bootstrap', (c) => {
       company: settings.company,
       extra_prompt: settings.extra_prompt,
       kb_notes: settings.kb_notes || '',
+      sample_policy: settings.sample_policy || '',
       ai_followup_enabled: settings.ai_followup_enabled,
       ai_followup_after_min: settings.ai_followup_after_min,
       ai_max_followups: settings.ai_max_followups,
@@ -590,6 +596,7 @@ app.get('/api/kb/stats', (c) => {
     total: kb.total || 0, categories: kb.categories?.length || 0, faq: kb.faq?.length || 0,
     builtAt: kb.builtAt || '', source: kb.source || '', site: kb.siteInfo || {},
     kbNotesLen: String(s.kb_notes || '').length,
+    playbook: salesPlaybookStats(),
   });
 });
 
@@ -668,13 +675,14 @@ app.post('/api/settings', async (c) => {
       return c.json({ error: '微信号格式不正确（不能包含空格，最长 64 个字符）' }, 400);
     }
   }
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
+  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'sample_policy', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
   for (const k of allow) {
     if (body[k] === undefined) continue;
     let v = typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]);
     if (k === 'llm_thinking') v = v === '1' ? '1' : '0';
     if (k === 'wechat_id') v = String(body[k] || '').trim();
     if (k === 'agent_name' || k === 'agent_name_en') v = String(body[k] || '').trim().slice(0, 30);
+    if (k === 'sample_policy') v = String(body[k] || '').trim().slice(0, 500);
     if (k === 'llm_model_chat_fallback' || k === 'llm_model_translate_fallback') v = String(body[k] || '').trim();
     db.setSetting(k, v);
   }

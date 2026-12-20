@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS messages (
   media TEXT DEFAULT '',
   wa_ts INTEGER DEFAULT 0,
   ts INTEGER NOT NULL,
-  meta TEXT DEFAULT ''
+  meta TEXT DEFAULT '',
+  ack INTEGER DEFAULT 0,
+  ack_ts INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_jid_ts ON messages(jid, ts);
 CREATE INDEX IF NOT EXISTS idx_messages_untranslated ON messages(jid, ts) WHERE translated = '';
@@ -131,6 +133,8 @@ const NEW_MSG_COLS = [
   ['pinned', 'INTEGER DEFAULT 0'],   // 置顶
   ['deleted', 'INTEGER DEFAULT 0'],  // 本地删除（不撤回对方）
   ['reply_to', "TEXT DEFAULT ''"],   // 引用回复 JSON {id,text,dir,sender}
+  ['ack', 'INTEGER DEFAULT 0'],      // 回执：0未知 | 1已发送✓ | 2已送达✓✓ | 3已读(蓝✓✓) | 4已播放 | -1发送失败
+  ['ack_ts', 'INTEGER DEFAULT 0'],   // 回执时间
 ];
 for (const [col, def] of NEW_MSG_COLS) {
   if (!msgCols.has(col)) {
@@ -161,6 +165,8 @@ export const DEFAULT_SETTINGS = {
   extra_prompt: '',
   // 知识库补充资料（公司政策 / 产品说明 / 客户常问问题，AI 接待时会参考）
   kb_notes: '',
+  // 样品政策（硬性 AI 规定）：默认样品收费、不主动提出寄样
+  sample_policy: '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。',
   // 全自动成交：AI 接管后可在客户沉默一段时间后自动跟进（0 关闭）
   ai_followup_enabled: '1',
   ai_followup_after_min: '45',
@@ -499,7 +505,8 @@ export function threadVersion(jid) {
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
-      COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp FROM messages WHERE jid = ?`).get(jid);
+      COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp,
+      COALESCE(SUM(COALESCE(ack,0)),0) ak, COALESCE(SUM(COALESCE(ack_ts,0)),0) at FROM messages WHERE jid = ?`).get(jid);
     const e = db.prepare('SELECT COUNT(*) n, COALESCE(MAX(id),0) mid FROM customer_events WHERE jid = ?').get(jid);
     const s = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(length(COALESCE(text,''))),0) sl FROM messages WHERE jid = ? AND deleted = 0 AND (starred = 1 OR pinned = 1)`).get(jid);
     const d = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_ts),0) mt, COALESCE(SUM(COALESCE(total,0)),0) t FROM docs WHERE customer_jid = ?`).get(jid);
@@ -597,10 +604,13 @@ export function getDueFollowups(sinceTs, nowTs, limit = 10) {
 // 预编译语句复用：批量导入/高频轮询时避免重复编译 SQL
 const stmtHasMsg = db.prepare('SELECT 1 FROM messages WHERE id = ?');
 const stmtAddMsg = db.prepare(
-  `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta, reaction, starred, pinned, deleted, reply_to)
-   VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta, @reaction, @starred, @pinned, @deleted, @reply_to)
+  `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta, reaction, starred, pinned, deleted, reply_to, ack, ack_ts)
+   VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta, @reaction, @starred, @pinned, @deleted, @reply_to, @ack, @ack_ts)
    ON CONFLICT(id) DO NOTHING`
 );
+const stmtGetMsgAck = db.prepare('SELECT ack FROM messages WHERE id = ?');
+const stmtSetMsgAck = db.prepare('UPDATE messages SET ack = ?, ack_ts = ? WHERE id = ?');
+const pendingMsgAcks = new Map(); // 回执事件可能早于 addMessage 落库（发送返回与事件到达竞态），先暂存后补写
 const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
 const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC LIMIT ?');
 const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
@@ -620,7 +630,36 @@ export function addMessage(m) {
     wa_ts: m.wa_ts || 0, ts: m.ts || Date.now(), meta: m.meta || '',
     reaction: m.reaction || '', starred: m.starred ? 1 : 0, pinned: m.pinned ? 1 : 0,
     deleted: m.deleted ? 1 : 0, reply_to: m.reply_to || '',
+    ack: Number.isFinite(Number(m.ack)) ? Number(m.ack) : 0, ack_ts: m.ack_ts || 0,
   });
+  if (m.id) {
+    const p = pendingMsgAcks.get(String(m.id));
+    if (p) {
+      pendingMsgAcks.delete(String(m.id));
+      try { setMessageAck(m.id, p.ack, p.ts); } catch {}
+    }
+  }
+}
+
+/** 更新消息回执（单调升级：已发送1 < 已送达2 < 已读3 < 已播放4；发送失败 -1 只在未送达前生效） */
+export function setMessageAck(id, ack, ts = 0) {
+  if (!id) return false;
+  const a = Number(ack);
+  if (!Number.isFinite(a) || a === 0) return false;
+  const row = stmtGetMsgAck.get(String(id));
+  if (!row) {
+    if (pendingMsgAcks.size > 5000) pendingMsgAcks.clear();
+    pendingMsgAcks.set(String(id), { ack: a, ts: ts || Date.now() });
+    return false;
+  }
+  const cur = Number(row.ack) || 0;
+  let next = cur;
+  if (a < 0) { if (cur <= 0) next = -1; }
+  else if (cur < 0) next = a; // 之前失败但后来实际送达/已读，覆盖为更高状态
+  else if (a > cur) next = a;
+  if (next === cur) return false;
+  stmtSetMsgAck.run(next, ts || Date.now(), String(id));
+  return true;
 }
 
 export function setTranslated(id, translated) {

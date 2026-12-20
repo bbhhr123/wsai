@@ -10,7 +10,7 @@ import makeWASocket, {
 } from 'baileys';
 import pino from 'pino';
 import { config, ensureDirs } from './config.js';
-import { handleMessages, importHistory, bindSocket, updateContactsFromSync, learnLidMapping, resolveLidContacts, enrichPlaceholderNames } from './pipeline.js';
+import { handleMessages, importHistory, bindSocket, updateContactsFromSync, learnLidMapping, resolveLidContacts, enrichPlaceholderNames, handleMessageUpdates, handleReceiptUpdates } from './pipeline.js';
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -167,6 +167,15 @@ export async function startWa() {
         if (ev.type === 'notify') await handleMessages(newSock, ev.messages);
         else if (ev.type === 'append') await importHistory({ messages: ev.messages }); // 离线期间积压/历史消息：只入库不触发 AI
       } catch (e) { console.error('[wa] upsert 处理失败:', e.message); }
+    });
+    // 消息回执：已发送/已送达/已读（气泡 ✓/✓✓/蓝色✓✓）
+    newSock.ev.on('messages.update', (list) => {
+      if (!alive()) return;
+      try { handleMessageUpdates(list); } catch (e) { console.warn('[wa] messages.update 回执处理失败:', e.message); }
+    });
+    newSock.ev.on('message-receipt.update', (list) => {
+      if (!alive()) return;
+      try { handleReceiptUpdates(list); } catch (e) { console.warn('[wa] receipt.update 回执处理失败:', e.message); }
     });
     // 通讯录同步（与 WhatsApp Web 一样：通讯录名字/推送昵称随时更新，补全 LID→手机号映射）
     const onContacts = (list) => {
