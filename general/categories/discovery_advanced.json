@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 05:04",
+  "libraryUpdatedAt": "2026-12-21 05:13",
   "category": {
     "id": "discovery_advanced",
     "label": "高级需求诊断",
@@ -11,7 +11,7 @@
     ],
     "count": 12
   },
-  "exportedAt": "2026-12-20T21:04:31.633Z",
+  "exportedAt": "2026-12-20T21:13:49.041Z",
   "items": [
     "诊断按 SPIN 顺序推进：现状 Situation → 难点 Problem → 影响 Implication → 回报 Need-payoff；一次只问一个最关键问题，等客户回答后再追问，不要连续盘问。",
     "用买手视角问生意背景：销售渠道（门店/批发/电商/品牌）、目标客群与价格带、常卖品类、补货节奏、最怕的售后或退货原因；这些决定款式和品质重点。",

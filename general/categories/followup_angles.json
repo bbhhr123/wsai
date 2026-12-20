@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 05:04",
+  "libraryUpdatedAt": "2026-12-21 05:13",
   "category": {
     "id": "followup_angles",
     "label": "跟进角度",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-20T21:04:31.633Z",
+  "exportedAt": "2026-12-20T21:13:49.041Z",
   "items": [
     "跟进三要素：Context 关联上次聊过的款式/数量/顾虑 + Value 一个新价值（对比要点、包装建议、材质说明、匹配款方向）+ One clear next step 一个清晰下一步。",
     "不要发 “just checking in / any update”；每条跟进都要带来新信息或降低一个决策门槛。",

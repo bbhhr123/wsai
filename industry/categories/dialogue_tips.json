@@ -2,7 +2,7 @@
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
   "libraryVersion": "2026-12-21-v1",
-  "libraryUpdatedAt": "2026-12-21 05:04",
+  "libraryUpdatedAt": "2026-12-21 05:13",
   "category": {
     "id": "dialogue_tips",
     "label": "箱包对话技巧",
@@ -11,7 +11,7 @@
     ],
     "count": 14
   },
-  "exportedAt": "2026-12-20T21:04:31.633Z",
+  "exportedAt": "2026-12-20T21:13:49.041Z",
   "items": [
     "客户说“good quality / high quality”很笼统时：不要只说 of course good quality；先问用途/使用场景 + 材质偏好（PU 还是牛津布/真皮）+ 目标数量，再推荐对应材质与工艺。",
     "客户说 waterproof：先确认是日常防泼水还是户外防雨，需要什么面料涂层/防水拉链/压胶；没有确认工艺前不说“100% waterproof”。",

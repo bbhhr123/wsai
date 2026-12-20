@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 05:04",
+  "libraryUpdatedAt": "2026-12-21 05:13",
   "category": {
     "id": "objections.price",
     "label": "异议处理 / 嫌贵 / 价格",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-20T21:04:31.632Z",
+  "exportedAt": "2026-12-20T21:13:49.040Z",
   "items": [
     "客户说贵/比价：先认可对方会对比，强调材质、工艺、结构、定制和数量决定价格；用问题确认对比的是同规格同数量，再提出按他的目标方案由业务员出正式报价单。绝不擅自报具体单价。",
     "客户要求 cheaper / best price：不直接降价或承诺折扣；先确认款式、数量、材质/工艺和收货地址邮编，再说明业务员按完整需求核算。"

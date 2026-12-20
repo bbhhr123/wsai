@@ -2,16 +2,16 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 05:04",
+  "libraryUpdatedAt": "2026-12-21 05:13",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（通用销售 / 谈判）",
     "path": [
       "review_rules"
     ],
-    "count": 24
+    "count": 25
   },
-  "exportedAt": "2026-12-20T21:04:31.633Z",
+  "exportedAt": "2026-12-20T21:13:49.041Z",
   "items": [
     {
       "id": "rv_1797793278765_gen_1",
@@ -366,6 +366,21 @@
       "excerpt": "AI: I'm Sarah from Orient Carry 😊",
       "why": "对外身份只能是系统业务员 Gao from Orient Carry，绝不编造 Sarah 等英文名。",
       "rule": "对外统一自称 Gao from Orient Carry，绝不编造 Sarah 等英文名或职位；地址只写 China 不写省市；客户要微信/WeChat 时按设置直接发微信号，不用只用 WhatsApp 拒绝；AI 出站只用英文/客户语言，绝不中文；同一问题只回一次不复读。"
+    },
+    {
+      "id": "rv_1797801228944_gen_25",
+      "ts": 1797801228944,
+      "createdAt": "2026-12-21 05:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "customer": "Mr.UD",
+      "jid": "923000295328@s.whatsapp.net",
+      "type": "human_takeover_permanent",
+      "severity": "high",
+      "excerpt": "人工 01:21、01:21 已发 Hi/问品类，AI 01:40 与 05:08 仍两次自动跟进：By the way, our backpack line is the biggest one — over 500 styles... Is it backpacks you'",
+      "why": "人工发过任何消息即永久接管，AI 禁止再主动跟进；仅客户再次发新消息才恢复。",
+      "rule": "人工在会话中发过任何消息（包括只有 Hi/一句问候）即视为人工接管且持续有效：AI 禁止再发任何主动跟进或追问，仅当客户再次发来新消息时才恢复 AI 回复；自动跟进任务不得覆盖人工接管状态。"
     }
   ]
 }

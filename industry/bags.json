@@ -2,7 +2,7 @@
   "industry": "bags",
   "name": "箱包",
   "version": "2026-12-21-v1",
-  "updatedAt": "2026-12-21 05:04",
+  "updatedAt": "2026-12-21 05:13",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [
@@ -218,6 +218,22 @@
       "excerpt": "AI: zyx-a01-backpack — comes in Black, Grey, Red, Blue / This one's been popular",
       "why": "介绍具体款式只引用产品资料真实属性，不编造颜色、材质或热卖卖点。",
       "rule": "客户要 replica/counterfeit 品牌包时明确拒绝仿牌并引导自有品牌 OEM/ODM，不追问仿牌款；介绍具体款式只引用产品资料真实属性，不编造颜色、材质、尺寸或热卖卖点。"
+    },
+    {
+      "id": "rv_1797801228944_ind_12",
+      "ts": 1797801228944,
+      "createdAt": "2026-12-21 05:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Zizoo",
+      "jid": "923365580806@s.whatsapp.net",
+      "type": "leather_pushed_to_pu",
+      "severity": "high",
+      "excerpt": "AI 05:10: Most of our leather styles are PU leather — good look and more affordable for bulk. If you want genuine cowhide, let me know and I",
+      "why": "客户已明确 Original leather 真皮，不得以多数是 PU、更便宜反向引导 PU 或再问是否真皮；直接按真皮需求发真皮卡片/分类链接。",
+      "rule": "客户明确要 original/genuine leather 真皮后，不得以多数皮款是 PU、更便宜为由反向引导 PU，也不得再问是否要真皮；直接按真皮需求发 1~2张真皮产品卡片或真皮分类链接，无匹配再请客户说明用途或转人工。"
     }
   ],
   "sources": [
