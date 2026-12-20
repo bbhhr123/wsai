@@ -1144,7 +1144,7 @@
     "kbNotes": {
       "label": "补充知识库资料",
       "file": "notes/kb_notes.md",
-      "chars": 29
+      "chars": 0
     },
     "extraPrompt": {
       "label": "补充规则（追加 AI 提示词）",
