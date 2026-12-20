@@ -596,11 +596,17 @@ app.post('/api/settings', async (c) => {
     }
     db.setSetting('llm_custom', JSON.stringify({ baseUrl, models }));
   }
-  // 对话/翻译模型必须可解析（供应商存在 + 模型 ID 非空 + 有可用 Key）；避免选了个没 Key 的模型却悄悄回退到默认模型
+  // 校验所选模型：必须能解析出可用 Key，且模型 ID 在当前供应商的模型目录里（不是随便写的字符串）
+  const canUseModel = (spec) => {
+    const r = resolveSpec(spec);
+    if (!r) return false;
+    const p = catalog().providers.find((x) => x.id === r.providerId);
+    return !!(p && Array.isArray(p.models) && p.models.includes(r.model));
+  };
   for (const [k, label] of [['llm_model_chat', '对话/成交模型'], ['llm_model_translate', '翻译模型']]) {
     if (body[k] === undefined) continue;
     const spec = String(body[k] || '').trim();
-    if (!spec || !resolveSpec(spec)) {
+    if (!spec || !canUseModel(spec)) {
       db.setSetting('llm_keys', oldKeysRaw || '{}');
       db.setSetting('llm_custom', oldCustomRaw || '{}');
       return c.json({ error: `${label}未配置可用 API Key 或模型不存在：${spec || '(空)'}，设置未保存` }, 400);
