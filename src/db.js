@@ -301,7 +301,7 @@ export function getMessage(id) {
  *  实时新会话默认自动保存到联系人（saved=1 + 已加好友标签）；历史批量导入传 { autoSaved: false } 保留手动确认提示 */
 export function touchContact(jid, pushName, sourceAd, opts = {}) {
   const now = Date.now();
-  const exists = db.prepare('SELECT jid, name, phone, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
+  const exists = db.prepare('SELECT jid, name, phone, country_code, tz, country, tags, saved FROM contacts WHERE jid = ?').get(jid);
   const phone = phoneFromJid(jid);
   const geo = geoFieldsFromPhone(phone);
   const pn = bestName(pushName);
@@ -323,9 +323,9 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
     if (!exists.tz && geo.tz) patch.tz = geo.tz;
     updateContact(jid, patch);
   }
-  // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称
+  // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称；拿到真实昵称同时视为已知联系人
   if (isPn && isNumericName(exists.name)) {
-    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(realName, jid);
+    db.prepare('UPDATE contacts SET name = ?, saved = 1, tags = ? WHERE jid = ?').run(realName, tagsWithSaved(exists.tags), jid);
   }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
   // 注意：last_ts（最近联系时间）由消息落库时间决定，这里不再写"当前时间"，避免把老客户顶到最上面
@@ -345,14 +345,43 @@ export function updateContact(jid, fields) {
   db.prepare(`UPDATE contacts SET ${sets.join(', ')} WHERE jid = ?`).run(...vals);
 }
 
-/** 仅当当前昵称为空或号码式时，写入真实昵称（同步通讯录/推送名用，不覆盖人工昵称） */
+function normalizeTagList(raw) {
+  let s = String(raw || '').trim();
+  if (s.startsWith('[')) { try { const a = JSON.parse(s); if (Array.isArray(a)) s = a.join(','); } catch {} }
+  return [...new Set(s.split(/[,，]/).map((x) => x.trim()).filter(Boolean))];
+}
+function tagsWithSaved(raw) {
+  const tags = normalizeTagList(raw);
+  if (!tags.includes('已加好友')) tags.push('已加好友');
+  return tags.slice(0, 16).join(',');
+}
+
+/** 仅当当前昵称为空或号码式时，写入真实昵称（同步通讯录/推送名用，不覆盖人工昵称）；拿到真实昵称即视为已知联系人（saved=1） */
 export function setNameIfPlaceholder(jid, name) {
   const clean = String(name || '').trim();
   if (!jid || !clean || isNumericName(clean)) return false;
-  const row = db.prepare('SELECT name FROM contacts WHERE jid = ?').get(jid);
+  const row = db.prepare('SELECT name, tags FROM contacts WHERE jid = ?').get(jid);
   if (!row || !isNumericName(row.name)) return false;
-  db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(clean, jid);
+  db.prepare('UPDATE contacts SET name = ?, saved = 1, tags = ? WHERE jid = ?').run(clean, tagsWithSaved(row.tags), jid);
   return true;
+}
+
+/** 一次性迁移：已有真实 WhatsApp 昵称但 saved=0 的老联系人（手机通讯录已保存 / 历史已知联系人）补标为已保存联系人 */
+export function backfillSavedNamedContacts() {
+  let n = 0;
+  try {
+    const rows = db.prepare("SELECT jid, name, tags FROM contacts WHERE COALESCE(saved, 0) = 0").all();
+    if (!rows.length) return 0;
+    const upd = db.prepare('UPDATE contacts SET saved = 1, tags = ? WHERE jid = ?');
+    db.transaction(() => {
+      for (const r of rows) {
+        if (isNumericName(r.name)) continue;
+        upd.run(tagsWithSaved(r.tags), r.jid);
+        n++;
+      }
+    })();
+  } catch (e) { console.warn('[db] backfillSavedNamedContacts:', e.message); }
+  return n;
 }
 
 /** 把 LID 匿名会话合并到真实手机号会话（同一客户的历史消息/跟进/单证归一，避免列表重复） */

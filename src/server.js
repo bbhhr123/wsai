@@ -718,6 +718,13 @@ try { migrateLidContacts(); } catch (e) { console.warn('[lid] 启动迁移失败
 try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `[geo] 为 ${n} 个老联系人补齐国家/时区`); } catch {}
 try { const n = db.ensureContactCodes(); if (n) console.log(new Date().toISOString(), `[code] 为 ${n} 个老客户补发客户编号`); } catch (e) { console.warn('[code] 生成编号失败:', e.message); }
 try { const n = db.repairLastTs(); if (n) console.log(new Date().toISOString(), `[last_ts] 修正 ${n} 个客户的最近联系时间（按最后一条消息计算）`); } catch (e) { console.warn('[last_ts] 修正失败:', e.message); }
+try {
+  if (db.getSetting('migration_saved_named_v1') !== '1') {
+    const n = db.backfillSavedNamedContacts();
+    db.setSetting('migration_saved_named_v1', '1');
+    if (n) console.log(new Date().toISOString(), `[contacts] 已将 ${n} 个已有 WhatsApp 昵称的老联系人补标为已保存联系人`);
+  }
+} catch (e) { console.warn('[contacts] 已保存联系人迁移失败:', e.message); }
 
 // ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
 function maintenance() {
