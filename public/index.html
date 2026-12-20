@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=27">
+  <link rel="stylesheet" href="/style.css?v=28">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -228,6 +228,9 @@
           <div id="pinBar" class="pin-bar hidden"></div>
           <div class="chat-body">
             <div id="messages" class="messages"></div>
+            <button id="btnScrollBottom" class="scroll-bottom hidden" type="button" title="回到最新消息" aria-label="回到最底部">
+              <span class="sb-arrow" aria-hidden="true">↓</span><span class="sb-label">回到底部</span><span id="scrollBottomCount" class="sb-count hidden" aria-live="polite"></span>
+            </button>
           </div>
           <div id="suggestBar" class="suggest-bar hidden"></div>
           <div id="replyBar" class="reply-bar hidden"></div>
@@ -371,6 +374,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=27"></script>
+  <script src="/app.js?v=28"></script>
 </body>
 </html>

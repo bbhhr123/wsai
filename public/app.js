@@ -68,6 +68,7 @@ const state = {
   addBarSig: '',
   mediaSyncTried: new Set(),
   mediaSyncingJid: '',
+  scrollUnread: 0,
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
@@ -611,6 +612,11 @@ async function openChat(jid) {
   if (!jid) return;
   if (state.currentJid === jid && !$('#chatView').classList.contains('hidden')) return;
   stickBottom = true;
+  jumpingBottom = false;
+  state.scrollUnread = 0;
+  lastRenderedJid = '';
+  lastRenderedLastId = '';
+  resetScrollBottomBtn();
   state.currentJid = jid;
   const mySeq = ++state.threadSeq;
   state.replyTo = null;
@@ -674,6 +680,9 @@ async function openChat(jid) {
 
 function closeChat() {
   state.currentJid = null;
+  jumpingBottom = false;
+  state.scrollUnread = 0;
+  resetScrollBottomBtn();
   state.threadSeq++;
   state.threadLoading = false;
   state.infoOpen = false;
@@ -692,14 +701,99 @@ $('#btnBack').addEventListener('click', closeChat);
 
 // 贴底滚动：AI 建议条 / 输入区 / 图片加载导致消息区高度变化时，仍保持看到最新消息；用户上滑查看历史时不打扰
 let stickBottom = true;
+let lastRenderedJid = '';
+let lastRenderedLastId = '';
+let scrollBottomRaf = 0;
+let jumpingBottom = false;
+const SCROLL_BOTTOM_SHOW_PX = 160; // 距底部超过该距离才显示「回到底部」按钮
+
+function scrollBottomDistance(box) {
+  const el = box || $('#messages');
+  if (!el) return 0;
+  return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+}
+// 程序化贴底用瞬时滚动，避免 smooth 中间态让按钮/贴底状态抖动
+function pinToBottom(box) {
+  const el = box || $('#messages');
+  if (!el) return;
+  const prev = el.style.scrollBehavior;
+  el.style.scrollBehavior = 'auto';
+  el.scrollTop = el.scrollHeight;
+  el.style.scrollBehavior = prev;
+}
+function resetScrollBottomBtn() {
+  const btn = $('#btnScrollBottom');
+  if (btn) btn.classList.add('hidden');
+  const cnt = $('#scrollBottomCount');
+  if (cnt) { cnt.textContent = ''; cnt.classList.add('hidden'); }
+}
+function updateScrollBottomBtn() {
+  const box = $('#messages');
+  const btn = $('#btnScrollBottom');
+  if (!box || !btn) return;
+  const dist = scrollBottomDistance(box);
+  const show = dist > SCROLL_BOTTOM_SHOW_PX && box.scrollHeight > box.clientHeight + 80;
+  if (!show) {
+    state.scrollUnread = 0;
+    btn.classList.add('hidden');
+  } else {
+    btn.classList.remove('hidden');
+  }
+  const n = Math.max(0, Number(state.scrollUnread) || 0);
+  const cnt = $('#scrollBottomCount');
+  if (cnt) {
+    if (n > 0) { cnt.textContent = n > 99 ? '99+' : String(n); cnt.classList.remove('hidden'); }
+    else { cnt.textContent = ''; cnt.classList.add('hidden'); }
+  }
+  btn.title = n > 0 ? `${n} 条新消息，点击回到底部` : '回到最新消息';
+  btn.setAttribute('aria-label', n > 0 ? `回到底部，有 ${n} 条新消息` : '回到最底部');
+}
+function jumpToBottom() {
+  const box = $('#messages');
+  if (!box) return;
+  stickBottom = true;
+  jumpingBottom = true;
+  state.scrollUnread = 0;
+  resetScrollBottomBtn();
+  try { box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); }
+  catch { box.scrollTop = box.scrollHeight; }
+  // 平滑滚动完成后校正一次，避免长列表/动态高度导致差几像素仍显示按钮
+  const started = Date.now();
+  const settle = () => {
+    if (!jumpingBottom) return;
+    if (scrollBottomDistance(box) <= 2 || Date.now() - started > 900) {
+      jumpingBottom = false;
+      stickBottom = true;
+      state.scrollUnread = 0;
+      pinToBottom(box);
+      updateScrollBottomBtn();
+    } else {
+      setTimeout(settle, 80);
+    }
+  };
+  setTimeout(settle, 100);
+}
 (function initStickBottom() {
   const box = $('#messages');
   if (!box) return;
   box.addEventListener('scroll', () => {
-    stickBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+    const dist = scrollBottomDistance(box);
+    if (jumpingBottom) {
+      if (dist <= 2) { jumpingBottom = false; stickBottom = true; state.scrollUnread = 0; updateScrollBottomBtn(); }
+      return;
+    }
+    stickBottom = dist < 140;
+    if (stickBottom) state.scrollUnread = 0;
+    if (!scrollBottomRaf) {
+      scrollBottomRaf = requestAnimationFrame(() => { scrollBottomRaf = 0; updateScrollBottomBtn(); });
+    }
   }, { passive: true });
+  $('#btnScrollBottom')?.addEventListener('click', jumpToBottom);
   if (window.ResizeObserver) {
-    new ResizeObserver(() => { if (stickBottom) box.scrollTop = box.scrollHeight; }).observe(box);
+    new ResizeObserver(() => {
+      if (stickBottom) pinToBottom(box);
+      updateScrollBottomBtn();
+    }).observe(box);
   }
 })();
 
@@ -1262,7 +1356,19 @@ function receiptHtml(m) {
 
 function renderMessages() {
   const box = $('#messages');
+  if (!box) return;
   const nearBottom = stickBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
+  const curJid = state.currentJid || '';
+  const lastMsg = state.messages[state.messages.length - 1];
+  const lastId = lastMsg ? String(lastMsg.id) : '';
+  // 用户上拉看历史期间来了新消息：累计未读数显示在「回到底部」按钮上，不打扰阅读
+  if (!nearBottom && curJid && lastRenderedJid === curJid && lastRenderedLastId && lastId && lastId !== lastRenderedLastId) {
+    const prevIdx = state.messages.findIndex((x) => String(x.id) === lastRenderedLastId);
+    const added = prevIdx >= 0 ? state.messages.length - 1 - prevIdx : 1;
+    state.scrollUnread = (Number(state.scrollUnread) || 0) + Math.max(1, added);
+  }
+  lastRenderedJid = curJid;
+  lastRenderedLastId = lastId;
   let html = '';
   let lastDate = '';
   let adShown = false;
@@ -1352,7 +1458,15 @@ function renderMessages() {
   if (htmlSig === state.msgSig) return; // 内容没变不重建 DOM（图片不重载、不闪烁）
   state.msgSig = htmlSig;
   box.innerHTML = finalHtml;
-  if (nearBottom) { box.scrollTop = box.scrollHeight; stickBottom = true; }
+  if (nearBottom) {
+    pinToBottom(box);
+    stickBottom = true;
+    state.scrollUnread = 0;
+    resetScrollBottomBtn();
+    requestAnimationFrame(updateScrollBottomBtn);
+  } else {
+    updateScrollBottomBtn();
+  }
 }
 
 // 置顶消息条
@@ -1433,6 +1547,8 @@ async function sendMessage(direct = false) {
     closePops();
     // 立即把刚发的消息补到界面（不等下一轮刷新），体感更快
     const nowTs = Date.now();
+    stickBottom = true;
+    state.scrollUnread = 0;
     state.messages.push({
       id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
       text: res.sent || text, translated: res.original || text, media: '', ts: nowTs, wa_ts: nowTs,

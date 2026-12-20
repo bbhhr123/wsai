@@ -28,7 +28,7 @@ const MATCHED = [{ title: 'Travel Bag with Detachable Shoulder Strap', sku: 'ZYX
 const SETTINGS = { moq_style: 30, moq_order: 300, agent_name: '高', agent_name_en: 'Gao' };
 
 // 1. 语法与静态资源
-add('语法检查 + 前端静态资源版本 v=27', () => {
+add('语法检查 + 前端静态资源版本 v≥27', () => {
   const files = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f));
   files.push(path.join('public', 'app.js'));
   for (const f of files) {
@@ -36,8 +36,9 @@ add('语法检查 + 前端静态资源版本 v=27', () => {
     assert(r.status === 0, `${f}: ${r.stderr || r.stdout}`);
   }
   const html = read('public/index.html');
-  assert(html.includes('/app.js?v=27') && html.includes('/style.css?v=27'), '静态资源版本未升到 v=27');
-  assert(!/\?v=26/.test(html), '仍有旧的 v=26 引用');
+  const vers = [...html.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
+  assert(vers.length >= 2 && vers.every((v) => v >= 27), '静态资源版本低于 v=27');
+  assert(/\/app\.js\?v=\d+/.test(html) && /\/style\.css\?v=\d+/.test(html), '缺少静态资源版本号');
 });
 
 // 2. 知识库 v7
