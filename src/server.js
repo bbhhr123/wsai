@@ -17,7 +17,7 @@ import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
-import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
+import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
