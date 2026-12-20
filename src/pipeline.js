@@ -123,22 +123,49 @@ export function migrateLidContacts() {
   return n;
 }
 
-/** 实时通讯录同步（contacts.upsert / contacts.update）：补昵称、补 LID→手机号映射 */
+/** 把手机通讯录里已保存的联系人同步标记到本地客户库（saved=1 + 「已加好友」标签），与 WhatsApp 网页端的「已添加联系人」状态保持一致 */
+function normalizeTags(raw) {
+  let s = String(raw || '').trim();
+  if (s.startsWith('[')) { try { const a = JSON.parse(s); if (Array.isArray(a)) s = a.join(','); } catch {} }
+  return [...new Set(s.split(/[,，]/).map((x) => x.trim()).filter(Boolean))];
+}
+function markAddressBookSaved(jid) {
+  try {
+    const c = db.getContact(jid);
+    if (!c) return false;
+    const patch = {};
+    if (!c.saved) patch.saved = 1;
+    const tags = normalizeTags(c.tags);
+    if (!tags.includes('已加好友')) { tags.push('已加好友'); patch.tags = tags.slice(0, 16).join(','); }
+    if (!Object.keys(patch).length) return false;
+    db.updateContact(jid, patch);
+    return true;
+  } catch { return false; }
+}
+
+/** 实时通讯录同步（contacts.upsert / contacts.update）：补昵称、补 LID→手机号映射；手机通讯录已保存的联系人同步标记 saved=1 */
 export function updateContactsFromSync(list = []) {
   if (!Array.isArray(list)) return;
-  let updated = 0;
+  let updated = 0, savedMarked = 0;
   for (const c of list) {
     if (!c) continue;
     const pn = pnJid(c.phoneNumber) || pnJid(c.id);
     const lid = lidUserOf(c.lid) || lidUserOf(c.id);
     const name = db.bestName(c.name, c.notify, c.verifiedName, c.username, c.pushName);
+    // Baileys 里只有「应用状态通讯录集合」推来的联系人记录才带 name/lid/phoneNumber；消息推送名 contacts.update 只有 notify/verifiedName，不能当成手机通讯录已保存
+    const fromAddressBook = !!(String(c.name || '').trim() || String(c.lid || '').trim() || String(c.phoneNumber || '').trim());
     if (lid && pn) learnLidPair(lid, pn);
-    if (!name || db.isNumericName(name)) continue;
-    if (pn && db.setNameIfPlaceholder(pn, name)) updated++;
-    if (lid && db.setNameIfPlaceholder(`${lid}@lid`, name)) updated++;
-    if (lid && db.setNameIfPlaceholder(`${lid}@hosted.lid`, name)) updated++;
+    const targets = new Set();
+    if (pn) targets.add(pn);
+    if (lid) { targets.add(`${lid}@lid`); targets.add(`${lid}@hosted.lid`); const mapped = lidLookup(lid); if (mapped) targets.add(mapped); }
+    if (name && !db.isNumericName(name)) {
+      for (const j of targets) if (db.setNameIfPlaceholder(j, name)) updated++;
+    }
+    if (fromAddressBook) {
+      for (const j of targets) if (markAddressBookSaved(j)) savedMarked++;
+    }
   }
-  if (updated) log(`[contacts] 通讯录同步补全 ${updated} 个客户昵称`);
+  if (updated || savedMarked) log(`[contacts] 通讯录同步：补全 ${updated} 个客户昵称，标记 ${savedMarked} 个手机通讯录已保存联系人`);
 }
 
 /** 按需补全单个客户昵称：先查 WhatsApp 用户名（USync），再向手机请求该会话的按需历史同步（带会话显示名） */

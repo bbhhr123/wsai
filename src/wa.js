@@ -17,6 +17,7 @@ const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 let sock = null;
 let starting = false;
 let reconnectTimer = null;
+let contactsResyncTimer = null;
 let sockGen = 0;        // socket 代数：重连/重置后旧 socket 的事件一律忽略，防串台
 let pairingBusy = false;
 const st = { state: 'idle', qr: '', pairingCode: '', phone: '', me: '', lastError: '', since: Date.now() };
@@ -119,18 +120,24 @@ export async function startWa() {
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
         // 连接后读取协议层保存的 LID→手机号映射，把匿名客户归并到真实号码（不阻塞连接）
         setTimeout(() => { if (alive()) resolveLidContacts(newSock).catch(() => {}); }, 2500);
-        // 重新同步一次「通讯录」应用状态集合：WhatsApp 会把手机通讯录里保存的联系人姓名推下来（就是网页版资料卡里的名字）
-        // 版本号已保存时只做一次轻量增量查询；不会修改手机端数据，失败也不影响其他功能
-        setTimeout(() => {
-          if (!alive() || typeof newSock.resyncAppState !== 'function') return;
+        // 重新同步「通讯录」应用状态集合：WhatsApp 会把手机通讯录里保存的联系人姓名推下来（网页版资料卡里的名字），
+        // 同步链路同时会把这些联系人标记为「已保存联系人」，手机已加的联系人不再反复提示添加。
+        // 版本号已保存后只拉增量；每 10 分钟低频增量同步一次，手机上刚加的联系人也能自动同步过来。
+        const syncContactsAppState = (verbose = false) => {
+          if (!alive() || st.state !== 'connected' || typeof newSock.resyncAppState !== 'function') return;
           newSock.resyncAppState(['critical_unblock_low'], false)
-            .then(() => console.log(new Date().toISOString(), '[wa] 通讯录应用状态已同步（补全已保存联系人昵称）'))
+            .then(() => { if (verbose) console.log(new Date().toISOString(), '[wa] 通讯录应用状态已同步（补全昵称 + 已保存联系人状态）'); })
             .catch((e) => console.warn('[wa] 通讯录应用状态同步失败:', e?.message || e));
-        }, 1200);
+        };
+        setTimeout(() => syncContactsAppState(true), 1200);
+        if (contactsResyncTimer) clearInterval(contactsResyncTimer);
+        contactsResyncTimer = setInterval(() => syncContactsAppState(false), Number(process.env.WA_CONTACTS_SYNC_MS || 10 * 60 * 1000));
+        if (contactsResyncTimer.unref) contactsResyncTimer.unref();
         // 低频率用 USync 给「名字还是数字」的客户补 WhatsApp 用户名/昵称（每批最多 25 个，温和限速）
         setTimeout(() => { if (alive()) enrichPlaceholderNames(newSock).catch(() => {}); }, 12000);
       }
       if (connection === 'close') {
+        if (contactsResyncTimer) { clearInterval(contactsResyncTimer); contactsResyncTimer = null; }
         const err = lastDisconnect?.error;
         const code = err?.output?.statusCode;
         st.lastError = String(err?.message || code || '');
