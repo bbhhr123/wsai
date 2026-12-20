@@ -10,6 +10,12 @@ const INDUSTRY_DIR = path.join(ROOT, 'data', 'kb', 'industry');
 let playbookCache = { mtime: 0, data: null };
 let industryCache = { key: '', mtime: 0, data: null };
 
+/** 网页端修改知识库后显式清空缓存，避免同一毫秒内连续保存导致旧缓存残留 */
+export function invalidatePlaybookCache() {
+  playbookCache = { mtime: 0, data: null };
+  industryCache = { key: '', mtime: 0, data: null };
+}
+
 function activeIndustryKey() {
   return String(process.env.WSAI_INDUSTRY || 'bags').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'bags';
 }
@@ -409,7 +415,11 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     for (const [hayRe, itemRe] of gRoutes) {
       if (!hayRe.test(hay)) continue;
       const line = gList.find((x) => itemRe.test(x));
-      if (line) { out.push(`- ${ind.name || '行业'}术语/知识：${line}`); break; }
+      if (line) out.push(`- ${ind.name || '行业'}术语/知识：${line}`);
+      // 网页端新增/维护的术语排在末尾，命中行业话题时优先补充最新一条，避免新增内容永远不生效
+      const latest = gList[gList.length - 1];
+      if (latest && latest !== line) out.push(`- ${ind.name || '行业'}术语/知识：${latest}`);
+      break;
     }
   }
   const tRoutes = [
@@ -431,7 +441,10 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     for (const [hayRe, itemRe] of tRoutes) {
       if (!hayRe.test(hay)) continue;
       const line = tList.find((x) => itemRe.test(x));
-      if (line) { out.push(`- ${ind.name || '行业'}对话技巧：${line}`); break; }
+      if (line) out.push(`- ${ind.name || '行业'}对话技巧：${line}`);
+      const latest = tList[tList.length - 1];
+      if (latest && latest !== line) out.push(`- ${ind.name || '行业'}对话技巧：${latest}`);
+      break;
     }
   }
   // 样品优先：客户提样品且没直接问 MOQ 时，剔除上下文里其他 MOQ/起订量表述，避免模型被带偏去说起订量

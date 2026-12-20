@@ -184,6 +184,28 @@ async function runScenarios(tag, width, height, mobile) {
   await waitFor(`!document.querySelector('#customersView').classList.contains('hidden') && document.querySelectorAll('#custBody tr').length > 0`, 8000);
   await sleep(500);
   await record('customers', '11-customers');
+  // 知识库管理：通用库 / 行业库 / 补充资料与提示词 / 编辑弹窗
+  await ev(`document.querySelector('#tabKb')?.click()`);
+  await waitFor(`!document.querySelector('#kbView').classList.contains('hidden') && document.querySelectorAll('#kbItems .kb-item').length > 0`, 10000);
+  await sleep(500);
+  await record('kb-general', '11b-kb-general');
+  await ev(`document.querySelector('#kbLibTabs [data-kblib="industry"]')?.click()`);
+  await waitFor(`!document.querySelector('#kbView').classList.contains('hidden') && document.querySelector('#kbCatTitle')?.textContent?.includes('箱包') && document.querySelectorAll('#kbItems .kb-item').length > 0`, 8000);
+  await sleep(400);
+  await record('kb-industry', '11c-kb-industry');
+  await ev(`document.querySelector('#kbLibTabs [data-kblib="notes"]')?.click()`);
+  await waitFor(`!document.querySelector('#kbNotesPane').classList.contains('hidden')`, 5000);
+  await sleep(400);
+  await record('kb-notes', '11d-kb-notes');
+  await ev(`document.querySelector('#kbLibTabs [data-kblib="general"]')?.click()`);
+  await waitFor(`document.querySelectorAll('#kbItems .kb-item').length > 0`, 8000);
+  await sleep(350);
+  await ev(`document.querySelector('#kbItems [data-kbedit]')?.click()`);
+  await waitFor(`!document.querySelector('#kbEditModal').classList.contains('hidden')`, 5000);
+  await sleep(350);
+  await record('kb-edit', '11e-kb-edit');
+  await ev(`document.querySelector('#kbEditCancel')?.click()`);
+  await sleep(300);
   // 设置
   await ev(`document.querySelector('#btnSettings')?.click()`);
   await waitFor(`!document.querySelector('#settingsModal').classList.contains('hidden')`, 5000);

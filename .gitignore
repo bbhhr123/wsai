@@ -9,3 +9,4 @@ data/wsai.db-*
 data/backups/
 .DS_Store
 Thumbs.db
+.kb-backups/

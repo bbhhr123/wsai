@@ -17,6 +17,7 @@ import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, se
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
+import { getKbManageData, mutateKb } from './kbmanage.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { getFx } from './fx.js';
@@ -664,6 +665,29 @@ app.get('/api/kb/stats', (c) => {
     kbNotesLen: String(s.kb_notes || '').length,
     playbook: salesPlaybookStats(),
   });
+});
+
+// ---------- 知识库分类管理（网页端独立选项卡：查看 + 增删改） ----------
+app.get('/api/kb/manage', (c) => {
+  try { return c.json(getKbManageData()); }
+  catch (e) { return c.json({ error: e.message || '知识库读取失败' }, 500); }
+});
+
+app.post('/api/kb/manage', async (c) => {
+  const clen = Number(c.req.header('content-length') || 0);
+  if (Number.isFinite(clen) && clen > 256 * 1024) return c.json({ error: '请求内容过大' }, 413);
+  let body = {};
+  try { body = await c.req.json(); } catch { return c.json({ error: '请求格式不正确' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式不正确' }, 400);
+  try {
+    const r = mutateKb({
+      library: body.library, section: body.section, action: body.action,
+      index: body.index, text: body.text, expectHash: body.expectHash,
+    });
+    return c.json(r);
+  } catch (e) {
+    return c.json({ error: e.message || '知识库保存失败' }, Number(e.status) || 400);
+  }
 });
 
 // ---------- 设置 ----------

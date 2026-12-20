@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=35">
+  <link rel="stylesheet" href="/style.css?v=36">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -44,6 +44,7 @@
         <button id="tabChats" class="side-tab active">聊天</button>
         <button id="tabCustomers" class="side-tab">客户</button>
         <button id="tabDocs" class="side-tab">工作台</button>
+        <button id="tabKb" class="side-tab">知识库</button>
       </div>
       <div class="search-row"><input id="searchInput" placeholder="搜索 编号 / 姓名 / 号码 / 国家 / 备注"></div>
       <div class="chips" id="chips">
@@ -199,6 +200,45 @@
       </div>
     </section>
 
+    <!-- 知识库管理：通用销售谈判库 / 行业技能库 分类展示与增删改 + 补充资料与提示词 -->
+    <section id="kbView" class="kb-view hidden">
+      <div class="kb-head">
+        <button id="btnKbBack" class="icon-btn mobile-back" title="返回聊天">←</button>
+        <b>知识库</b>
+        <div class="kb-lib-tabs" id="kbLibTabs">
+          <button data-kblib="general" class="chip active">通用销售库</button>
+          <button data-kblib="industry" class="chip">行业库</button>
+          <button data-kblib="notes" class="chip">补充资料与提示</button>
+        </div>
+        <button id="btnKbRefresh" class="btn sm" title="重新读取知识库最新内容">刷新</button>
+      </div>
+      <div id="kbStats" class="kb-stats muted kb-stats-bar">加载知识库状态…</div>
+      <div id="kbMain" class="kb-main">
+        <aside class="kb-cats" id="kbCats">
+          <div class="kb-cats-search"><input id="kbCatSearch" type="search" placeholder="搜索分类…" autocomplete="off"></div>
+          <select id="kbCatSelect" class="kb-cat-select" aria-label="选择知识库分类"></select>
+          <div id="kbCatsList" class="kb-cats-list"></div>
+        </aside>
+        <div class="kb-content" id="kbContentPane">
+          <div class="kb-toolbar">
+            <div class="kb-current"><b id="kbCatTitle">全部分类</b><span id="kbCatCount" class="muted"></span></div>
+            <input id="kbSearch" type="search" placeholder="筛选当前分类条目…">
+            <button id="btnKbAdd" class="btn primary sm">+ 新增条目</button>
+          </div>
+          <div id="kbItems" class="kb-items"></div>
+        </div>
+        <div id="kbNotesPane" class="kb-notes-pane hidden">
+          <div class="kb-tip">知识库提示：所有修改保存后立即生效，下一条 AI 回复与建议即按新知识执行。严禁把具体价格、报价区间、交期承诺、免费样品、定金条款写入知识库；报价与交期必须转人工确认。</div>
+          <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="7" maxlength="30000" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
+          <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="5" maxlength="8000" placeholder="例如：客户问具体价格时先收集款式、数量、目的地，再转人工报价。"></textarea></label>
+          <div class="kb-notes-foot">
+            <span id="kbNotesMsg" class="muted"></span>
+            <button id="btnSaveKbNotes" class="btn primary">保存补充资料与提示词</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <main id="chatPane" class="chat-pane">
       <div id="emptyChat" class="empty-chat">
         <div class="empty-logo">wsai</div>
@@ -336,14 +376,13 @@
         <p class="muted" style="font-size:12px;margin:-2px 0 0">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
 
         <div class="llm-box">
-          <div class="llm-title">知识库（官网产品目录 + FAQ + 你的补充资料）</div>
-          <div id="kbStats" class="kb-stats muted">加载中…</div>
-          <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="4" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
+          <div class="llm-title">AI 自动跟进</div>
           <div class="grid3">
             <label>AI 自动跟进<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
             <label>沉默多久后跟进（分钟）<input id="setFollowAfter" type="number" min="10" max="1440"></label>
             <label>最多自动跟进次数<input id="setFollowMax" type="number" min="1" max="10"></label>
           </div>
+          <p class="muted" style="font-size:12px;margin:0">知识库统计、补充资料与补充提示词已移至左侧「知识库」选项卡统一管理。</p>
         </div>
 
         <div class="llm-box">
@@ -364,7 +403,6 @@
           <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
           <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。点供应商的「测试」会先自动获取该品牌全部模型（并刷新下拉框），再实测对话连通性。主模型失败时自动切到上面选择的兜底备用模型（未选则不切换）。</p>
         </div>
-        <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="3"></textarea></label>
         <div class="modal-foot">
           <span id="setMsg" class="muted"></span>
           <button id="btnSaveSettings" class="btn primary">保存设置</button>
@@ -373,7 +411,24 @@
     </div>
   </div>
 
+  <!-- 知识库条目编辑弹窗 -->
+  <div id="kbEditModal" class="modal hidden">
+    <div class="modal-card kb-edit-card">
+      <div class="modal-head"><b id="kbEditTitle">编辑条目</b><button class="icon-btn modal-close" data-close="kbEditModal">✕</button></div>
+      <div class="modal-body">
+        <div id="kbEditMeta" class="muted sm"></div>
+        <label><span id="kbEditLabel">内容</span><textarea id="kbEditText" rows="8" maxlength="4000"></textarea></label>
+        <div id="kbEditHint" class="muted sm"></div>
+        <div class="modal-foot">
+          <span id="kbEditMsg" class="muted"></span>
+          <button id="kbEditCancel" class="btn">取消</button>
+          <button id="kbEditSave" class="btn primary">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=35"></script>
+  <script src="/app.js?v=36"></script>
 </body>
 </html>

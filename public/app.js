@@ -21,6 +21,7 @@ const state = {
   infoRenderSig: '',
   events: [],
   view: 'chats',
+  kb: { data: null, lib: 'general', sectionId: '', search: '', catQ: '', editing: null, busy: false, notesLoaded: false, loadSeq: 0 },
   customers: [],
   custFilter: 'all',
   custQ: '',
@@ -423,11 +424,14 @@ function setView(v, fromPop = false) {
   $('#tabChats').classList.toggle('active', v === 'chats');
   $('#tabCustomers').classList.toggle('active', v === 'customers');
   $('#tabDocs').classList.toggle('active', v === 'docs');
+  $('#tabKb').classList.toggle('active', v === 'kb');
   $('#customersView').classList.toggle('hidden', v !== 'customers');
   $('#docsView').classList.toggle('hidden', v !== 'docs');
-  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs');
+  $('#kbView').classList.toggle('hidden', v !== 'kb');
+  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs' || v === 'kb');
   document.body.classList.toggle('view-customers', v === 'customers');
   document.body.classList.toggle('view-docs', v === 'docs');
+  document.body.classList.toggle('view-kb', v === 'kb');
   if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
   if (v === 'customers') loadCustomers();
   if (v === 'docs') {
@@ -439,10 +443,294 @@ function setView(v, fromPop = false) {
       if (!state.fx) loadFx().catch(() => {});
     }
   }
+  if (v === 'kb') openKbView();
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
 $('#tabCustomers').addEventListener('click', () => setView('customers'));
 $('#tabDocs').addEventListener('click', () => setView('docs'));
+$('#tabKb').addEventListener('click', () => setView('kb'));
+$('#btnKbBack').addEventListener('click', () => setView('chats'));
+
+// ---------- 知识库管理选项卡（分类展示 + 增删改 + 补充资料与提示词） ----------
+function kbCurrentLib() {
+  const d = state.kb.data;
+  if (!d) return null;
+  return state.kb.lib === 'industry' ? d.industry : d.general;
+}
+function kbCurrentSection() {
+  const lib = kbCurrentLib();
+  if (!lib) return null;
+  return (lib.sections || []).find((s) => s.id === state.kb.sectionId) || null;
+}
+function kbLibButtons() {
+  document.querySelectorAll('#kbLibTabs [data-kblib]').forEach((b) => b.classList.toggle('active', b.dataset.kblib === state.kb.lib));
+}
+function renderKbCats() {
+  const lib = kbCurrentLib();
+  const listBox = $('#kbCatsList');
+  const sel = $('#kbCatSelect');
+  if (!lib) { if (listBox) listBox.innerHTML = ''; if (sel) sel.innerHTML = ''; return; }
+  const sections = lib.sections || [];
+  if (!sections.some((s) => s.id === state.kb.sectionId)) state.kb.sectionId = sections[0]?.id || '';
+  if (sel) {
+    sel.innerHTML = sections.map((s) => `<option value="${esc(s.id)}"${s.id === state.kb.sectionId ? ' selected' : ''}>${esc(s.label)}（${s.count}）</option>`).join('');
+    sel.value = state.kb.sectionId;
+  }
+  if (!listBox) return;
+  const q = String(state.kb.catQ || '').trim().toLowerCase();
+  const filtered = sections.filter((s) => !q || `${s.label} ${s.id}`.toLowerCase().includes(q));
+  listBox.innerHTML = `<div class="kb-cats-head"><span>${esc(lib.name)}</span><i>${filtered.length} / ${sections.length} 个分类</i></div>` + (filtered.length
+    ? filtered.map((s) => (
+      `<button class="kb-cat${s.id === state.kb.sectionId ? ' active' : ''}" data-kbsec="${esc(s.id)}" title="${esc(s.label)}"><span>${esc(s.label)}</span><i>${s.count}</i></button>`
+    )).join('')
+    : '<div class="kb-cats-empty">没有匹配的分类</div>');
+}
+function renderKbItems() {
+  const sec = kbCurrentSection();
+  const wrap = $('#kbItems');
+  if (!sec) {
+    $('#kbCatTitle').textContent = '未选择分类';
+    $('#kbCatCount').textContent = '';
+    $('#btnKbAdd').disabled = true;
+    wrap.innerHTML = '<div class="kb-empty">暂无分类，请点击刷新重新读取知识库。</div>';
+    return;
+  }
+  const q = String(state.kb.search || '').trim().toLowerCase();
+  const list = (sec.items || []).filter((it) => !q || `${it.text || ''} ${it.meta || ''}`.toLowerCase().includes(q));
+  $('#kbCatTitle').textContent = sec.label;
+  $('#kbCatCount').textContent = `${list.length} / ${sec.count} 条`;
+  $('#btnKbAdd').disabled = false;
+  const addHint = sec.id === 'negotiation_dialogues_v8' ? '（JSON 对象）' : (sec.id === 'review_rules' ? '（规则正文）' : '');
+  $('#btnKbAdd').textContent = `+ 新增${addHint}`;
+  if (!list.length) {
+    wrap.innerHTML = `<div class="kb-empty">${q ? '当前分类没有匹配的条目' : '当前分类还没有条目，点右上角新增'}</div>`;
+    return;
+  }
+  wrap.innerHTML = list.map((it) => {
+    const tag = it.format === 'json' ? '<span class="mini-tag">JSON</span>' : (it.format === 'rule' ? '<span class="mini-tag kb-tag-rule">复盘规则</span>' : '');
+    return `<div class="kb-item" data-kbi="${it.i}">
+      <div class="kb-item-head">
+        <span class="kb-num">#${it.i + 1}</span>${tag}${it.meta ? `<span class="kb-meta">${esc(it.meta)}</span>` : ''}
+        <div class="kb-item-ops">
+          <button class="btn sm" data-kbedit="${it.i}">编辑</button>
+          <button class="btn sm kb-del" data-kbdel="${it.i}">删除</button>
+        </div>
+      </div>
+      <div class="kb-item-text">${esc(it.text || '')}</div>
+    </div>`;
+  }).join('');
+}
+function renderKbView() {
+  const lib = state.kb.lib;
+  const notesMode = lib === 'notes';
+  kbLibButtons();
+  $('#kbCats').classList.toggle('hidden', notesMode);
+  $('#kbContentPane').classList.toggle('hidden', notesMode);
+  $('#kbNotesPane').classList.toggle('hidden', !notesMode);
+  if (notesMode) return;
+  renderKbCats();
+  renderKbItems();
+}
+async function loadKbManage(showToast = false) {
+  const seq = ++state.kb.loadSeq;
+  const wrap = $('#kbItems');
+  if (!state.kb.data && wrap) wrap.innerHTML = '<div class="kb-empty">加载知识库…</div>';
+  try {
+    const d = await api('/api/kb/manage');
+    if (seq !== state.kb.loadSeq) return;
+    if (!d || !d.general || !d.industry) throw new Error('知识库数据格式异常');
+    state.kb.data = d;
+    renderKbView();
+    refreshKbStats();
+    if (showToast) toast('知识库已刷新');
+  } catch (e) {
+    if (seq !== state.kb.loadSeq) return;
+    if (wrap) wrap.innerHTML = `<div class="kb-empty">知识库加载失败：${esc(e.message)}</div>`;
+    toast('知识库加载失败：' + e.message);
+  }
+}
+async function loadKbNotes(force = false) {
+  if (state.kb.notesLoaded && !force) return;
+  const msg = $('#kbNotesMsg');
+  try {
+    const r = await api('/api/settings');
+    state.settings = r.settings || state.settings;
+    const s = r.settings || {};
+    $('#setKbNotes').value = s.kb_notes || '';
+    $('#setExtra').value = s.extra_prompt || '';
+    state.kb.notesLoaded = true;
+    if (msg) msg.textContent = '已加载最新内容';
+  } catch (e) {
+    if (msg) msg.textContent = '读取失败：' + e.message;
+  }
+}
+function openKbView() {
+  renderKbView();
+  loadKbManage();
+  loadKbNotes();
+}
+function openKbEditor(action, index) {
+  const lib = state.kb.lib;
+  if (lib !== 'general' && lib !== 'industry') return;
+  const sec = kbCurrentSection();
+  if (!sec) { toast('请先选择分类'); return; }
+  let item = null;
+  let fmt = sec.id === 'negotiation_dialogues_v8' ? 'json' : 'text';
+  if (action === 'update') {
+    item = (sec.items || []).find((x) => x.i === Number(index));
+    if (!item) { toast('条目不存在，请刷新后重试'); return; }
+    fmt = item.format || 'text';
+  }
+  state.kb.editing = { library: lib, section: sec.id, action, index: action === 'update' ? Number(index) : undefined, expectHash: action === 'update' ? (item?.hash || '') : '' };
+  $('#kbEditTitle').textContent = action === 'add' ? `新增 · ${sec.label}` : `编辑 · ${sec.label}`;
+  $('#kbEditMeta').textContent = action === 'update' && item && item.meta ? `来源信息：${item.meta}` : '';
+  $('#kbEditMsg').textContent = '';
+  const ta = $('#kbEditText');
+  if (fmt === 'json') {
+    $('#kbEditLabel').textContent = 'JSON 对象内容';
+    $('#kbEditHint').textContent = '此分类每条是一个 JSON 对象，请保持合法 JSON（例如 scene / customer / reply 三个字段）。';
+    ta.value = action === 'add' ? JSON.stringify({ scene: '', customer: '', reply: '' }, null, 2) : (item?.text || '');
+    ta.rows = 12;
+  } else if (fmt === 'rule') {
+    $('#kbEditLabel').textContent = '复盘规则正文';
+    $('#kbEditHint').textContent = '只修改规则正文；原有来源、时间、复盘人等信息会自动保留。';
+    ta.value = action === 'add' ? '' : (item?.text || '');
+    ta.rows = 8;
+  } else {
+    $('#kbEditLabel').textContent = '条目内容';
+    $('#kbEditHint').textContent = '修改保存后立即生效，下一条 AI 回复/建议即按新内容执行。';
+    ta.value = action === 'add' ? '' : (item?.text || '');
+    ta.rows = 8;
+  }
+  showModal('kbEditModal');
+  setTimeout(() => { try { ta.focus(); } catch {} }, 30);
+}
+async function saveKbEditor() {
+  const ed = state.kb.editing;
+  if (!ed || state.kb.busy) return;
+  const ta = $('#kbEditText');
+  const text = String(ta.value || '').trim();
+  const msg = $('#kbEditMsg');
+  if (!text) { msg.textContent = '内容不能为空'; ta.focus(); return; }
+  if (text.length > 4000) { msg.textContent = `内容过长（最多 4000 字，当前 ${text.length} 字）`; return; }
+  if (ed.section === 'negotiation_dialogues_v8') {
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('必须是 JSON 对象');
+    } catch (e) { msg.textContent = `JSON 格式不正确：${e.message}`; return; }
+  }
+  const btn = $('#kbEditSave');
+  state.kb.busy = true; btn.disabled = true;
+  const oldTxt = btn.textContent; btn.textContent = '保存中…';
+  try {
+    const payload = { library: ed.library, section: ed.section, action: ed.action, text };
+    if (ed.action === 'update') { payload.index = ed.index; if (ed.expectHash) payload.expectHash = ed.expectHash; }
+    const r = await api('/api/kb/manage', { method: 'POST', body: payload });
+    state.kb.editing = null;
+    $('#kbEditModal').classList.add('hidden');
+    state.kb.sectionId = ed.section;
+    await loadKbManage();
+    toast(`${ed.action === 'add' ? '已新增条目' : '已保存修改'}，知识库更新于 ${r?.updatedAt || ''}，下一条回复生效`);
+  } catch (e) {
+    msg.textContent = e.message || '保存失败';
+  } finally {
+    state.kb.busy = false; btn.disabled = false; btn.textContent = oldTxt;
+  }
+}
+async function deleteKbItem(index) {
+  if (state.kb.busy) return;
+  const sec = kbCurrentSection();
+  if (!sec) return;
+  const item = (sec.items || []).find((x) => x.i === Number(index));
+  if (!item) { toast('条目不存在，请刷新后重试'); return; }
+  const preview = String(item.text || '').replace(/\s+/g, ' ').slice(0, 80);
+  if (!window.confirm(`确定删除这条知识吗？\n\n${preview}${(item.text || '').length > 80 ? '…' : ''}`)) return;
+  state.kb.busy = true;
+  try {
+    const r = await api('/api/kb/manage', { method: 'POST', body: { library: state.kb.lib, section: sec.id, action: 'delete', index: Number(index), expectHash: item.hash || '' } });
+    await loadKbManage();
+    toast(`已删除，知识库更新于 ${r?.updatedAt || ''}`);
+  } catch (e) { toast('删除失败：' + e.message); }
+  finally { state.kb.busy = false; }
+}
+$('#kbLibTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-kblib]');
+  if (!b) return;
+  const lib = b.dataset.kblib;
+  if (lib === state.kb.lib) return;
+  state.kb.lib = lib;
+  state.kb.sectionId = '';
+  state.kb.search = '';
+  state.kb.catQ = '';
+  clearTimeout(kbSearchTimer);
+  const inp = $('#kbSearch'); if (inp) inp.value = '';
+  const catInp = $('#kbCatSearch'); if (catInp) catInp.value = '';
+  if (lib === 'notes') loadKbNotes();
+  renderKbView();
+});
+$('#kbCats').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-kbsec]');
+  if (!b) return;
+  state.kb.sectionId = b.dataset.kbsec;
+  state.kb.search = '';
+  clearTimeout(kbSearchTimer);
+  const inp = $('#kbSearch'); if (inp) inp.value = '';
+  renderKbView();
+});
+$('#kbCatSearch').addEventListener('input', (e) => {
+  state.kb.catQ = e.target.value || '';
+  renderKbCats();
+});
+$('#kbCatSelect').addEventListener('change', (e) => {
+  const id = e.target.value;
+  if (!id) return;
+  state.kb.sectionId = id;
+  state.kb.search = '';
+  clearTimeout(kbSearchTimer);
+  const inp = $('#kbSearch'); if (inp) inp.value = '';
+  renderKbView();
+});
+let kbSearchTimer = null;
+$('#kbSearch').addEventListener('input', (e) => {
+  state.kb.search = e.target.value || '';
+  clearTimeout(kbSearchTimer);
+  kbSearchTimer = setTimeout(renderKbItems, 80);
+});
+$('#btnKbAdd').addEventListener('click', () => openKbEditor('add'));
+$('#kbItems').addEventListener('click', (e) => {
+  const editBtn = e.target.closest('[data-kbedit]');
+  if (editBtn) { openKbEditor('update', editBtn.dataset.kbedit); return; }
+  const delBtn = e.target.closest('[data-kbdel]');
+  if (delBtn) deleteKbItem(delBtn.dataset.kbdel);
+});
+$('#kbEditSave').addEventListener('click', saveKbEditor);
+$('#kbEditCancel').addEventListener('click', () => { state.kb.editing = null; hideModal('kbEditModal'); });
+$('#btnKbRefresh').addEventListener('click', async () => {
+  state.kb.notesLoaded = false;
+  await loadKbManage(true);
+  if (state.kb.lib === 'notes') await loadKbNotes(true);
+});
+$('#btnSaveKbNotes').addEventListener('click', async () => {
+  const btn = $('#btnSaveKbNotes');
+  if (btn.disabled) return;
+  const notes = String($('#setKbNotes').value || '').trim();
+  const extra = String($('#setExtra').value || '').trim();
+  if (notes.length > 30000) { $('#kbNotesMsg').textContent = '补充知识库资料最多 30000 字'; return; }
+  if (extra.length > 8000) { $('#kbNotesMsg').textContent = '补充提示词最多 8000 字'; return; }
+  const oldTxt = btn.textContent;
+  btn.disabled = true; btn.textContent = '保存中…';
+  $('#kbNotesMsg').textContent = '';
+  try {
+    const res = await api('/api/settings', { method: 'POST', body: { kb_notes: notes, extra_prompt: extra } });
+    state.settings = { ...state.settings, ...res.settings };
+    state.kb.notesLoaded = true;
+    $('#kbNotesMsg').textContent = '已保存，下一条 AI 回复生效';
+    toast('补充资料与提示词已保存');
+    refreshKbStats();
+  } catch (e) { $('#kbNotesMsg').textContent = e.message || '保存失败'; }
+  finally { btn.disabled = false; btn.textContent = oldTxt; }
+});
+$('#kbEditModal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) { state.kb.editing = null; hideModal('kbEditModal'); } });
 
 function renderCustomers() {
   const q = (state.custQ || '').toLowerCase();
@@ -2690,14 +2978,11 @@ async function openSettings() {
   $('#setPayment').value = co.payment || '';
   $('#setShipping').value = co.shipping || '';
   $('#setSamplePolicy').value = s.sample_policy || '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。';
-  $('#setExtra').value = s.extra_prompt || '';
-  $('#setKbNotes').value = s.kb_notes || '';
   $('#setFollowEnabled').value = String(s.ai_followup_enabled ?? '1') === '1' ? '1' : '0';
   $('#setFollowAfter').value = s.ai_followup_after_min || 45;
   $('#setFollowMax').value = s.ai_max_followups || 3;
   $('#setMsg').textContent = '';
   showModal('settingsModal');
-  refreshKbStats();
   await loadLlmCatalog();
   renderSettingsModels();
 }
@@ -2716,7 +3001,9 @@ async function refreshKbStats() {
     const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
     const ind = pb.industry || {};
     const indText = ind.name ? ` · 行业技能库 ${ind.name}${ind.version ? '（' + ind.version + '）' : ''} · 行业复盘规则 ${ind.reviewRules || 0} 条` : '';
-    kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
+    const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
+    const shortText = `通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）`;
+    kbEl.innerHTML = `<span class="kb-stat-full">${esc(fullText)}</span><span class="kb-stat-short">${esc(shortText)}</span>`;
   } catch { kbEl.textContent = '知识库状态读取失败'; }
 }
 
@@ -2745,8 +3032,7 @@ $('#btnSaveSettings').addEventListener('click', async () => {
   const moqStyle = $('#setMoqStyle').value;
   const moqOrder = $('#setMoqOrder').value;
   const body = {
-    moq: moqStyle, moq_style: moqStyle, moq_order: moqOrder, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
-    kb_notes: $('#setKbNotes').value.trim(),
+    moq: moqStyle, moq_style: moqStyle, moq_order: moqOrder, a_min_score: $('#setAMin').value, company,
     sample_policy: $('#setSamplePolicy').value.trim(),
     ai_followup_enabled: $('#setFollowEnabled').value,
     ai_followup_after_min: $('#setFollowAfter').value,
