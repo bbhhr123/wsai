@@ -64,6 +64,89 @@ const T = {
     zh: '好呀 — 为了给你发对款式，你先告诉我需要哪类包、大概要多少个？',
   },
 };
+const QUOTE_T = {
+  quote_need_style: {
+    en: "Sure — which style are you interested in? You can send me a picture or a link, or tell me what type of bags you need and I'll recommend a few suitable styles first.",
+    es: 'Claro — ¿qué estilo le interesa? Puede enviarme una foto o un enlace, o decirme qué tipo de bolsos necesita y le recomiendo primero algunos modelos adecuados.',
+    fr: "Bien sûr — quel style vous intéresse ? Envoyez-moi une photo ou un lien, ou dites-moi quel type de sacs il vous faut et je vous recommande d'abord quelques modèles adaptés.",
+    ar: 'بالتأكيد — ما النوع الذي يهمك؟ أرسل لي صورة أو رابطاً، أو أخبرني بنوع الحقائب المطلوبة وسأرشح لك أولاً بضعة موديلات مناسبة.',
+    ru: 'Конечно — какой стиль вас интересует? Пришлите фото или ссылку либо скажите, какие сумки нужны, и я сначала подберу несколько подходящих моделей.',
+    pt: 'Claro — qual estilo você procura? Pode me enviar uma foto ou link, ou dizer que tipo de bolsas precisa que eu indico primeiro alguns modelos adequados.',
+    de: 'Klar — welchen Stil suchen Sie? Schicken Sie mir ein Foto oder einen Link, oder sagen Sie mir, welche Taschenart Sie brauchen, dann empfehle ich Ihnen zuerst ein paar passende Modelle.',
+    it: 'Certo — quale stile ti interessa? Mandami una foto o un link, oppure dimmi che tipo di borse cerchi e ti consiglio prima alcuni modelli adatti.',
+    tr: 'Tabii — hangi modeli arıyorsunuz? Bana bir fotoğraf veya link gönderin ya da ne tür çanta istediğinizi söyleyin, önce birkaç uygun model önereyim.',
+    id: 'Tentu — model mana yang Anda minati? Kirim foto atau link, atau sebutkan jenis tas yang dicari, nanti saya rekomendasikan beberapa model yang sesuai dulu.',
+    vi: 'Chắc chắn — bạn đang quan tâm mẫu nào? Gửi ảnh hoặc link, hoặc cho tôi biết loại túi cần tìm, tôi sẽ gợi ý vài mẫu phù hợp trước.',
+    th: 'ได้เลย — คุณสนใจรุ่นไหน? ส่งรูปหรือลิงก์มาได้ หรือบอกว่าต้องการกระเป๋าประเภทไหน เดี๋ยวผมแนะนำรุ่นที่เหมาะให้ก่อน',
+    zh: '好呀 — 先确认一下你要的款式：可以发款式图片或链接给我，或者告诉我用途和类型，我先推荐几款合适的包给你。',
+    default: "Sure — which style are you interested in? You can send me a picture or a link, or tell me what type of bags you need and I'll recommend a few suitable styles first.",
+  },
+  quote_ask: {
+    en: 'Sure — to prepare the quotation, could you tell me the order quantity, your shipping address and postal code? Best to send all three.',
+    es: 'Claro — para preparar la cotización, ¿podría indicarme la cantidad del pedido, su dirección de envío y el código postal? Mejor si me envía los tres datos.',
+    fr: "Bien sûr — pour préparer le devis, pourriez-vous m'indiquer la quantité commandée, votre adresse de livraison et le code postal ? Le mieux est de m'envoyer les trois.",
+    ar: 'بالتأكيد — لإعداد عرض السعر، هل يمكنك إخباري بكمية الطلب وعنوان الشحن والرمز البريدي؟ يُفضل إرسال الثلاثة.',
+    ru: 'Конечно — чтобы подготовить предложение, подскажите, пожалуйста, количество в заказе, адрес доставки и почтовый индекс? Лучше пришлите все три пункта.',
+    pt: 'Claro — para preparar a cotação, poderia me informar a quantidade do pedido, o endereço de entrega e o CEP/código postal? Melhor enviar os três.',
+    de: 'Klar — damit ich das Angebot vorbereiten kann, nennen Sie mir bitte die Bestellmenge, Ihre Lieferadresse und Ihre Postleitzahl? Am besten alle drei.',
+    it: "Certo — per preparare il preventivo, potresti indicarmi la quantità dell'ordine, l'indirizzo di spedizione e il codice postale? Meglio inviarmi tutti e tre.",
+    tr: 'Tabii — teklifi hazırlayabilmem için sipariş adedini, teslimat adresinizi ve posta kodunuzu paylaşır mısınız? Üçünü de göndermeniz en iyisi.',
+    id: 'Tentu — untuk menyiapkan penawaran, bisakah Anda memberi tahu jumlah pesanan, alamat pengiriman, dan kode pos? Sebaiknya kirim ketiganya.',
+    vi: 'Chắc chắn — để chuẩn bị báo giá, bạn cho tôi biết số lượng đặt hàng, địa chỉ giao hàng và mã bưu chính nhé? Tốt nhất gửi cả ba.',
+    th: 'ได้เลย — เพื่อทำใบเสนอราคา รบกวนแจ้งจำนวนสั่งซื้อ ที่อยู่จัดส่ง และรหัสไปรษณีย์ด้วยครับ ส่งมาทั้งสามอย่างเลยจะดีที่สุด',
+    zh: '好的 — 为了给你制作报价单，请把订购数量、邮寄地址和邮编发我一下（最好都提供）。',
+    default: 'Sure — to prepare the quotation, could you tell me the order quantity, your shipping address and postal code? Best to send all three.',
+  },
+  quote_qty_only: {
+    en: "I only have the order quantity so far and no real shipping address yet, so I can't estimate the freight. I can give you a rough ex-factory unit price first, but the final price may vary with shipping. Please wait a moment — I'll prepare the quotation for you.",
+    es: 'Por ahora solo tengo la cantidad del pedido y aún no tengo una dirección real, así que no puedo estimar el flete. Puedo darle primero un precio unitario aproximado de fábrica, pero el precio final puede variar según el envío. Espere un momento, por favor — le preparo la cotización.',
+    fr: "Pour l'instant, je n'ai que la quantité commandée et pas encore d'adresse réelle, donc je ne peux pas estimer le fret. Je peux d'abord vous donner un prix unitaire indicatif départ usine, mais le prix final peut varier selon le transport. Patientez un instant — je vous prépare le devis.",
+    ar: 'لدي حتى الآن كمية الطلب فقط ولا يوجد عنوان حقيقي بعد، لذلك لا يمكنني تقدير تكلفة الشحن. يمكنني أولاً إعطاؤك سعر وحدة تقريبي من المصنع، لكن السعر النهائي قد يتغير حسب الشحن. من فضلك انتظر قليلاً — سأعد لك عرض السعر.',
+    ru: 'Пока у меня есть только количество заказа и нет реального адреса, поэтому я не могу рассчитать доставку. Могу сначала дать примерную цену за единицу с завода, но итоговая цена может измениться в зависимости от доставки. Подождите немного — я подготовлю для вас предложение.',
+    pt: 'Por enquanto só tenho a quantidade do pedido e ainda não tenho um endereço real, então não consigo estimar o frete. Posso dar primeiro um preço unitário aproximado de fábrica, mas o preço final pode variar conforme o transporte. Aguarde um momento — vou preparar a cotação para você.',
+    de: 'Bisher habe ich nur die Bestellmenge und noch keine echte Adresse, daher kann ich die Fracht nicht schätzen. Ich kann Ihnen zunächst einen ungefähren Ab-Werk-Stückpreis nennen, der Endpreis kann je nach Versand variieren. Bitte warten Sie kurz — ich bereite Ihnen das Angebot vor.',
+    it: "Per ora ho solo la quantità dell'ordine e non ancora un indirizzo reale, quindi non posso stimare il trasporto. Posso darti prima un prezzo unitario indicativo franco fabbrica, ma il prezzo finale può variare in base alla spedizione. Attendi un momento — ti preparo il preventivo.",
+    tr: 'Şu an sadece sipariş adedi var, henüz gerçek bir adres yok; bu yüzden nakliye masrafını tahmin edemiyorum. Önce yaklaşık fabrika çıkışı birim fiyatı verebilirim, ancak nihai fiyat nakliyeye göre değişebilir. Lütfen biraz bekleyin — sizin için teklifi hazırlayacağım.',
+    id: 'Saat ini saya baru punya jumlah pesanan dan belum ada alamat asli, jadi saya belum bisa memperkirakan ongkos kirim. Saya bisa beri perkiraan harga satuan ex-pabrik dulu, tetapi harga akhir bisa berubah sesuai pengiriman. Mohon tunggu sebentar — saya siapkan penawarannya.',
+    vi: 'Hiện tôi mới có số lượng đặt hàng và chưa có địa chỉ thật, nên chưa thể ước tính phí vận chuyển. Tôi có thể báo trước giá xuất xưởng tham khảo, nhưng giá cuối có thể thay đổi theo vận chuyển. Bạn chờ một chút — tôi sẽ chuẩn bị báo giá cho bạn.',
+    th: 'ตอนนี้ผมมีแค่จำนวนสั่งซื้อและยังไม่มีที่อยู่จริง จึงยังประเมินค่าขนส่งไม่ได้ครับ ผมขอบอกราคาโรงงานต่อหน่วยคร่าว ๆ ก่อนได้ แต่ราคาสุดท้ายอาจเปลี่ยนตามการขนส่ง รอสักครู่นะครับ เดี๋ยวผมทำใบเสนอราคาให้',
+    zh: '目前只有订购数量，还没有真实地址，无法估算运费；我可以先给你一个大概的出厂参考单价（不含运费，最终价格会随数量、材质和运输浮动）。请稍等一下，我给你制作报价单。',
+    default: "I only have the order quantity so far and no real shipping address yet, so I can't estimate the freight. I can give you a rough ex-factory unit price first, but the final price may vary with shipping. Please wait a moment — I'll prepare the quotation for you.",
+  },
+  quote_need_zip: {
+    en: 'Got the quantity and address — could you also send me the postal code? Then I can estimate the shipping and prepare the quotation for you.',
+    es: 'Ya tengo la cantidad y la dirección — ¿me envía también el código postal? Así puedo estimar el envío y prepararle la cotización.',
+    fr: "J'ai bien reçu la quantité et l'adresse — pourriez-vous aussi m'envoyer le code postal ? Je pourrai alors estimer le transport et préparer le devis.",
+    ar: 'وصلتني الكمية والعنوان — هل يمكنك إرسال الرمز البريدي أيضاً؟ حتى أتمكن من تقدير الشحن وإعداد عرض السعر.',
+    ru: 'Количество и адрес получил — пришлите, пожалуйста, ещё почтовый индекс, чтобы я мог рассчитать доставку и подготовить предложение.',
+    pt: 'Recebi a quantidade e o endereço — poderia enviar também o CEP/código postal? Assim consigo estimar o frete e preparar a cotação.',
+    de: 'Menge und Adresse sind da — schicken Sie mir bitte noch die Postleitzahl, dann kann ich den Versand schätzen und das Angebot vorbereiten.',
+    it: 'Ho ricevuto quantità e indirizzo — potresti inviarmi anche il codice postale? Così posso stimare la spedizione e preparare il preventivo.',
+    tr: 'Adet ve adres tamam — posta kodunu da gönderir misiniz? Böylece nakliyeyi tahmin edip teklifi hazırlayabilirim.',
+    id: 'Jumlah dan alamat sudah saya terima — bisakah Anda kirimkan kode pos juga? Nanti saya bisa memperkirakan ongkos kirim dan menyiapkan penawaran.',
+    vi: 'Đã nhận số lượng và địa chỉ — bạn gửi thêm mã bưu chính giúp tôi nhé? Có mã bưu chính tôi mới ước tính được phí vận chuyển và làm báo giá.',
+    th: 'ได้จำนวนกับที่อยู่แล้วครับ — รบกวนส่งรหัสไปรษณีย์มาเพิ่มด้วย จะได้ประเมินค่าขนส่งและทำใบเสนอราคาให้ครับ',
+    zh: '数量和地址收到了 — 再发我一下邮编好吗？有了邮编才能估算运费并给你制作报价单。',
+    default: 'Got the quantity and address — could you also send me the postal code? Then I can estimate the shipping and prepare the quotation for you.',
+  },
+  quote_ready: {
+    en: "Okay, please wait a moment — I'll prepare the quotation for you.",
+    es: 'De acuerdo, espere un momento — le preparo la cotización.',
+    fr: "D'accord, patientez un instant — je vous prépare le devis.",
+    ar: 'حسناً، انتظر قليلاً من فضلك — سأعد لك عرض السعر.',
+    ru: 'Хорошо, подождите немного — я подготовлю для вас предложение.',
+    pt: 'Certo, aguarde um momento — vou preparar a cotação para você.',
+    de: 'Alles klar, warten Sie bitte kurz — ich bereite Ihnen das Angebot vor.',
+    it: 'Va bene, attendi un momento — ti preparo il preventivo.',
+    tr: 'Tamam, lütfen biraz bekleyin — sizin için teklifi hazırlıyorum.',
+    id: 'Baik, mohon tunggu sebentar — saya siapkan penawarannya untuk Anda.',
+    vi: 'Được, bạn chờ một chút — tôi chuẩn bị báo giá cho bạn.',
+    th: 'ได้ครับ รอสักครู่นะครับ เดี๋ยวผมทำใบเสนอราคาให้',
+    zh: '好的稍等，我给你制作报价单。',
+    default: "Okay, please wait a moment — I'll prepare the quotation for you.",
+  },
+};
+Object.assign(T, QUOTE_T);
 function pickT(key, lang) {
   const l = String(lang || 'en').toLowerCase();
   return T[key][l] || T[key][l.slice(0, 2)] || T[key].default;
@@ -102,6 +185,8 @@ export function normalizeSlots(raw, prev = {}) {
     custom: s.custom === true ? true : s.custom === false ? false : null,
     timeline: normTimeline(s.timeline),
     business: s.business === true ? true : s.business === false ? false : null,
+    address: String((raw && raw.address) || prev.address || '').trim().slice(0, 200),
+    zip: String((raw && raw.zip) || prev.zip || '').trim().slice(0, 20),
     notes: String(s.notes || '').slice(0, 300),
   };
   return out;
@@ -220,6 +305,74 @@ function stripSampleSentences(text) {
   return kept.join(' ').replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+// —— 报价纪律：先确认款式，再问清订购数量 + 真实邮寄地址 + 邮编 ——
+const QUOTE_ASK_RE = /(?:\bhow\s+much\b|\bwhat(?:'s|\s+is)\s+(?:the\s+)?(?:price|cost|rate)\b|\bprice\s+(?:for|of|list)\b|\bunit\s+price\b|\bbest\s+price\b|\bquot(?:e|ation)\b|\bplease\s+quote\b|\bfob\b|\bcif\b|\bex[-\s]?works?\b|\bcost\s+(?:for|of)\b|报价|价格多少|什么价|多少钱|单价|出厂价|运费多少|怎么卖|怎么收费)/i;
+const RECOMMEND_ASK_RE = /\b(?:recommend|suggest|propose|advice|advise)\b|\bwhat\s+(?:do\s+you|would\s+you)\s+(?:recommend|suggest)\b|\bwhich\s+(?:one|style|model)s?\s+do\s+you\s+(?:recommend|suggest)\b|推荐|帮我选|你选|选哪款|哪款好|适合/i;
+const ADDRESS_TEXT_RE = /\b(?:street|st\.?|road|rd\.?|avenue|ave\.?|blvd|boulevard|building|bldg|house|apartment|apt|suite|floor|block|sector|ship\s*to|deliver\s*to)\b[^\n]{0,60}\d|\d[^\n]{0,60}\b(?:street|road|avenue|blvd|building|house|apt|suite|sector|block)\b|(?:地址|街道|路|号|小区|大厦|楼|室|收件)[^\n]{0,50}\d/i;
+const ZIP_TEXT_RE = /(?:\b(?:zip|postal|post)\s*(?:code)?\s*[:#]?\s*[A-Z0-9][A-Z0-9 -]{2,9}\b)|(?:邮编|邮政编码)\s*[:：]?\s*[0-9A-Za-z-]{3,10}/i;
+function isQuoteRequest(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (!QUOTE_ASK_RE.test(s)) return false;
+  // 只说“太贵/便宜点/比价”不是询价，交给异议处理；只有当轮在问价格/报价才走报价流程
+  if (/(?:too\s+expensive|expensive|cheaper|discount|competitor|太贵|便宜点|优惠点|比价|同行)/i.test(s)
+    && !/(?:how\s+much|quot(?:e|ation)|unit\s+price|price\s+(?:list|for|of)|best\s+price|FOB|CIF|报价|多少钱|价格多少|单价|出厂价|运费多少|怎么卖)/i.test(s)) return false;
+  return true;
+}
+function styleConfirmedFromHistory(history, matched) {
+  const hist = Array.isArray(history) ? history : [];
+  for (const m of hist) {
+    if (!m || m.dir !== 'in') continue;
+    const t = String(m.text || '');
+    // 客户发来款式图片/视频/文件，或发来款式链接
+    if (m.type === 'image' || m.type === 'video' || m.type === 'document') return true;
+    if (m.media && ['image', 'video', 'document'].includes(String(m.type || ''))) return true;
+    if (/^\[?(?:image|photo|picture|图片|照片|款式图)/i.test(t)) return true;
+    if (/https?:\/\/\S+/i.test(t)) return true;
+  }
+  // 客户让我们推荐，且我们随后已经推荐了几款对应类型的包（发出产品链接/产品图/含匹配产品名称的文字）
+  let recIdx = -1;
+  hist.forEach((m, i) => { if (m && m.dir === 'in' && RECOMMEND_ASK_RE.test(String(m.text || ''))) recIdx = i; });
+  if (recIdx < 0) return false;
+  const titles = (matched || []).map((p) => String(p.title || '').trim()).filter((x) => x.length >= 3);
+  return hist.slice(recIdx + 1).some((m) => {
+    if (!m || m.dir !== 'out') return false;
+    const t = String(m.text || '');
+    if (/orientcarry\.com\/[a-z]{2,5}\/(?:p|c)\//i.test(t)) return true;
+    if (titles.some((x) => t.toLowerCase().includes(x.toLowerCase()))) return true;
+    if (m.type === 'image' && t.trim().length > 0) return true;
+    return false;
+  });
+}
+function buildQuoteState(history, slots, matched, intentText) {
+  const hist = Array.isArray(history) ? history : [];
+  const s = slots || {};
+  const inboundTexts = hist.filter((m) => m && m.dir === 'in').map((m) => String(m.text || '')).join('\n');
+  const asked = isQuoteRequest(intentText);
+  const styleConfirmed = styleConfirmedFromHistory(hist, matched);
+  const qtyMatch = inboundTexts.match(/(?:^|[^\d])(\d{2,6})\s*(?:pcs|pc|pieces|units?|bags?|backpacks?|handbags?|totes?|luggage|个|只|件)/i) || inboundTexts.match(/(?:qty|quantity|order quantity|数量|订购数量)\s*[:：=]?\s*(\d{2,6})/i);
+  const qtyFromText = qtyMatch ? Number(qtyMatch[1]) : 0;
+  const qty = Math.max(0, Math.round(Number(s.qty_num) || qtyFromText || 0));
+  const addrSlot = String(s.address || '').trim();
+  const zipSlot = String(s.zip || '').trim();
+  const addrLooksReal = addrSlot.length >= 8 && (/\d/.test(addrSlot) || /\b(?:street|road|avenue|building|house|apt|suite|block|sector|city|district|province|state|zip|postal)\b/i.test(addrSlot));
+  const hasAddress = addrLooksReal || ADDRESS_TEXT_RE.test(inboundTexts);
+  const hasZip = zipSlot.length >= 3 || ZIP_TEXT_RE.test(inboundTexts);
+  const allProvided = qty > 0 && hasAddress && hasZip;
+  return { asked, styleConfirmed, qty, hasAddress, hasZip, allProvided };
+}
+const QUOTE_STYLE_OK_RE = /style|type of bags?|picture|photo|image|link|recommend|款式|类型|图片|照片|链接|推荐/i;
+const QUOTE_QTY_OK_RE = /quantity|qty|pcs|pieces|amount|数量|多少|cuánt|cantidad|quantité|كمية|количеств|quantit|quantidade|adet|jumlah|số lượng|ปริมาณ/i;
+const QUOTE_ADDR_OK_RE = /address|dirección|adresse|عنوان|адрес|indirizzo|endereço|adres|địa chỉ|ที่อยู่|地址/i;
+const QUOTE_ZIP_OK_RE = /zip|postal|postcode|post code|邮编|邮政编码|código postal|code postal|الرمز البريدي|индекс|codice postale|kode pos|mã bưu chính|รหัสไปรษณีย์/i;
+const QUOTE_FREIGHT_OK_RE = /shipping|freight|delivery|运费|envío|livraison|شحن|доставк|spedizione|frete|kargo|vận chuyển|ค่าขนส่ง/i;
+const QUOTE_WORD_OK_RE = /quot|报价|presupuesto|cotizaci|devis|عرض سعر|предложен|preventivo|cotação|teklif|penawaran|báo giá|ใบเสนอราคา/i;
+const QUOTE_READY_OK_RE = /稍等|稍候|准备.*报价|制作.*报价|will prepare|prepare the quot|preparing|wait a moment|wait a minute|patientez|espere|preparo|подожд.*предлож|подготовл|سأعد|attendi|aguarde.*cota|bekleyin|tunggu|chờ|รอสักครู่/i;
+function quoteReadyInText(s) {
+  const x = String(s || '');
+  return QUOTE_WORD_OK_RE.test(x) && QUOTE_READY_OK_RE.test(x);
+}
+
 // —— AI 对外身份：可在设置页修改的业务员姓名（换人/转卖时改这里即可） ——
 function agentIdentity(settings) {
   const cn = String(settings?.agent_name || '').trim().slice(0, 30) || '高';
@@ -286,7 +439,7 @@ function hasOfficialLink(text, base = 'orientcarry.com', links = null) {
   return new RegExp(`${esc}/[a-z]{2,5}/(?:c|p)/`).test(s);
 }
 
-function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx = '') {
+function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx = '', quote = null) {
   const company = companyFacts(settings);
   const moq = settings.moq || '30';
   const kb = loadKb();
@@ -295,6 +448,7 @@ function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx 
   const links = siteLinks(contact.lang || 'en');
   const companyName = company.name || 'Orient Carry';
   const pol = policy || { asked: false, askCount: 0, qualified: false, repeated: false, canShare: false, autoLink: false, canImages: false };
+  const qt = quote || { asked: false, styleConfirmed: false, qty: 0, hasAddress: false, hasZip: false, allProvided: false };
   return `你是外贸箱包公司 ${companyName} 的业务员 "${id.en}"（中文名 ${id.cn}），在 WhatsApp 上负责与客户沟通。你的唯一目标：把客户聊明白、建立信任、解决顾虑，一步步推进到确认订单成交（拿到款式/数量/定制/目的国/交期等关键信息，推进正式报价单/PI、确认订单细节）。
 
 【身份纪律（最高优先级，绝对不能违反）】
@@ -337,11 +491,20 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
   4) 客户只是问做不做 OEM/ODM/定制：先回答我们能做的具体方式（logo、织标、包装等），再问客户想设计什么/有没有参考图，不要马上给一堆链接或产品。
   5) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
 
+【报价纪律（硬性规定，优先级高于销售方法；先确认款式，再问清数量/地址/邮编）】
+- 当前状态：款式是否已确认=${qt.styleConfirmed ? '是' : '否'}；订购数量=${qt.qty > 0 ? qt.qty : '未提供'}；真实邮寄地址=${qt.hasAddress ? '已有' : '未提供'}；邮编=${qt.hasZip ? '已有' : '未提供'}；本轮客户是否在询价=${qt.asked ? '是' : '否'}。
+- 报价前提（顺序不能跳）：必须先确认款式——客户已发来款式图片/款式链接，或客户让我们推荐且我们已经推荐了几款他需要的类型的包。款式未确认前，无论客户怎么问价，都先确认款式/用途（可请客户发图片/链接，或先推荐几款合适的包），绝不能进入报价、不能报价格、不能说“稍等做报价单”。
+- 款式已确认且客户询价时，必须清楚问齐三样：① 订购数量 ② 邮寄地址（国家、城市、街道）③ 邮编；最好让客户全部提供，缺哪项就礼貌追问哪项。
+- 如果客户只提供了订购数量、仍未提供真实地址：按这个中心意思回复——目前只有订购数量，没有真实地址，无法估算运费，只能先给一个大概的出厂参考单价（不含运费，最终价格会随数量和运输浮动），请稍后我给你制作报价单。绝不编造任何具体金额或运费数字；措辞可以自然变化但中心思想不能变。
+- 如果客户已提供订购数量 + 真实邮寄地址 + 邮编：回复“好的稍等，我给你制作报价单”（用客户语言自然表达，意思一致），并标记 action="handoff" 提醒人工尽快出正式报价单。
+- 如果客户给了数量和地址但缺邮编：礼貌请客户补邮编，才能估算运费并制作报价单，不要当成已齐全。
+- 客户只是说太贵/要便宜点/在比价：按异议处理，不要机械走报价追问；但如果客户同时明确询价，按上面的报价纪律执行。
+
 【老板设置的补充知识库（优先参考，与上面冲突时以此为准）】
 ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 
 【红线（绝对不能违反）】
-1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时说明价格取决于款式/数量/定制/目的国，确认这些参数后"我会按这些信息给您准备正式报价单/PI"，并顺势推进下一项信息。
+1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时严格按【报价纪律（硬性规定）】执行：先确认款式，再问清订购数量、邮寄地址、邮编；只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考单价（不含运费、会随运输浮动）并稍后出正式报价单；全部齐全才说“好的稍等，我给你制作报价单”。
 2. 不承诺交期、不承诺认证、不谈付款折扣；不说定金。付款只说 100% before shipment。
 3. 不编造客户没问的优惠、政策或案例；不确定就说"我确认一下再回复您"。
 4. 只发真实官网/产品链接（以参考里给出的为准）；未达到允许条件时不主动发链接/产品图，达到条件时也不编造不存在的链接、型号或目录文件。
@@ -375,9 +538,10 @@ ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 - 国家：${contact.country || '未识别'}｜语言：${contact.lang || 'en'}｜阶段：${stageLabel}
 - 备注：${contact.note || '（无）'}
 - 已采集状态（更新后请完整返回 slots）：${JSON.stringify(contact.slots || {})}
+- slots.address / slots.zip：只有当客户明确发来邮寄地址/邮编时才填写（保留原文），客户没给就留空，绝不编造；客户发来图片/款式链接或接受我们推荐的款式后可在 profile.note 注明已确认款式。
 
 只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释文字）：
-{"replies":[{"t":"发给客户的消息1（客户语言）","zh":"这句的中文翻译"},{"t":"消息2（可选）","zh":"中文翻译"}],"lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括","profile":{"stage":"new|contacted|quoted|sampling|won|lost","note":"中文客户备注","deal_value":0,"tags":["标签"]},"next_followup_minutes":120}`;
+{"replies":[{"t":"发给客户的消息1（客户语言）","zh":"这句的中文翻译"},{"t":"消息2（可选）","zh":"中文翻译"}],"lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"address":"","zip":"","notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括","profile":{"stage":"new|contacted|quoted|sampling|won|lost","note":"中文客户备注","deal_value":0,"tags":["标签"]},"next_followup_minutes":120}`;
 }
 
 function buildMessages(contact, history, settings, opts = {}) {
@@ -386,8 +550,9 @@ function buildMessages(contact, history, settings, opts = {}) {
   const kbCtx = buildKbContext(`${inboundTexts} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, contact.lang || 'en');
   const matched = findMatchingProducts(`${intentText} ${contact.slots?.product || ''}`, contact.slots || {}, contact.lang || 'en', 2);
   const policy = buildSalesPolicy(history, contact.slots || {}, matched, intentText);
+  const quote = buildQuoteState(history, contact.slots || {}, matched, intentText);
   const playbookCtx = buildSalesPlaybookContext(`${intentText} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
-  let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx);
+  let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx, quote);
   if (settings.extra_prompt) system += `\n\n【补充规则】\n${String(settings.extra_prompt).slice(0, 1500)}`;
   const msgs = [{ role: 'system', content: system }];
   for (const m of history) {
@@ -589,6 +754,11 @@ export async function aiRespond(jid, sendWithPacing) {
 
   let replies = normReplies(parsed);
   if (!replies.length) replies = [{ t: pickT('ask_more', lang), zh: '为了更好地帮您，请问您需要什么产品/款式、大概数量和用途呢？' }];
+  // 本轮客户意图 + 销售资格 + 报价状态（供红线兜底、链接/发图、报价流程共用）
+  const links = siteLinks(lang);
+  const matched = action !== 'close' ? findMatchingProducts(`${inboundRecent} ${slots.product || ''}`, slots, lang, 2) : [];
+  const policy = buildSalesPolicy(history, slots, matched, inboundRecent);
+  const quote = buildQuoteState(history, slots, matched, inboundRecent);
   // 红线逐条检查：违规的那条换成安全话术（不报价、不提定金、不提地名）
   let blocked = 0;
   if (action === 'close') {
@@ -616,10 +786,36 @@ export async function aiRespond(jid, sendWithPacing) {
   }
   if (blocked > 0 && replies.every((r) => r.t === pickT('price_safe', lang))) replies = [replies[0]];
 
-  // 本轮客户意图 + 销售资格判断（供微信/链接/发图共用）
-  const links = siteLinks(lang);
-  const matched = action !== 'close' ? findMatchingProducts(`${inboundRecent} ${slots.product || ''}`, slots, lang, 2) : [];
-  const policy = buildSalesPolicy(history, slots, matched, inboundRecent);
+  // 报价纪律硬兜底：先确认款式 → 再问清数量/地址/邮编 → 分情况回复
+  if (action !== 'close' && quote.asked) {
+    if (!quote.styleConfirmed) {
+      if (!replies.some((r) => QUOTE_STYLE_OK_RE.test(`${r.t} ${r.zh || ''}`))) {
+        replies = [{ t: pickT('quote_need_style', lang), zh: pickT('quote_need_style', 'zh') }];
+      }
+    } else if (quote.allProvided) {
+      action = 'handoff';
+      needsHuman = 1;
+      if (!replies.some((r) => quoteReadyInText(`${r.t} ${r.zh || ''}`))) {
+        replies = [{ t: pickT('quote_ready', lang), zh: pickT('quote_ready', 'zh') }];
+      }
+    } else if (quote.qty > 0 && !quote.hasAddress) {
+      const ok = replies.some((r) => {
+        const s = `${r.t} ${r.zh || ''}`;
+        return QUOTE_ADDR_OK_RE.test(s) && QUOTE_FREIGHT_OK_RE.test(s) && QUOTE_WORD_OK_RE.test(s);
+      });
+      if (!ok) replies = [{ t: pickT('quote_qty_only', lang), zh: pickT('quote_qty_only', 'zh') }];
+    } else if (quote.qty > 0 && quote.hasAddress && !quote.hasZip) {
+      if (!replies.some((r) => QUOTE_ZIP_OK_RE.test(`${r.t} ${r.zh || ''}`))) {
+        replies = [{ t: pickT('quote_need_zip', lang), zh: pickT('quote_need_zip', 'zh') }];
+      }
+    } else {
+      const ok = replies.some((r) => {
+        const s = `${r.t} ${r.zh || ''}`;
+        return QUOTE_QTY_OK_RE.test(s) && QUOTE_ADDR_OK_RE.test(s) && QUOTE_ZIP_OK_RE.test(s);
+      });
+      if (!ok) replies = [{ t: pickT('quote_ask', lang), zh: pickT('quote_ask', 'zh') }];
+    }
+  }
 
   // 客户索要微信：如果模型回复里没带上微信号，自动补发一条（确保不漏发）
   const wx = wechatIdOf(settings);
@@ -633,7 +829,7 @@ export async function aiRespond(jid, sendWithPacing) {
       if (!hasOfficialLink(r.t, links.base, links)) return r;
       return { t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') };
     });
-  } else if (action !== 'close' && policy.autoLink && !replies.some((r) => hasOfficialLink(r.t, links.base, links))) {
+  } else if (action !== 'close' && policy.autoLink && !quote.asked && !replies.some((r) => hasOfficialLink(r.t, links.base, links))) {
     const useProduct = policy.qualified && matched[0]?.url && matched[0]?.title && (policy.repeated || policy.signals >= 4);
     const pt = useProduct ? productLinkText(lang, matched, links) : '';
     const ct = catalogLinkText(lang, links, matched);
@@ -643,7 +839,7 @@ export async function aiRespond(jid, sendWithPacing) {
   }
   // 产品图去重：只有需求清晰 + 客户本轮索要资料时才发；同一客户 12 小时内同款不重复发
   const recentImg = recentAiImages.get(jid) || {};
-  const mediaToSend = action !== 'close' && policy.canImages ? matched.filter((p) => {
+  const mediaToSend = action !== 'close' && policy.canImages && !quote.asked ? matched.filter((p) => {
     const k = p.sku || p.title;
     return p.img && /^https?:\/\//i.test(p.img) && !(recentImg[k] && Date.now() - recentImg[k] < 12 * 3600 * 1000);
   }).slice(0, policy.askCount >= 2 ? 2 : 1) : [];
@@ -855,6 +1051,7 @@ export async function suggestReplies(jid) {
   const wantsCatSug = wantsCatalogOrDesign(intentText);
   const matchedSug = findMatchingProducts(`${intentText} ${contact.slots?.product || ''}`, contact.slots || {}, lang, 2);
   const policy = buildSalesPolicy(history, contact.slots || {}, matchedSug, intentText);
+  const quote = buildQuoteState(history, contact.slots || {}, matchedSug, intentText);
   const playbookCtx = buildSalesPlaybookContext(`${intentText} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
   const langLabel = langNameSafe(lang);
   const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
@@ -868,11 +1065,14 @@ ${playbookCtx}
 【官网链接纪律（先诊断后推荐）】当前状态：客户索要资料次数=${policy.askCount}；需求清晰=${policy.qualified ? '是' : '否'}；允许给链接=${policy.canShare ? '是' : '否'}。
 - 需求没聊清楚前，绝不要让建议里出现任何官网链接、产品链接或承诺发产品图；客户一上来要目录/图片/设计时，建议应自然回应并问清最关键的一项（先问品类/用途，再问数量或定制）。
 - 只有当“允许给链接=是”时，才可把最相关的真实链接写进建议：总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
+【报价纪律（硬性规定）】当前状态：款式已确认=${quote.styleConfirmed ? '是' : '否'}；订购数量=${quote.qty > 0 ? quote.qty : '未提供'}；真实邮寄地址=${quote.hasAddress ? '已有' : '未提供'}；邮编=${quote.hasZip ? '已有' : '未提供'}。
+- 报价前提：必须先确认款式（客户发来图片/款式链接，或客户让我们推荐且我们已推荐几款对应类型的包）；款式没确认前先请客户发图/链接或问清用途并推荐款式，不进入报价。
+- 款式确认且客户询价：建议里必须清楚问齐订购数量、邮寄地址、邮编（尽量都要）；只给数量没有真实地址时，建议说明“目前只有数量没有真实地址，无法估算运费，可先给大概出厂参考单价（不含运费、会随运输浮动），稍后制作报价单”；三样齐全时建议“好的稍等，我给你制作报价单”（用客户语言）。不编造具体价格/运费。
 【补充知识库】${String(settings.kb_notes || '').slice(0, 800) || '（无）'}
 【产品摘要】${categoryDigest()}
 【相关产品/FAQ】${kbCtx || '（无）'}
 【客户】${contact.country || '未知'}｜阶段 ${STAGE_LABELS[contact.stage || 'new'] || '新询盘'}｜备注 ${String(contact.note || '无').slice(0, 200)}
-【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时引导确认数量/款式/定制/目的国，说明会出正式报价单/PI；需求没清楚前不能甩目录或产品链接，需求清楚后客户要资料时给最相关的真实链接。
+【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时严格按报价纪律：先确认款式，款式确认后先问清订购数量+邮寄地址+邮编，只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考价（不含运费、会随运输浮动）并稍后出报价单，三样齐全才说好的稍等制作报价单；需求没清楚前不能甩目录或产品链接，需求清楚后客户要资料时给最相关的真实链接。
 【对话】
 ${conv || '（暂无）'}
 输出要求：只输出 3 行，每行严格三列，列之间用竖线 | 分隔：
@@ -969,6 +1169,23 @@ ${conv || '（暂无）'}
     out = out.filter((s) => !SAMPLE_MENTION_RE.test(s.zh || '') && !SAMPLE_MENTION_RE.test(s.target || ''));
     if (!out.length) out = [{ label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) }];
   }
+  // 报价纪律：客户询价时，保证至少一条建议符合当前报价流程的中心意思
+  if (quote.asked) {
+    let ensure = null;
+    const txt = (s) => `${s.zh || ''} ${s.target || ''}`;
+    if (!quote.styleConfirmed) {
+      if (!out.some((s) => QUOTE_STYLE_OK_RE.test(txt(s)))) ensure = { label: '先确认款式', zh: pickT('quote_need_style', 'zh'), target: pickT('quote_need_style', lang) };
+    } else if (quote.allProvided) {
+      if (!out.some((s) => quoteReadyInText(txt(s)))) ensure = { label: '准备报价单', zh: pickT('quote_ready', 'zh'), target: pickT('quote_ready', lang) };
+    } else if (quote.qty > 0 && !quote.hasAddress) {
+      if (!out.some((s) => QUOTE_ADDR_OK_RE.test(txt(s)) && QUOTE_FREIGHT_OK_RE.test(txt(s)) && QUOTE_WORD_OK_RE.test(txt(s)))) ensure = { label: '说明运费', zh: pickT('quote_qty_only', 'zh'), target: pickT('quote_qty_only', lang) };
+    } else if (quote.qty > 0 && quote.hasAddress && !quote.hasZip) {
+      if (!out.some((s) => QUOTE_ZIP_OK_RE.test(txt(s)))) ensure = { label: '补问邮编', zh: pickT('quote_need_zip', 'zh'), target: pickT('quote_need_zip', lang) };
+    } else {
+      if (!out.some((s) => QUOTE_QTY_OK_RE.test(txt(s)) && QUOTE_ADDR_OK_RE.test(txt(s)) && QUOTE_ZIP_OK_RE.test(txt(s)))) ensure = { label: '问齐报价信息', zh: pickT('quote_ask', 'zh'), target: pickT('quote_ask', lang) };
+    }
+    if (ensure) out = [ensure, ...out].slice(0, 3);
+  }
   // 销售纪律：需求未清晰且未反复索要时，过滤掉模型擅自给出的官网链接建议，并补一条“先了解需求”
   if (!policy.canShare) {
     const before = out.length;
@@ -977,7 +1194,7 @@ ${conv || '（暂无）'}
       const q = { label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) };
       out = out.length ? out.slice(0, 2).concat([q]) : [q];
     }
-  } else if (policy.autoLink) {
+  } else if (policy.autoLink && !quote.asked) {
     // 需求已清晰（或客户已反复索要）：客户本轮主动要资料时，保证至少一条建议带真实链接（只给最相关内容）
     const lacksLink = !out.some((s) => hasOfficialLink(s.zh, links.base, links) || hasOfficialLink(s.target, links.base, links));
     if (lacksLink) {

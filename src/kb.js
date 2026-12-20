@@ -23,7 +23,7 @@ export function loadSalesPlaybook() {
 
 export function salesPlaybookStats() {
   const pb = loadSalesPlaybook();
-  const sections = ['core', 'discovery', 'catalog_policy', 'objections', 'followup', 'whatsapp'].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
+  const sections = ['core', 'discovery', 'catalog_policy', 'quote_policy', 'objections', 'followup', 'whatsapp'].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
   return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
 }
@@ -40,6 +40,9 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   for (const line of (disc.rules || []).slice(0, 4)) out.push(`- ${line}`);
   if (/catalog|cat[aá]logo|目录|brochure|design|dise[nñ]o|设计|website|photo|picture|image|图|款式|oem|odm|logo/i.test(s) || stage === 'new') {
     for (const line of (pb.catalog_policy || []).slice(0, 4)) out.push(`- ${line}`);
+  }
+  if (/quote|quotation|price|pricing|cost|how much|rate|offer|fob|cif|报价|价格|单价|多少钱|出厂价|运费/i.test(s)) {
+    for (const line of (pb.quote_policy || []).slice(0, 7)) out.push(`- 报价纪律：${line}`);
   }
   if (/price|expensive|cheap|discount|cost|precio|caro|prix|cher|سعر|цена|дорого|price|贵|价格|报价|比价|competitor|sample|quality/.test(s)) {
     const obj = pb.objections || {};
