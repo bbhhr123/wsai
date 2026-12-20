@@ -45,7 +45,7 @@ const checks = [];
 const add = (name, fn) => checks.push({ name, fn });
 
 // 1. 语法 + 资源版本
-add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升到 v=29', () => {
+add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升到 v=30', () => {
   const files = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f));
   files.push(path.join('public', 'app.js'));
   for (const f of fs.readdirSync(path.join(ROOT, 'scripts')).filter((x) => x.endsWith('.mjs'))) files.push(path.join('scripts', f));
@@ -54,8 +54,8 @@ add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升�
     assert(r.status === 0, `${f}: ${r.stderr || r.stdout}`);
   }
   const html = read('public/index.html');
-  assert(html.includes('/app.js?v=29') && html.includes('/style.css?v=29'), '静态资源未升到 v=29');
-  assert(!/\?v=28/.test(html), '仍有旧版静态资源 v=28');
+  assert(html.includes('/app.js?v=30') && html.includes('/style.css?v=30'), '静态资源未升到 v=30');
+  assert(!/\?v=(?:28|29)/.test(html), '仍有旧版静态资源 v=28/29');
 });
 
 // 2. P0：aiRespond replies 变量 + 接管竞态 + 样品上下文
@@ -315,6 +315,7 @@ add('深挖修复：AI 跟进候选按到期+次数过滤不饿死；手机手�
   const appSrc = read('public/app.js');
   assert(appSrc.includes('const jid = state.currentJid;') && appSrc.includes('if (state.currentJid !== jid) {') && appSrc.includes('if (input.value.trim() === text)'), '发送消息未锁定会话/未保护新输入');
   assert(appSrc.includes(".star-item[data-jump]") && !appSrc.includes("panel.querySelectorAll('.star-item').forEach"), '资料栏单证按钮仍误触发星标跳转');
+  assert(appSrc.includes("const targetText = String(s.target || '').trim();") && appSrc.includes("input.value = targetText || s.zh;") && appSrc.includes('已填入 ${String(state.suggestLang'), '点击建议仍填入中文主文案而非英文译文');
   assert(appSrc.includes('PLACEHOLDER_TEXTS.has(raw)'), '媒体说明以 [ 开头仍会被当占位符隐藏');
   assert(appSrc.includes('scheduleSaveContactsCache') && appSrc.includes('es.onerror = () =>') && appSrc.includes("if (sseConn !== es) return"), '缓存去抖或 SSE 旧连接保护缺失');
   assert(appSrc.includes('const isQuote = h.quoteReady === true') && appSrc.includes('客户需要人工接管'), '非报价转人工通知标题仍固定为报价齐全');

@@ -1773,10 +1773,12 @@ function renderSuggestBar() {
     const s = state.suggestions[Number(b.dataset.si)];
     if (!s) return;
     const input = $('#msgInput');
-    input.value = s.zh;
+    // 建议卡片上已给出客户语言译文时，默认填入客户语言（如英文），不要填中文主文案
+    const targetText = String(s.target || '').trim();
+    input.value = targetText || s.zh;
     input.focus();
     input.dispatchEvent(new Event('input'));
-    toast('已填入建议，点「发送」自动翻译成客户语言并发出');
+    toast(targetText ? `已填入 ${String(state.suggestLang || 'EN').toUpperCase()} 建议，可直接发送或修改` : '已填入建议，点「发送」自动翻译成客户语言并发出');
   }));
 }
 async function loadSuggestions(force = false) {
@@ -1786,6 +1788,8 @@ async function loadSuggestions(force = false) {
   const key = `${jid}:${lastIn?.id || 'latest'}`;
   if (!force && state.suggestCache.has(key)) {
     state.suggestions = state.suggestCache.get(key);
+    const cl = String(state.contact?.lang || '').toLowerCase();
+    state.suggestLang = cl && cl !== 'zh' ? cl : 'en';
     state.suggestError = '';
     state.suggestOpen = true; state.suggestSig = key;
     renderSuggestBar();
