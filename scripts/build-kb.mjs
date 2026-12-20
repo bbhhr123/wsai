@@ -31,6 +31,27 @@ function sanitize(s) {
   return t.replace(/\s{2,}/g, ' ').trim();
 }
 
+// 价格与交期数据绝不进入知识库：
+// 1) 产品对象只按白名单复制字段（price / currency / leadTime / deliveryTime / productionTime 等一律丢弃）
+// 2) 任何正文（产品简介、FAQ）里出现具体金额、单价或几天/几周/几月的交期承诺，整句剔除
+const PRICE_DATA_RE = /(?:US\$|USD|EUR|RMB|CNY|GBP|\$|€|£|¥)\s*\d|\b\d+(?:[.,]\d+)?\s*(?:USD|EUR|RMB|CNY|GBP|dollars?|euros?|pounds?|元|美元|欧元|英镑)\b|(?:unit\s*price|ex-?factory\s*price|price|价格|单价)[^。.!?\n\d]{0,12}\d+(?:[.,]\d+)?/i;
+const LEAD_DATA_RE = /(?:lead\s*time|delivery\s*time|production\s*(?:time|cycle)|turnaround(?:\s*time)?|交期|交货期|生产周期|出货时间)[^。.!?\n]{0,40}\d|\b\d+\s*(?:-|–|—|to)?\s*\d*\s*(?:business\s*)?(?:days?|weeks?|months?)\b[^.\n]{0,30}(?:lead|deliver|production|ship|turnaround)|\b(?:lead|deliver|production|ship|turnaround)[^.\n]{0,30}\b\d+\s*(?:-|–|—|to)?\s*\d*\s*(?:business\s*)?(?:days?|weeks?|months?)\b|(?:交期|交货期|生产周期)[^。\n]{0,20}\d+\s*(?:天|周|个月)/i;
+
+function stripSensitiveSentences(text) {
+  const s = String(text || '');
+  // 按句号/感叹号/问号/换行切句（小数点 2.5 不切）；中文句号也作为边界
+  const parts = s.split(/(?<=[.!?。！？])\s+|\n+/);
+  return parts
+    .filter((x) => !PRICE_DATA_RE.test(x) && !LEAD_DATA_RE.test(x))
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+function hasSensitiveData(text) {
+  const s = String(text || '');
+  return PRICE_DATA_RE.test(s) || LEAD_DATA_RE.test(s);
+}
+
 const CAT_LABELS = {
   backpacks: 'Backpacks', 'womens-bags': 'Womens Bags', crossbody: 'Crossbody Bags', totes: 'Tote Bags',
   clutches: 'Clutches', travel: 'Travel Bags', chest: 'Chest Bags', mens: 'Mens Bags', laptop: 'Laptop Bags',
@@ -53,9 +74,9 @@ for (const p of products) {
   for (const col of Array.isArray(p.colors) ? p.colors : []) g.colors.set(col, (g.colors.get(col) || 0) + 1);
   for (const sz of Array.isArray(p.sizes) ? p.sizes : []) g.sizes.add(sz);
   const img = String(p.cover || (Array.isArray(p.images) && p.images[0]) || p.img || '').trim();
-  const title = sanitize(String(p.title || '').replace(/\s*[–-]\s*[A-Za-z0-9-]+\s*$/, '')).trim();
+  const title = stripSensitiveSentences(sanitize(String(p.title || '').replace(/\s*[–-]\s*[A-Za-z0-9-]+\s*$/, ''))).trim();
   if (!title) continue;
-  const summary = sanitize(String(p.summary || p.desc || p.seoDesc || '').replace(/<[^>]+>/g, ' ')).slice(0, 220);
+  const summary = stripSensitiveSentences(sanitize(String(p.summary || p.desc || p.seoDesc || '').replace(/<[^>]+>/g, ' '))).slice(0, 220);
   const materials = (Array.isArray(p.materials) ? p.materials : []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean).slice(0, 8);
   const sizes = (Array.isArray(p.sizes) ? p.sizes : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 10);
   const moq = String(p.moq ?? '').trim().slice(0, 40);
@@ -90,8 +111,13 @@ const categories = [...cats.values()]
   }));
 
 const cleanFaq = (Array.isArray(faqs) ? faqs : [])
-  .map((f) => ({ q: sanitize(f.q), a: sanitize(f.a) }))
-  .filter((f) => f.q && f.a && !/baigou|hebei|gaobeidian/i.test(f.q + f.a))
+  .map((f) => ({
+    q: stripSensitiveSentences(sanitize(f.q)),
+    a: stripSensitiveSentences(sanitize(f.a)),
+  }))
+  // 地名脱敏后仍含地名、或含具体价格/交期数据、或剔除敏感句后内容过短的 FAQ 一律不入库
+  .filter((f) => f.q && f.a && f.a.length >= 40 && !/baigou|hebei|gaobeidian/i.test(f.q + f.a))
+  .filter((f) => !hasSensitiveData(f.q + ' ' + f.a))
   .slice(0, 300);
 
 const domain = siteSettings.domain || 'orientcarry.com';

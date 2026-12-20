@@ -1,5 +1,5 @@
-// 知识库检索：从 data/kb/kb.json（官网 1479 款产品 + 分类/产品链接 + 产品图 + 80 条 FAQ）取与当前对话相关的片段
-// 纯本地检索（不调用外部服务、不把整个知识库塞给模型）；绝不包含价格字段
+// 知识库检索：从 data/kb/kb.json（官网产品目录 + 分类/产品链接 + 产品图 + FAQ）取与当前对话相关的片段
+// 纯本地检索（不调用外部服务、不把整个知识库塞给模型）；绝不包含价格/交期数据
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
@@ -23,36 +23,158 @@ export function loadSalesPlaybook() {
 
 export function salesPlaybookStats() {
   const pb = loadSalesPlaybook();
-  const sections = ['core', 'discovery', 'catalog_policy', 'quote_policy', 'objections', 'followup', 'whatsapp'].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
+  const sections = [
+    'core', 'discovery', 'buyer_types', 'catalog_policy', 'quote_policy', 'oem_custom',
+    'objections', 'negotiation', 'trade_terms', 'trust', 'followup', 'whatsapp',
+    'market_notes', 'scenarios', 'compliance', 'do_not', 'soho_playbook',
+  ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
   return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
 }
 
-/** 按对话内容/阶段挑选销售方法片段，注入系统提示词（只取相关片段，不整库塞给模型） */
+const OBJECTION_TRIGGERS = {
+  price: /price|expensive|cheap|discount|cost|how much|precio|caro|prix|cher|سعر|цена|дорого|贵|价格|报价|比价|discount/i,
+  thinking: /think|consider|later|maybe|tomorrow|考虑|再想|晚点|回头/,
+  sample: /sample|打样|样品|muestra|échantillon/i,
+  trust: /factory|trading company|scam|trust|real|verify|who are you|工厂|贸易商|真实|信任|靠谱/,
+  competitor: /competitor|other supplier|another supplier|别的|同行|别家|other factory/i,
+  moq: /\bmoq\b|minimum|起订|多少件|pedido m[ií]nimo/i,
+  shipping: /ship|freight|delivery|fob|cif|ddp|dap|exw|运费|物流|发货|env[ií]o|livraison|شحن|доставк/i,
+  quality: /quality|inspection|inspect|qc|test report|质量|验货|质检|检验/,
+  delay: /delay|late|urgent|rush|when.*(ship|deliver|finish)|交期|催单|多久|加急/,
+  payment: /payment|\bpay\b|deposit|t\/t|l\/c|付款|定金|账期/,
+};
+const SCENARIO_TRIGGERS = [
+  ['personal_buyer', /\bpersonal\b|myself|own use|个人|自用/i],
+  ['oem_design', /\boem\b|\bodm\b|logo|private label|custom|design|贴牌|定制|设计/i],
+  ['sample_request', /sample|打样|样品|muestra|échantillon/i],
+  ['moq_question', /\bmoq\b|minimum order|起订|多少件|pedido m[ií]nimo/i],
+  ['shipping_cost', /shipping|freight|fob|cif|ddp|dap|exw|运费|物流|到岸价/i],
+  ['competitor_cheaper', /cheaper|competitor|other supplier|另一家|别家|比价/i],
+  ['quality_trust', /quality|inspection|scam|factory|trust|质量|验货|工厂|真实/i],
+  ['thinking_later', /think about|consider|later|tomorrow|考虑|再看看|晚点/i],
+  ['quote_all_ready', /i'?ll (pay|order)|confirm the order|place the order|下单|确认订单/i],
+  ['price_before_style', /price|quotation|quote|how much|cost|报价|多少钱|单价|价格/i],
+  ['vague_info_request', /more info|details|interested|information|了解一下|详情/i],
+  ['catalog_qualified', /catalog|catalogue|目录|brochure|website|官网/i],
+  ['first_inquiry_ad', /\b(hello|hi|hey)\b|good (morning|afternoon|evening)|你好|在吗/i],
+  ['small_trial_order', /\bsmall order\b|\btrial order\b|\bfirst order\b|\btest order\b|\bstart(ing)? (a )?(store|shop|business)\b|\bnew (store|shop|brand)\b|试单|小单|先拿一点|先试试|第一次(进|订|拿)货/i],
+];
+function pickScenarioList(pb, hay, slots) {
+  const sc = pb.scenarios || {};
+  const keys = [];
+  for (const [key, re] of SCENARIO_TRIGGERS) {
+    if (!sc[key] || !re.test(hay)) continue;
+    if (key === 'catalog_qualified' && !(Number(slots.qty_num) > 0 || slots.product)) continue;
+    keys.push(key);
+    if (keys.length >= 2) break;
+  }
+  if (!keys.length && slots && String(slots.role || '') === 'personal' && sc.personal_buyer) keys.push('personal_buyer');
+  return keys;
+}
+function pushUnique(out, label, lines, max = 2) {
+  if (!Array.isArray(lines) || !lines.length) return;
+  for (const line of lines.slice(0, max)) out.push(`${label}${line}`);
+}
+
+/** 按对话内容/阶段挑选销售方法片段，仅把最相关的片段注入系统提示词（不整库塞给模型，也不含价格/交期数据） */
 export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   const pb = loadSalesPlaybook();
+  const hay = `${text || ''} ${slots?.market || ''} ${slots?.product || ''} ${slots?.role || ''}`.toLowerCase();
   const s = String(text || '').toLowerCase();
   const out = [];
   out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
   for (const line of (pb.core || []).slice(0, 8)) out.push(`- ${line}`);
+  for (const line of (pb.do_not || []).slice(0, 4)) out.push(`- 红线：${line}`);
+  const soho = pb.soho_playbook || {};
+  const isSmallBuyer = /small|trial|first order|test order|startup|new (store|shop|brand)|shopify|amazon|tiktok|instagram|facebook|dropship|e-?commerce|试单|小单|第一次|刚开始|创业|独立站|电商|新店/i.test(hay);
+  pushUnique(out, '- 小SOHO销售原则：', soho.principles, isSmallBuyer ? 3 : 2);
+  if (isSmallBuyer) {
+    pushUnique(out, '- 小单/试单：', soho.small_trial_orders, 2);
+    pushUnique(out, '- 信任建立：', soho.trust_without_factory, 1);
+    pushUnique(out, '- 小SOHO谈判：', soho.negotiation_style, 1);
+    pushUnique(out, '- 小SOHO边界：', soho.boundaries, 1);
+  }
   const disc = pb.discovery || {};
   if (disc.order && disc.order.length) out.push(`需求诊断顺序：${disc.order.join(' → ')}（一次只问一个最关键的）`);
-  for (const line of (disc.rules || []).slice(0, 4)) out.push(`- ${line}`);
-  if (/catalog|cat[aá]logo|目录|brochure|design|dise[nñ]o|设计|website|photo|picture|image|图|款式|oem|odm|logo/i.test(s) || stage === 'new') {
-    for (const line of (pb.catalog_policy || []).slice(0, 4)) out.push(`- ${line}`);
-  }
+
+  const asksCatalog = /catalog|cat[aá]logo|目录|brochure|design|dise[nñ]o|设计|website|photo|picture|image|图|款式|oem|odm|logo/i.test(hay);
+  if (asksCatalog || stage === 'new') pushUnique(out, '', (pb.catalog_policy || []).slice(0, 4), 4);
   if (/quote|quotation|price|pricing|cost|how much|rate|offer|fob|cif|报价|价格|单价|多少钱|出厂价|运费/i.test(s)) {
     for (const line of (pb.quote_policy || []).slice(0, 7)) out.push(`- 报价纪律：${line}`);
   }
-  if (/price|expensive|cheap|discount|cost|precio|caro|prix|cher|سعر|цена|дорого|price|贵|价格|报价|比价|competitor|sample|quality/.test(s)) {
-    const obj = pb.objections || {};
-    for (const k of ['price', 'thinking', 'sample', 'trust', 'competitor', 'no_reply']) {
-      if (Array.isArray(obj[k]) && obj[k].length) out.push(`- 异议处理(${k})：${obj[k][0]}`);
-    }
+  if (disc.rules && disc.rules.length) pushUnique(out, '- ', disc.rules, 4);
+
+  const matchedScenarios = pickScenarioList(pb, hay, slots || {});
+  for (const key of matchedScenarios) pushUnique(out, `- 场景(${key})：`, pb.scenarios?.[key], 1);
+
+  const objTriggered = [];
+  for (const [k, re] of Object.entries(OBJECTION_TRIGGERS)) {
+    if (re.test(hay)) objTriggered.push(k);
   }
-  if (Array.isArray(pb.followup) && pb.followup.length) out.push('跟进节奏：' + pb.followup.slice(0, 3).join(' '));
-  for (const line of (pb.whatsapp || []).slice(0, 5)) out.push(`- ${line}`);
-  return out.join('\n').slice(0, 1800);
+  // 客户只问价时价格异议也顺带注入（不要把所有异议整库塞入）
+  for (const k of objTriggered.slice(0, 3)) {
+    const lines = pb.objections?.[k];
+    if (Array.isArray(lines) && lines.length) out.push(`- 异议处理(${k})：${lines[0]}`);
+  }
+  if (/discount|best price|cheaper|budget|target price|negotiat|便宜|优惠|折扣|预算/i.test(s)) {
+    pushUnique(out, '- 谈判：', pb.negotiation, 3);
+  }
+  const role = String(slots?.role || '').toLowerCase();
+  const bt = pb.buyer_types || {};
+  const bkeys = [];
+  if (/already have my own brand|private label|my brand|品牌/.test(hay) && bt.brand) bkeys.push('brand');
+  if (/amazon|shopify|ecommerce|e-commerce|online store|独立站|电商/.test(hay) && bt.ecommerce) bkeys.push('ecommerce');
+  if (role === 'retailer' && bt.retailer) bkeys.push('retailer');
+  if (role === 'dropship' && bt.dropship) bkeys.push('dropship');
+  if (role === 'personal' && bt.personal) bkeys.push('personal');
+  if ((role === 'wholesale' || !role) && !bkeys.length && /wholesale|importer|distributor|批发|进口商/.test(hay) && bt.wholesale) bkeys.push('wholesale');
+  if (isSmallBuyer && bt.small_buyer && !bkeys.length) bkeys.push('small_buyer');
+  if (/trader|trading company|贸易公司/.test(hay) && bt.trader) bkeys.push('trader');
+  for (const k of [...new Set(bkeys)].slice(0, 2)) pushUnique(out, `- 买家类型(${k})：`, bt[k], 1);
+
+  if (/\boem\b|\bodm\b|logo|private label|custom|packaging|design|贴牌|定制|设计|包装/.test(hay)) {
+    pushUnique(out, '- 定制：', pb.oem_custom, 3);
+  }
+  if (/fob|cif|ddp|dap|exw|incoterm|shipping|freight|delivery|物流|运费|贸易术语|到岸价/.test(hay)) {
+    pushUnique(out, '- 贸易术语：', pb.trade_terms, 3);
+  }
+  if (/factory|trading company|scam|trust|real|verify|audit|report|certificat|工厂|认证|验厂|真实|信任/i.test(hay)) {
+    pushUnique(out, '- 信任：', pb.trust, 2);
+    pushUnique(out, '- 合规：', pb.compliance, 2);
+  }
+  const mn = pb.market_notes || {};
+  const marketTriggers = [
+    ['europe', /\b(eu|europe|germany|france|uk|britain|spain|italy|netherlands|poland)\b|欧洲|德国|法国|英国|西班牙/i],
+    ['north_america', /\b(usa|u\.s\.|united states|america|canada|us market)\b|美国|加拿大|北美/i],
+    ['middle_east', /\b(uae|dubai|saudi|qatar|kuwait|oman|middle east|riyadh|jeddah)\b|中东|迪拜|沙特|阿联酋/i],
+    ['latin_america', /\b(mexico|m[eé]xico|brazil|brasil|chile|colombia|peru|argentina|latin)\b|拉美|墨西哥|巴西|智利/i],
+    ['russia_cis', /\b(russia|russian|kazakhstan|uzbekistan|cis|moscow)\b|俄罗斯|俄语|哈萨克/i],
+    ['southeast_asia', /\b(indonesia|vietnam|thailand|malaysia|philippines|singapore|southeast asia)\b|东南亚|印尼|越南|泰国/i],
+    ['africa', /\b(nigeria|kenya|south africa|ghana|ethiopia|tanzania|africa)\b|非洲|尼日利亚|肯尼亚/i],
+  ];
+  let marketAdded = 0;
+  for (const [key, re] of marketTriggers) {
+    if (marketAdded >= 1) break;
+    if (re.test(hay) && Array.isArray(mn[key])) { pushUnique(out, `- 市场(${key})：`, mn[key], 1); marketAdded++; }
+  }
+  if (Array.isArray(pb.followup) && pb.followup.length) pushUnique(out, '- 跟进：', pb.followup, 2);
+  const waLines = pb.whatsapp || [];
+  for (const line of waLines.slice(0, 8)) out.push(`- WhatsApp：${line}`);
+  // 按整行截断，避免半句话
+  const lines = out.join('\n').split('\n');
+  const kept = [];
+  let len = 0;
+  const LIMIT = 3200;
+  for (const line of lines) {
+    if (len + line.length + 1 > LIMIT) {
+      if (!kept.length) kept.push(line.slice(0, LIMIT));
+      break;
+    }
+    kept.push(line);
+    len += line.length + 1;
+  }
+  return kept.join('\n');
 }
 
 let cache = { mtime: 0, kb: null };
@@ -310,4 +432,78 @@ export function buildKbContext(text, slots = {}, lang = 'en') {
     len += line.length + 1;
   }
   return kept.join('\n');
+}
+
+// ---------- 图片识别辅助：官网产品精确查找（按 SKU / slug / 标题）----------
+let flatCache = { mtime: 0, list: [] };
+function allProductsFlat() {
+  let mtime = 0;
+  try { mtime = fs.statSync(KB_FILE).mtimeMs; } catch {}
+  if (flatCache.list.length && flatCache.mtime === mtime) return flatCache.list;
+  const kb = loadKb();
+  const list = [];
+  for (const c of kb.categories || []) {
+    for (const p of c.products || []) {
+      if (!p || (!p.slug && !p.sku && !p.t)) continue;
+      list.push({ ...p, category: c.slug, categoryName: c.name || c.slug });
+    }
+  }
+  flatCache = { mtime, list };
+  return list;
+}
+function productView(p, lang = 'en') {
+  if (!p) return null;
+  const links = siteLinks(lang);
+  return {
+    sku: p.sku || '', title: p.t || '', slug: p.slug || '', category: p.category || '', categoryName: p.categoryName || '',
+    colors: Array.isArray(p.colors) ? p.colors : [], materials: Array.isArray(p.materials) ? p.materials : [],
+    sizes: Array.isArray(p.sizes) ? p.sizes : [], moq: p.moq || '', summary: p.summary || '',
+    url: p.slug ? links.product(p.slug) : '', img: p.img || '', gallery: Array.isArray(p.gallery) ? p.gallery : [],
+  };
+}
+/** 按 slug 或 SKU 取单个官网产品（带真实产品页链接） */
+export function getProductBySlug(slugOrSku, lang = 'en') {
+  const k = String(slugOrSku || '').trim().toLowerCase();
+  if (!k) return null;
+  const hit = allProductsFlat().find((p) => String(p.slug || '').toLowerCase() === k || String(p.sku || '').toLowerCase() === k);
+  return hit ? productView(hit, lang) : null;
+}
+/** 按客户图片里 OCR 到的文字/标题/SKU/URL 精确或模糊匹配官网款式 */
+export function searchProductsByText(text, lang = 'en', limit = 5) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  const hay = normalizeColors(raw).toLowerCase();
+  const words = [...new Set((raw.toLowerCase().match(/[a-z0-9]{3,}/g) || []))].filter((w) => !STOP_WORDS.has(w) && w.length >= 3).slice(0, 18);
+  const scored = [];
+  for (const p of allProductsFlat()) {
+    const sku = String(p.sku || '').toLowerCase();
+    const slug = String(p.slug || '').toLowerCase();
+    const title = String(p.t || '').toLowerCase();
+    let score = 0;
+    let reason = '';
+    if (sku.length >= 3 && hay.includes(sku)) { score += 200; reason = 'sku'; }
+    if (slug.length >= 4 && hay.includes(slug)) { score += 160; reason = reason || 'slug'; }
+    if (title.length >= 4 && hay.includes(title)) { score += 140; reason = reason || 'title'; }
+    for (const w of words) {
+      if (title.includes(w)) score += 5;
+      else if (String(p.summary || '').toLowerCase().includes(w)) score += 1;
+      if (sku.includes(w)) score += 4;
+    }
+    const catRe = CATEGORY_HINTS.find(([s]) => s === p.category);
+    if (catRe && catRe[1].test(hay)) score += 6;
+    // 只有高置信文本信号（SKU/slug/标题精确）或足够多词命中才进候选，避免无意义泛匹配
+    if (score < 12) continue;
+    scored.push({ p, score, reason });
+  }
+  scored.sort((a, b) => b.score - a.score || String(b.p.t || '').length - String(a.p.t || '').length);
+  const seen = new Set();
+  const out = [];
+  for (const x of scored) {
+    const key = x.p.slug || x.p.sku || x.p.t;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...productView(x.p, lang), matchSource: x.reason || 'text', matchScore: x.score });
+    if (out.length >= limit) break;
+  }
+  return out;
 }

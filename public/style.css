@@ -1187,3 +1187,8 @@ body { overflow: hidden; }
 .mticks.read { color: #53bdeb; text-shadow: 0 0 6px rgba(83, 189, 235, .28); }
 .mticks.failed { color: #f87171; letter-spacing: 0; padding-right: 0; }
 .msg-row.out .meta .mticks { opacity: .98; }
+
+/* 客户图片识别结果标签（显示在图片下方） */
+.img-rec { margin-top: 5px; padding: 4px 8px; border-radius: 8px; background: rgba(0, 128, 105, .10); color: #075e54; font-size: 12px; line-height: 1.35; word-break: break-word; }
+.img-rec.muted { background: rgba(120, 130, 140, .10); color: #667; }
+.img-rec-tag { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 5px; background: #128c7e; color: #fff; font-size: 11px; font-weight: 600; }

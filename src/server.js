@@ -14,11 +14,10 @@ import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow } from './wa.js';
 import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
-import { primeTranslateCache } from './llm.js';
+import { primeTranslateCache, translateToLang, chatDirect } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
-import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
@@ -125,6 +124,8 @@ app.get('/api/bootstrap', (c) => {
     settings: {
       ai_global: settings.ai_global,
       moq: settings.moq,
+      moq_style: settings.moq_style,
+      moq_order: settings.moq_order,
       a_min_score: settings.a_min_score,
       company: settings.company,
       extra_prompt: settings.extra_prompt,
@@ -476,7 +477,7 @@ app.post('/api/contacts/:jid/grade', async (c) => {
   return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
-// ---------- 人工发送（文本，自动翻译 + 可选引用回复） ----------
+// ---------- 人工发送（文本，原样发送；需要时前端手动点「立即翻译」） ----------
 app.post('/api/send', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
@@ -485,6 +486,24 @@ app.post('/api/send', async (c) => {
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message }, 400);
+  }
+});
+
+// 输入框「立即翻译」：把当前输入内容翻成客户语言（不发送、不自动调用）
+app.post('/api/translate-text', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const t = String(body.text || '').trim();
+  if (!t) return c.json({ error: '内容为空' }, 400);
+  if (t.length > 4000) return c.json({ error: '内容过长（最多 4000 字）' }, 400);
+  const contact = db.getContact(String(body.jid || ''));
+  if (!contact) return c.json({ error: '联系人不存在' }, 404);
+  const lang = String(contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
+  try {
+    const translated = await translateToLang(t, lang, { priority: true });
+    return c.json({ ok: true, translated: String(translated || ''), lang });
+  } catch (e) {
+    return c.json({ error: String(e.message || '翻译失败，请稍后重试').slice(0, 160) }, 400);
   }
 });
 
@@ -675,7 +694,7 @@ app.post('/api/settings', async (c) => {
       return c.json({ error: '微信号格式不正确（不能包含空格，最长 64 个字符）' }, 400);
     }
   }
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'sample_policy', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
+  const allow = ['ai_global', 'moq', 'moq_style', 'moq_order', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'sample_policy', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
   for (const k of allow) {
     if (body[k] === undefined) continue;
     let v = typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]);
@@ -684,8 +703,17 @@ app.post('/api/settings', async (c) => {
     if (k === 'agent_name' || k === 'agent_name_en') v = String(body[k] || '').trim().slice(0, 30);
     if (k === 'sample_policy') v = String(body[k] || '').trim().slice(0, 500);
     if (k === 'llm_model_chat_fallback' || k === 'llm_model_translate_fallback') v = String(body[k] || '').trim();
+    if (k === 'moq' || k === 'moq_style' || k === 'moq_order') {
+      const fallback = k === 'moq_order' ? 300 : 30;
+      const n = Math.max(1, Math.min(1000000, Math.round(Number(body[k]) || fallback)));
+      v = String(n);
+    }
     db.setSetting(k, v);
   }
+  // 兼容新旧字段：moq 始终同步 moq_style（每款起订量）
+  if (body.moq_style !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
+  else if (body.moq !== undefined) db.setSetting('moq_style', db.getSetting('moq'));
+  else if (body.moq_order !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
   return c.json({ ok: true, settings: publicSettings() });
 });
 

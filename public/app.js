@@ -995,8 +995,8 @@ function renderInfoPanel() {
       <div class="conv-row"><span class="conv-k">自动翻译</span>
         <label class="switch sm"><input type="checkbox" id="autoTrans" ${autoOn ? 'checked' : ''}><i></i></label>
       </div>
-      <div class="muted sm">开启后：新消息自动翻译成中文；关闭后仅在你点击气泡「立即翻译」时才翻译。</div>
-      <div class="conv-row"><span class="conv-k">发送设置</span><span class="muted sm">回车 = 翻译并发送 · Shift+Enter 换行</span></div>
+      <div class="muted sm">开启后：客户新消息自动翻译成中文；关闭后仅在你点击气泡「立即翻译」时才翻译。你自己发送的消息始终不自动翻译，按需点「立即翻译」。</div>
+      <div class="conv-row"><span class="conv-k">发送设置</span><span class="muted sm">Enter = 原样发送 · Shift+Enter 换行 · 需要时点输入框「立即翻译」</span></div>
     </div>
 
     <div class="info-sec">客户档案</div>
@@ -1279,14 +1279,33 @@ function renderMessages() {
     }
     const side = m.dir === 'in' ? 'in' : 'out';
     const mediaHtml = mediaHtmlOf(m);
-    // 译文：只有已翻译的消息才显示译文；没翻译的在气泡内给「立即翻译」按钮（历史对话不自动翻译，新消息自动翻译）
+    // 客户图片识别标签：识别到官网款式时显示款式名+置信度，便于业务员快速了解客户看中的款
+    let imgRecHtml = '';
+    if (m.dir === 'in' && m.type === 'image' && m.meta && m.meta.startsWith('{')) {
+      const mj = parseJsonSafe(m.meta);
+      const rec = mj && mj.image_recognition;
+      if (rec && typeof rec === 'object') {
+        const confMap = { high: '高', medium: '中', low: '低' };
+        if (rec.is_bag === false) imgRecHtml = `<div class="img-rec muted">已识别：非箱包图片</div>`;
+        else if (rec.best) {
+          const conf = confMap[rec.confidence] || '低';
+          const t = `${rec.best.title || ''}${rec.best.sku ? ` · ${rec.best.sku}` : ''}`.slice(0, 90);
+          imgRecHtml = `<div class="img-rec" title="${esc(rec.description_zh || '')}"><span class="img-rec-tag">款 ${esc(conf)}</span>${esc(t)}</div>`;
+        } else if (rec.description_zh) {
+          imgRecHtml = `<div class="img-rec muted" title="${esc(rec.description_zh)}">已识别：${esc(String(rec.description_zh).slice(0, 46))}</div>`;
+        } else if (rec.error) {
+          imgRecHtml = `<div class="img-rec muted">图片识别暂不可用</div>`;
+        }
+      }
+    }
+    // 译文：已翻译的显示译文；没翻译的在气泡内给「立即翻译」按钮（自己发的消息也不自动翻译，按需点按钮）
     let trHtml = '';
     const raw = String(m.text || '').trim();
     if (m.translated) {
       const mj = parseJsonSafe(m.meta);
       const isOrig = (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
       trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
-    } else if (raw.length >= 2 && !raw.startsWith('[') && !(m.dir === 'out' && /[\u4e00-\u9fff]/.test(raw))) {
+    } else if (raw.length >= 2 && !raw.startsWith('[')) {
       const busy = state.translating.has(m.id);
       trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
     }
@@ -1309,6 +1328,7 @@ function renderMessages() {
       <div class="bubble${m.sender === 'ai' ? ' from-ai' : ''}${q ? ' has-quote' : ''}">
         ${quoteHtml}
         ${mediaHtml}
+        ${imgRecHtml}
         ${bodyText}
         ${trHtml}
         <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}${flags}<span class="mtime">${fmtTime(m.ts, false)}</span>${receiptHtml(m)}${more}</div>
@@ -1405,11 +1425,10 @@ async function sendMessage() {
     const nowTs = Date.now();
     state.messages.push({
       id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
-      text: res.sent || text, translated: res.translated ? (res.original || text) : '', media: '', ts: nowTs, wa_ts: nowTs,
-      reply_to: res.reply_to || '', meta: res.translated ? 'orig' : '',
+      text: res.sent || text, translated: '', media: '', ts: nowTs, wa_ts: nowTs,
+      reply_to: res.reply_to || '', meta: '',
     });
     renderMessages();
-    if (res.translated) toast('已翻译并发送');
     state.threadSig = '';
     loadThread(true);
   } catch (e) {
@@ -1421,6 +1440,31 @@ async function sendMessage() {
   }
 }
 $('#btnSend').addEventListener('click', sendMessage);
+// 输入框「立即翻译」：只翻译输入内容、不发送，确认后再点发送
+$('#btnTranslateInput')?.addEventListener('click', async () => {
+  const input = $('#msgInput');
+  const text = input.value.trim();
+  if (!text || !state.currentJid) return;
+  const btn = $('#btnTranslateInput');
+  const oldLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '翻译中…';
+  try {
+    const r = await api('/api/translate-text', { method: 'POST', body: { jid: state.currentJid, text } });
+    if (r.translated && r.translated !== text) {
+      input.value = r.translated;
+      input.dispatchEvent(new Event('input'));
+      toast('已翻译为原文的客户语言，确认后点发送');
+    } else {
+      toast('无需翻译');
+    }
+  } catch (e) {
+    toast('翻译失败：' + (e.message || '请稍后重试'));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+  }
+});
 $('#msgInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
@@ -1436,7 +1480,7 @@ function openMsgMenu(id, x, y) {
   const m = state.messages.find((z) => z.id === id);
   if (!m) return;
   const menu = $('#msgMenu');
-  const canTrans = !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[') && !(m.dir === 'out' && /[\u4e00-\u9fff]/.test(String(m.text || '')));
+  const canTrans = !m.translated && String(m.text || '').trim().length >= 2 && !String(m.text || '').trim().startsWith('[');
   const items = [
     ['reply', '↩️ 回复'],
     ['copy', '📋 复制'],
@@ -1600,7 +1644,7 @@ function renderSuggestBar() {
     input.value = s.zh;
     input.focus();
     input.dispatchEvent(new Event('input'));
-    toast('已填入建议，点发送即可自动翻译成客户语言');
+    toast('已填入建议译文，点发送即可');
   }));
 }
 async function loadSuggestions(force = false) {
@@ -1788,7 +1832,7 @@ function renderQuickPanel() {
   const list = state.quickReplies || [];
   p.innerHTML = `<div class="qp-head"><span class="sg-title">⚡ 快捷回复</span><button class="icon-btn sm" id="qpClose" title="关闭">✕</button></div>
     <div class="qp-list">${list.length ? list.map((q) => `<div class="qp-item"><button class="qp-use" data-qid="${q.id}">${q.title ? `<b>${esc(q.title)}</b>` : ''}<span>${esc(q.content)}</span></button><button class="qp-del" data-delq="${q.id}" title="删除">✕</button></div>`).join('') : '<div class="muted sm" style="padding:8px">还没有快捷回复，在下面添加常用话术</div>'}</div>
-    <div class="qp-add"><input id="qrTitle" maxlength="30" placeholder="标题（可选）"><textarea id="qrContent" rows="2" maxlength="800" placeholder="常用话术内容，点击即可填入输入框，发送时自动翻译"></textarea><button class="btn sm primary" id="qrAdd">添加模板</button></div>`;
+    <div class="qp-add"><input id="qrTitle" maxlength="30" placeholder="标题（可选）"><textarea id="qrContent" rows="2" maxlength="800" placeholder="常用话术内容，点击即可填入输入框，原样发送"></textarea><button class="btn sm primary" id="qrAdd">添加模板</button></div>`;
   $('#qpClose')?.addEventListener('click', () => p.classList.add('hidden'));
   p.querySelectorAll('.qp-use').forEach((b) => b.addEventListener('click', () => {
     const q = state.quickReplies.find((x) => String(x.id) === String(b.dataset.qid));
@@ -2424,7 +2468,8 @@ async function openSettings() {
   const s = state.settings || {};
   let co = {};
   try { co = JSON.parse(s.company || '{}'); } catch {}
-  $('#setMoq').value = s.moq || 30;
+  $('#setMoqStyle').value = s.moq_style || s.moq || 30;
+  $('#setMoqOrder').value = s.moq_order || 300;
   $('#setAMin').value = s.a_min_score || 5.5;
   $('#setName').value = co.name || '';
   $('#setWebsite').value = co.website || '';
@@ -2477,8 +2522,10 @@ $('#btnSaveSettings').addEventListener('click', async () => {
       return;
     }
   }
+  const moqStyle = $('#setMoqStyle').value;
+  const moqOrder = $('#setMoqOrder').value;
   const body = {
-    moq: $('#setMoq').value, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
+    moq: moqStyle, moq_style: moqStyle, moq_order: moqOrder, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
     kb_notes: $('#setKbNotes').value.trim(),
     sample_policy: $('#setSamplePolicy').value.trim(),
     ai_followup_enabled: $('#setFollowEnabled').value,
@@ -2966,9 +3013,9 @@ fillCurSelects();
 (function syncComposerPlaceholder() {
   const el = $('#msgInput'); if (!el) return;
   const small = window.matchMedia('(max-width: 900px)').matches;
-  el.placeholder = small ? '输入消息，自动翻译' : '输入中文或英文，自动翻译发送';
+  el.placeholder = small ? '输入消息，原样发送' : '输入消息原样发送，需要时点「立即翻译」';
   window.addEventListener('resize', () => {
-    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入消息，自动翻译' : '输入中文或英文，自动翻译发送';
+    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入消息，原样发送' : '输入消息原样发送，需要时点「立即翻译」';
   });
 })();
 

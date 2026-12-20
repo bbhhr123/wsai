@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=22">
+  <link rel="stylesheet" href="/style.css?v=24">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -222,7 +222,8 @@
             <div class="composer-main">
               <button id="btnAttach" class="cmp-btn" title="附件：图片 / 视频 / 文档 / 音频 / 快捷回复">＋</button>
               <button id="btnEmoji" class="cmp-btn" title="表情">😊</button>
-              <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入中文或英文，自动翻译发送；可直接粘贴图片（Ctrl+V）"></textarea>
+              <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行；Ctrl+V 可直接粘贴图片；不会自动翻译，需要时点「立即翻译」" placeholder="输入消息原样发送，需要时点「立即翻译」；可粘贴图片（Ctrl+V）"></textarea>
+              <button id="btnTranslateInput" class="cmp-btn" title="把输入内容翻译成客户语言（不自动发送）">立即翻译</button>
               <button id="btnSuggest" class="cmp-btn cmp-suggest" title="AI 聊天建议">✨</button>
               <button id="btnSend" class="btn primary send-btn">发送</button>
             </div>
@@ -292,10 +293,12 @@
     <div class="modal-card">
       <div class="modal-head"><b>AI 与工作台设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
       <div class="modal-body">
-        <div class="grid2">
-          <label>起订量 MOQ（件/款）<input id="setMoq" type="number" min="1"></label>
+        <div class="grid3">
+          <label>每款最低起订量（件/款）<input id="setMoqStyle" type="number" min="1"></label>
+          <label>每单最低起订量（件/单）<input id="setMoqOrder" type="number" min="1"></label>
           <label>A 类最低分<input id="setAMin" type="number" step="0.5"></label>
         </div>
+        <p class="muted" style="font-size:12px;margin:-4px 0 0">两个起订量独立设置：每款=单个款式的最低数量；每单=整张订单的最低数量。AI 回答客户 MOQ 时会同时说明这两个口径。</p>
         <label>公司名称<input id="setName" type="text"></label>
         <div class="grid2">
           <label>官网<input id="setWebsite" type="text"></label>
@@ -309,7 +312,7 @@
         <label>微信号（客户索要微信时 AI 自动发给客户）<input id="setWechat" type="text" maxlength="64" placeholder="填写你的微信号，例如 orientcarry88；留空则 AI 不主动提供微信"></label>
         <p class="muted" style="font-size:12px;margin:-2px 0 0">换人或转卖时：在这里修改业务员姓名、公司资料、微信号、官网、API Key 和模型即可，AI 身份和话术会自动跟随新资料。</p>
         <div class="grid2">
-          <label>起订量说明<input id="setMoqNote" type="text"></label>
+          <label>起订量补充说明（可选，不要写与上面冲突的数字）<input id="setMoqNote" type="text" placeholder="如：混色/定制款以业务员确认为准"></label>
           <label>付款方式<input id="setPayment" type="text"></label>
         </div>
         <label>物流口径<input id="setShipping" type="text"></label>
@@ -319,7 +322,7 @@
         <div class="llm-box">
           <div class="llm-title">知识库（官网产品目录 + FAQ + 你的补充资料）</div>
           <div id="kbStats" class="kb-stats muted">加载中…</div>
-          <label>补充知识库资料（公司政策 / 产品说明 / 价格口径 / 常问问题，AI 接待与建议都会参考）<textarea id="setKbNotes" rows="4" placeholder="例如：样品费 30 美金含运费，下单后抵扣；常用颜色现货 3 天发出…"></textarea></label>
+          <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="4" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
           <div class="grid3">
             <label>AI 自动跟进<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
             <label>沉默多久后跟进（分钟）<input id="setFollowAfter" type="number" min="10" max="1440"></label>
@@ -355,6 +358,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=22"></script>
+  <script src="/app.js?v=24"></script>
 </body>
 </html>

@@ -6,6 +6,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { translateToZh, translateToLang, translateInbound } from './llm.js';
 import { aiRespond, setSendFn, setMediaSendFn } from './screen.js';
+import { recognizeInboundImage } from './vision.js';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -852,6 +853,24 @@ async function handleOne(sock, m) {
       } catch (e) { console.warn('[tr] 译中失败:', e.message); }
     }
   });
+  // 客户发来图片：后台识别（OCR 标题/SKU/URL + 官网图片指纹 + 视觉复核），结果写入该消息 meta；
+  // 同一个 jid 队列保证 AI 回复会等图片识别完成后再生成（客户连发文字+图片也能带上识别结果）
+  if (type === 'image' && mediaName) {
+    enqueue(jid, async () => {
+      try {
+        const fp = path.join(config.mediaDir, mediaName);
+        const rec = await recognizeInboundImage(fp, { lang: (db.getContact(jid) || {}).lang || 'en', mediaName });
+        const cur = db.getMessage(id);
+        let metaObj = {};
+        try { metaObj = JSON.parse(cur?.meta || '{}') || {}; } catch {}
+        metaObj.image_recognition = rec;
+        db.updateMessage(id, { meta: JSON.stringify(metaObj) });
+        log(`[vision] 图片识别 ${id}: ok=${rec.ok} bag=${rec.is_bag} best=${rec.best?.sku || rec.best?.slug || '-'} conf=${rec.confidence} method=${rec.match_method}${rec.error ? ` err=${rec.error}` : ''}`);
+      } catch (e) {
+        console.warn('[vision] 图片识别异常:', String(e?.message || e).slice(0, 200));
+      }
+    });
+  }
   const cAfter = db.getContact(jid);
   if (cAfter && cAfter.status === 'ai') scheduleAiReply(jid);
 }
@@ -1190,47 +1209,27 @@ export function cleanupMedia({
   } catch (e) { console.warn('[media-clean]', e.message); return 0; }
 }
 
-/** 网页后台人工发送：中文/英文自动翻成客户语言再发（优先队列 + 超时兜底，尽量秒发）；支持引用回复 */
+/** 网页后台人工发送：按我输入的内容原样发送，不自动翻译（需要时在输入框或气泡点「立即翻译」手动翻译）；支持引用回复 */
 export async function humanSend(jid, text, opts = {}) {
   const t = String(text || '').trim();
   if (!t) throw new Error('内容为空');
   if (t.length > 4000) throw new Error('内容过长（最多 4000 字）');
   const c = db.getContact(jid);
   if (!c) throw new Error('联系人不存在');
-  const lang = (c.lang || 'en').toLowerCase();
-  let out = t;
-  try {
-    const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 12000);
-    const r = await Promise.race([
-      translateToLang(t, lang, { priority: true }),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
-    ]);
-    if (r) out = r;
-  } catch (e) {
-    console.warn('[send] 翻译失败/超时:', e.message);
-    // 中文消息翻译失败时绝不把中文原样发给外国客户；直接报错让用户重试，宁可慢一点也不丢专业度
-    if (/[\u4e00-\u9fff]/.test(t) && lang !== 'zh') {
-      throw new Error(`翻译服务暂时不可用，消息未发送（${String(e.message || '请稍后重试').slice(0, 60)}）`);
-    }
-    out = t;
-  }
-  if (out === t && /[\u4e00-\u9fff]/.test(t) && lang !== 'zh') {
-    throw new Error('翻译服务暂时不可用，消息未发送，请稍后重试');
-  }
+  const out = t;
   const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
-  const sentId = await sendNow(jid, out, { quoted }); // 不再等待模拟打字延迟
+  const sentId = await sendNow(jid, out, { quoted });
   const now = Date.now();
-  // 我发出的中文不送翻译：这里只把"我输入的原文"存进 translated（若与发出的语言不同），界面按「原文」展示
   db.addMessage({
     id: sentId || `hm-${now}-${Math.random().toString(36).slice(2, 8)}`,
     jid, dir: 'out', sender: 'human', type: 'text',
-    text: out, translated: out === t ? '' : t, ts: now, wa_ts: now, ack: 1, ack_ts: now,
-    meta: out === t ? '' : 'orig', reply_to: stored,
+    text: out, translated: '', ts: now, wa_ts: now, ack: 1, ack_ts: now,
+    meta: '', reply_to: stored,
   });
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(jid, now);
   db.clearUnread(jid);
-  return { sent: out, original: t, translated: out !== t, id: sentId, reply_to: stored };
+  return { sent: out, original: t, translated: false, id: sentId, reply_to: stored };
 }
 
 const MEDIA_KINDS = ['image', 'video', 'audio', 'document'];
@@ -1266,25 +1265,9 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const filePath = path.join(config.mediaDir, storedName);
   fs.writeFileSync(filePath, buffer);
   const safeFileName = String(fileName || `${k}.${ext}`).replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || `${k}.${ext}`;
-  // 说明文字与真人发消息一致：中文自动翻成客户语言（优先队列 + 超时兜底），避免把中文说明直接发给客户
-  let outCap = cap;
-  let capTranslated = false;
-  const targetLang = (c.lang || 'en').toLowerCase();
-  if (cap && /[\u4e00-\u9fff]/.test(cap) && targetLang !== 'zh') {
-    try {
-      const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 12000);
-      const tr = await Promise.race([
-        translateToLang(cap, targetLang, { priority: true }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
-      ]);
-      if (tr && tr !== cap && !/[\u4e00-\u9fff]/.test(tr)) { outCap = tr; capTranslated = true; }
-      else throw new Error('翻译结果异常');
-    } catch (e) {
-      console.warn('[send-media] 说明翻译失败:', e.message);
-      try { fs.unlinkSync(filePath); } catch {}
-      throw new Error(`说明文字翻译失败，未发送（${String(e.message || '请稍后重试').slice(0, 60)}）`);
-    }
-  }
+  // 说明文字按我输入的原样发送，不自动翻译（需要时在输入框点「立即翻译」后再发送）
+  const outCap = cap;
+  const capTranslated = false;
   const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap }
     : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap }
     : k === 'audio' ? { audio: buffer, mimetype: mime }
@@ -1304,9 +1287,9 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const metaOut = JSON.stringify({ ...(k === 'document' ? { fileName: safeFileName } : {}), ...(capTranslated ? { orig: true } : {}) });
   db.addMessage({
     id: sentId, jid, dir: 'out', sender: 'human', type: k,
-    text: outCap, translated: capTranslated ? cap : '', media: storedName, ts: now, wa_ts: now,
+    text: outCap, translated: '', media: storedName, ts: now, wa_ts: now,
     ack: 1, ack_ts: now,
-    meta: (k === 'document' || capTranslated) ? metaOut : '', reply_to: stored,
+    meta: k === 'document' ? metaOut : '', reply_to: stored,
   });
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(jid, now);
@@ -1402,7 +1385,11 @@ export async function translateMessageById(id) {
         if (c && (c.bot_turns || 0) === 0 && c.lang !== r.lang) db.updateContact(m.jid, { lang: r.lang });
       }
     } else {
-      zh = await translateToZh(t, { priority: true });
+      // 我方消息默认译成中文；若我发的是中文且客户是外语客户，则译成客户语言供参考/复制
+      const c = db.getContact(m.jid);
+      const clang = String(c?.lang || 'en').toLowerCase();
+      if (/[\u4e00-\u9fff]/.test(t) && clang && clang !== 'zh') zh = await translateToLang(t, clang, { priority: true });
+      else zh = await translateToZh(t, { priority: true });
     }
   } catch (e) {
     console.warn('[translate] 单条翻译失败:', e.message);
@@ -1412,6 +1399,7 @@ export async function translateMessageById(id) {
   }
   zh = String(zh || '').trim();
   if (!zh) throw new Error('翻译失败，请稍后重试');
+  if (zh === text) throw new Error('该消息无需翻译');
   if (zh !== text) db.setTranslated(mid, zh);
   return { translated: zh, cached: false };
 }

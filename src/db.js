@@ -152,14 +152,17 @@ const DEFAULT_COMPANY = {
   address: 'China',
   intro:
     'Bag manufacturer and export partner based in China. Supports OEM/ODM (logo, woven label, packaging), samples before bulk orders.',
-  moqNote: '30 pcs per colour per style (MOQ negotiable for mixed styles)',
+  moqNote: '',
   payment: '100% before shipment',
   shipping: 'Worldwide shipping; freight quoted by the sales manager after details are confirmed',
 };
 
 export const DEFAULT_SETTINGS = {
   ai_global: '1',
+  // moq 为旧字段（保留给历史数据）；moq_style=每款最低起订量，moq_order=每单最低起订量
   moq: '30',
+  moq_style: '30',
+  moq_order: '300',
   a_min_score: '5.5',
   company: JSON.stringify(DEFAULT_COMPANY),
   extra_prompt: '',
@@ -194,6 +197,19 @@ export function setSetting(key, value) {
 export function allSettings() {
   const out = { ...DEFAULT_SETTINGS };
   for (const row of db.prepare('SELECT key, value FROM kv').all()) out[row.key] = row.value;
+  // 兼容旧库：把旧的单个 moq 口径迁移到“每款起订量”，并为“每单起订量”补默认值
+  const validPositive = (v) => Number.isFinite(Number(v)) && Number(v) > 0;
+  if (!validPositive(out.moq_style)) out.moq_style = validPositive(out.moq) ? String(Math.round(Number(out.moq))) : DEFAULT_SETTINGS.moq_style;
+  if (!validPositive(out.moq_order)) out.moq_order = DEFAULT_SETTINGS.moq_order;
+  if (!validPositive(out.moq)) out.moq = out.moq_style;
+  // 清理旧版存进 company.moqNote 的“300 pcs per colour per style”等与两个新字段冲突的数字说明
+  try {
+    const co = JSON.parse(out.company || '{}');
+    if (typeof co.moqNote === 'string' && /^\s*\d+\s*(?:pcs?|pieces?)?\b.*\bper\s+(?:colou?r|style)\b/i.test(co.moqNote)) {
+      co.moqNote = '';
+      out.company = JSON.stringify(co);
+    }
+  } catch {}
   return out;
 }
 
