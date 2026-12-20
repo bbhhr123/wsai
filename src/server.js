@@ -601,7 +601,8 @@ app.post('/api/settings', async (c) => {
     const r = resolveSpec(spec);
     if (!r) return false;
     const p = catalog().find((x) => x.id === r.providerId);
-    return !!(p && Array.isArray(p.models) && p.models.includes(r.model));
+    if (!p || !Array.isArray(p.models)) return false;
+    return p.models.some((m) => (typeof m === 'string' ? m : m && m.id) === r.model);
   };
   for (const [k, label] of [['llm_model_chat', '对话/成交模型'], ['llm_model_translate', '翻译模型']]) {
     if (body[k] === undefined) continue;
