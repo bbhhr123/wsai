@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 04:10",
+  "libraryUpdatedAt": "2026-12-21 05:04",
   "category": {
     "id": "distributor_brand_v8",
     "label": "渠道商 / 品牌商 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-20T20:49:47.967Z",
+  "exportedAt": "2026-12-20T21:04:31.633Z",
   "items": [
     "批发商/经销商关心稳定供货、补货节奏、品类是否齐全、包装与价格竞争力；问常卖品类、目标市场与补货计划，不编库存或交期。",
     "品牌商/private label 关心材质、工艺、logo 位置与颜色、包装、确认样和大货一致性；先问品牌定位、目标客群与定制范围，不擅自承诺 OEM 免费或认证。",

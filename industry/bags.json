@@ -2,7 +2,7 @@
   "industry": "bags",
   "name": "箱包",
   "version": "2026-12-21-v1",
-  "updatedAt": "2026-12-21 04:10",
+  "updatedAt": "2026-12-21 05:04",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [
@@ -202,6 +202,22 @@
       "excerpt": "Original leather → AI: do you want genuine leather (cowhide) or PU leather?",
       "why": "客户已回答 Original leather（真皮），AI 又反问要真皮还是 PU，等于忽略客户回答。",
       "rule": "客户说 original leather、genuine leather 或真皮时，视为已选真皮，不要再问真皮还是 PU；直接确认真皮款式、预算和数量，并发最多1~2张真皮产品卡片或真皮分类链接。"
+    },
+    {
+      "id": "rv_1797800671521_ind_11",
+      "ts": 1797800671521,
+      "createdAt": "2026-12-21 05:04",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Mohammad Shahzad Sheikh",
+      "jid": "923329687766@s.whatsapp.net",
+      "type": "product_fact_fabricated",
+      "severity": "medium",
+      "excerpt": "AI: zyx-a01-backpack — comes in Black, Grey, Red, Blue / This one's been popular",
+      "why": "介绍具体款式只引用产品资料真实属性，不编造颜色、材质或热卖卖点。",
+      "rule": "客户要 replica/counterfeit 品牌包时明确拒绝仿牌并引导自有品牌 OEM/ODM，不追问仿牌款；介绍具体款式只引用产品资料真实属性，不编造颜色、材质、尺寸或热卖卖点。"
     }
   ],
   "sources": [

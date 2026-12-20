@@ -2,16 +2,16 @@
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
   "libraryVersion": "2026-12-21-v1",
-  "libraryUpdatedAt": "2026-12-21 04:10",
+  "libraryUpdatedAt": "2026-12-21 05:04",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（箱包行业）",
     "path": [
       "review_rules"
     ],
-    "count": 10
+    "count": 11
   },
-  "exportedAt": "2026-12-20T20:49:47.968Z",
+  "exportedAt": "2026-12-20T21:04:31.633Z",
   "items": [
     {
       "id": "rv_1797793278765_ind_1",
@@ -168,6 +168,22 @@
       "excerpt": "Original leather → AI: do you want genuine leather (cowhide) or PU leather?",
       "why": "客户已回答 Original leather（真皮），AI 又反问要真皮还是 PU，等于忽略客户回答。",
       "rule": "客户说 original leather、genuine leather 或真皮时，视为已选真皮，不要再问真皮还是 PU；直接确认真皮款式、预算和数量，并发最多1~2张真皮产品卡片或真皮分类链接。"
+    },
+    {
+      "id": "rv_1797800671521_ind_11",
+      "ts": 1797800671521,
+      "createdAt": "2026-12-21 05:04",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Mohammad Shahzad Sheikh",
+      "jid": "923329687766@s.whatsapp.net",
+      "type": "product_fact_fabricated",
+      "severity": "medium",
+      "excerpt": "AI: zyx-a01-backpack — comes in Black, Grey, Red, Blue / This one's been popular",
+      "why": "介绍具体款式只引用产品资料真实属性，不编造颜色、材质或热卖卖点。",
+      "rule": "客户要 replica/counterfeit 品牌包时明确拒绝仿牌并引导自有品牌 OEM/ODM，不追问仿牌款；介绍具体款式只引用产品资料真实属性，不编造颜色、材质、尺寸或热卖卖点。"
     }
   ]
 }

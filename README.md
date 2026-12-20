@@ -1,7 +1,7 @@
 # wsai 知识库自动备份（GitHub 专用分支）
 
-- 最近备份时间（北京时间）：2026-12-21 04:49
-- 本次触发原因：知识库补充资料与提示词更新
+- 最近备份时间（北京时间）：2026-12-21 05:04
+- 本次触发原因：天贸复盘回灌
 - 备份位置：GitHub 仓库 `bbhhr123/wsai` 的 `kb-backup` 分支（与代码分支分开，互不干扰）
 - 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，服务器自动重新生成本目录并直接推送到 GitHub；每次提交都保留历史版本。
 - 项目代码仓库每次发布同步双备份到 Gitee 与 GitHub（同一版本号、同一标签、同一更新说明）；知识库只备份到 GitHub。
@@ -19,8 +19,8 @@
 ### 通用销售谈判库
 
 - 版本：2026-12-21-v9
-- 更新时间（北京时间）：2026-12-21 04:10
-- 条目总数：534 条（111 个分类）
+- 更新时间（北京时间）：2026-12-21 05:04
+- 条目总数：538 条（111 个分类）
 - 整库文件：[general/sales_playbook.json](general/sales_playbook.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -135,13 +135,13 @@
 | 买家心理与跨文化 v8 | `buyer_psychology_culture_v8` | 10 | [general/categories/buyer_psychology_culture_v8.json](general/categories/buyer_psychology_culture_v8.json) |
 | 售后复购增长 v8 | `after_sales_growth_v8` | 8 | [general/categories/after_sales_growth_v8.json](general/categories/after_sales_growth_v8.json) |
 | AI 语气红线 v8 | `ai_tone_guard_v8` | 10 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
-| 复盘规则（通用销售 / 谈判） | `review_rules` | 20 | [general/categories/review_rules.json](general/categories/review_rules.json) |
+| 复盘规则（通用销售 / 谈判） | `review_rules` | 24 | [general/categories/review_rules.json](general/categories/review_rules.json) |
 
 ### 行业技能库（箱包）
 
 - 版本：2026-12-21-v1
-- 更新时间（北京时间）：2026-12-21 04:10
-- 条目总数：45 条（4 个分类）
+- 更新时间（北京时间）：2026-12-21 05:04
+- 条目总数：46 条（4 个分类）
 - 整库文件：[industry/bags.json](industry/bags.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -149,7 +149,7 @@
 | 箱包术语 / 材质 / 工艺 | `glossary` | 16 | [industry/categories/glossary.json](industry/categories/glossary.json) |
 | 箱包对话技巧 | `dialogue_tips` | 14 | [industry/categories/dialogue_tips.json](industry/categories/dialogue_tips.json) |
 | 箱包产品卡片纪律 | `product_card_policy` | 5 | [industry/categories/product_card_policy.json](industry/categories/product_card_policy.json) |
-| 复盘规则（箱包行业） | `review_rules` | 10 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
+| 复盘规则（箱包行业） | `review_rules` | 11 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
 
 ### 补充资料与提示（纯文本原文）
 
