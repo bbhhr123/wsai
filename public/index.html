@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b141a">
+  <title>wsai · WhatsApp 询盘初筛</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
+</head>
+<body>
+  <!-- 登录 -->
+  <div id="loginView" class="login-view hidden">
+    <form id="loginForm" class="login-card">
+      <div class="brand-lg">wsai</div>
+      <p class="muted">WhatsApp 询盘 AI 初筛与接待台</p>
+      <input id="loginPassword" type="password" placeholder="后台密码" autocomplete="current-password" required>
+      <button class="btn primary wide" type="submit">登录</button>
+      <p id="loginErr" class="err"></p>
+    </form>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="appView" class="app hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="side-head">
+        <div class="brand">wsai<span class="brand-sub">询盘初筛</span></div>
+        <div class="side-actions">
+          <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
+          <button id="btnWa" class="wa-pill" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
+        </div>
+      </div>
+      <div class="search-row"><input id="searchInput" placeholder="搜索 姓名 / 号码 / 摘要"></div>
+      <div class="chips" id="chips">
+        <button data-filter="all" class="chip active">全部</button>
+        <button data-filter="todo" class="chip">待处理</button>
+        <button data-filter="A" class="chip">A 类</button>
+        <button data-filter="B" class="chip">B 类</button>
+        <button data-filter="C" class="chip">C 类</button>
+      </div>
+      <div class="ai-row">
+        <span>AI 自动接待</span>
+        <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
+      </div>
+      <div id="statsRow" class="stats-row"></div>
+      <div id="contactList" class="contact-list"></div>
+    </aside>
+
+    <main id="chatPane" class="chat-pane">
+      <div id="emptyChat" class="empty-chat">
+        <div class="empty-logo">wsai</div>
+        <p>从左侧选一个客户开始聊；新询盘由 AI 自动接待并按 A/B/C 分级</p>
+      </div>
+
+      <div id="chatView" class="chat-view hidden">
+        <header class="chat-head">
+          <button id="btnBack" class="icon-btn back-btn" title="返回列表">←</button>
+          <div class="chat-title">
+            <div class="chat-name"><span id="chatName"></span><span id="chatBadge" class="badge"></span></div>
+            <div class="chat-sub" id="chatSub"></div>
+          </div>
+          <div class="chat-actions">
+            <button id="btnTakeover" class="btn sm">人工接管</button>
+            <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
+            <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
+          </div>
+        </header>
+
+        <section id="infoPanel" class="info-panel hidden"></section>
+
+        <div id="messages" class="messages"></div>
+
+        <footer class="composer">
+          <textarea id="msgInput" rows="1" placeholder="输入中文或英文，发送时自动翻译成客户语言 · Enter 发送 / Shift+Enter 换行"></textarea>
+          <button id="btnSend" class="btn primary">发送</button>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <!-- WhatsApp 连接弹窗 -->
+  <div id="waModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b>WhatsApp 连接</b><button class="icon-btn modal-close" data-close="waModal">✕</button></div>
+      <div id="waModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b>初筛设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
+      <div class="modal-body">
+        <div class="grid2">
+          <label>起订量 MOQ（件/款）<input id="setMoq" type="number" min="1"></label>
+          <label>A 类最低分<input id="setAMin" type="number" step="0.5"></label>
+        </div>
+        <label>公司名称<input id="setName" type="text"></label>
+        <div class="grid2">
+          <label>官网<input id="setWebsite" type="text"></label>
+          <label>对外地址（只写 China）<input id="setAddress" type="text"></label>
+        </div>
+        <label>公司简介（英文一句）<input id="setIntro" type="text"></label>
+        <div class="grid2">
+          <label>起订量说明<input id="setMoqNote" type="text"></label>
+          <label>付款方式<input id="setPayment" type="text"></label>
+        </div>
+        <label>物流口径<input id="setShipping" type="text"></label>
+        <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="4"></textarea></label>
+        <div class="modal-foot">
+          <span id="setMsg" class="muted"></span>
+          <button id="btnSaveSettings" class="btn primary">保存设置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

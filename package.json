@@ -1,0 +1,23 @@
+{
+  "name": "wsai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WhatsApp 询盘 AI 初筛与接待台（Baileys 协议层 + 网页后台）",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "build-kb": "node scripts/build-kb.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "baileys": "^7.2.4",
+    "better-sqlite3": "^12.11.1",
+    "hono": "^5.0.3",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  }
+}

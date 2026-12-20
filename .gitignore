@@ -1,0 +1,11 @@
+node_modules/
+.env
+logs/
+*.log
+data/auth/
+data/media/
+data/wsai.db
+data/wsai.db-*
+data/backups/
+.DS_Store
+Thumbs.db
