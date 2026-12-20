@@ -122,7 +122,7 @@ async function loadWa() {
     const data = await api('/api/wa/status');
     state.wa = data.wa;
     renderWaPill();
-    if (!$('#waModal').classList.contains('hidden')) renderWaModal();
+    // 弹窗由 refreshWaModal 单独轮询渲染，这里不再重复渲染，避免闪烁
   } catch {}
 }
 
@@ -396,6 +396,38 @@ $('#btnWa').addEventListener('click', () => { $('#waModal').classList.remove('hi
 $('#btnSettings').addEventListener('click', openSettings);
 
 let waModalTimer = null;
+let waModalBuilt = false;
+let lastQrUrl = '';
+let lastCode = '';
+let lastResetState = '';
+
+function ensureWaModal() {
+  if (waModalBuilt) return;
+  waModalBuilt = true;
+  $('#waModalBody').innerHTML = `
+    <p class="muted" id="waStatusLine"></p>
+    <div id="waCodeArea" style="display:none"></div>
+    <div id="waQrArea" class="qr-wrap" style="display:none">
+      <img id="waQrImg" alt="二维码">
+      <p class="muted">或：手机 WhatsApp → 已关联的设备 → 关联设备 → 扫描此二维码（二维码约 2 分钟自动换新一次，请尽快扫描）</p>
+    </div>
+    <div class="row-inline" id="waPairRow">
+      <input id="waPhone" inputmode="numeric" placeholder="手机号（带国家区号，只填数字，如 8613800138000）">
+      <button class="btn primary" id="btnWaPair">获取配对码</button>
+    </div>
+    <div id="waResetArea"></div>
+    <p class="muted" style="font-size:12px">提示：这是非官方协议层连接，请只用“被动回复来询盘的客户”，不要群发。</p>`;
+  $('#btnWaPair').onclick = async () => {
+    const phone = $('#waPhone').value.trim();
+    if (!phone) return toast('请输入手机号');
+    try {
+      await api('/api/wa/pair', { method: 'POST', body: { phone } });
+      toast('配对码已生成，请在手机上输入');
+      refreshWaModal();
+    } catch (e) { toast('获取失败：' + e.message); }
+  };
+}
+
 async function refreshWaModal() {
   try {
     const data = await api('/api/wa/status');
@@ -409,57 +441,82 @@ async function refreshWaModal() {
   }
 }
 
+// 增量更新弹窗：二维码/配对码/状态文字只有真正变化时才改 DOM，输入框与图片不会每 3 秒被重建
 function renderWaModal() {
+  ensureWaModal();
   const wa = state.wa || {};
-  const body = $('#waModalBody');
+  const statusLine = $('#waStatusLine');
+  const codeArea = $('#waCodeArea');
+  const qrArea = $('#waQrArea');
+  const qrImg = $('#waQrImg');
+  const pairRow = $('#waPairRow');
+  const resetArea = $('#waResetArea');
+
   if (wa.state === 'connected') {
-    body.innerHTML = `
-      <p>✅ 已连接 WhatsApp，号码标识：<b>${esc(wa.me || '-')}</b></p>
-      <p class="muted">手机仍是主机；服务器以“关联设备”身份收发消息。保持手机 WhatsApp 登录联网，不要退出。</p>
-      <button class="btn ghost" id="btnWaReset">清除登录并重新配对</button>`;
-    $('#btnWaReset').onclick = async () => {
-      if (!confirm('确定清除服务器上的 WhatsApp 登录态？清除后需要重新用手机配对。')) return;
-      await api('/api/wa/reset', { method: 'POST' });
-      toast('已清除，请重新配对');
-      refreshWaModal();
-    };
+    const t = `✅ 已连接 WhatsApp，号码标识：${wa.me || '-'}`;
+    if (statusLine.textContent !== t) statusLine.textContent = t;
+    codeArea.style.display = 'none';
+    qrArea.style.display = 'none';
+    pairRow.style.display = 'none';
+    lastQrUrl = ''; lastCode = '';
+    if (lastResetState !== 'connected') {
+      lastResetState = 'connected';
+      resetArea.innerHTML = `<p class="muted">手机仍是主机；服务器以“关联设备”身份收发消息。保持手机 WhatsApp 登录联网，不要退出。</p><button class="btn ghost" id="btnWaReset">清除登录并重新配对</button>`;
+      $('#btnWaReset').onclick = async () => {
+        if (!confirm('确定清除服务器上的 WhatsApp 登录态？清除后需要重新用手机配对。')) return;
+        await api('/api/wa/reset', { method: 'POST' });
+        toast('已清除，请重新配对');
+        refreshWaModal();
+      };
+    }
     return;
   }
-  const code = wa.pairingCode
-    ? `<div class="pair-code">${esc(wa.pairingCode)}</div>
+
+  const stText = wa.state === 'logged_out'
+    ? '已登出（需重新配对）。先点“清除登录态”再输入手机号获取新配对码。'
+    : '当前未连接。推荐用手机号获取配对码（最稳）；也可以直接扫下面的二维码。';
+  const line = stText + (wa.lastError ? ` · ${wa.lastError}` : '');
+  if (statusLine.textContent !== line) statusLine.textContent = line;
+  pairRow.style.display = '';
+
+  if (lastResetState !== wa.state) {
+    lastResetState = wa.state;
+    if (wa.state === 'logged_out') {
+      resetArea.innerHTML = '<button class="btn ghost" id="btnWaReset2">清除登录态</button>';
+      $('#btnWaReset2').onclick = async () => { await api('/api/wa/reset', { method: 'POST' }); refreshWaModal(); };
+    } else {
+      resetArea.innerHTML = '';
+    }
+  }
+
+  // 配对码：内容变化才重建
+  if (wa.pairingCode) {
+    if (lastCode !== wa.pairingCode) {
+      lastCode = wa.pairingCode;
+      codeArea.style.display = '';
+      codeArea.innerHTML = `<div class="pair-code">${esc(wa.pairingCode)}</div>
        <ol class="steps">
          <li>打开手机 WhatsApp → 设置 → <b>已关联的设备</b></li>
          <li>点 <b>关联设备</b> → <b>用手机号码关联</b></li>
          <li>输入上面这 8 位配对码（在手机上输入，不是在这台电脑）</li>
          <li>配对成功后本页会自动变成“已连接”</li>
-       </ol>`
-    : '';
-  const qrHtml = wa.qrDataUrl
-    ? `<div class="qr-wrap"><img src="${wa.qrDataUrl}" alt="QR"><p class="muted">或：手机 WhatsApp → 已关联的设备 → 关联设备 → 扫描此二维码</p></div>`
-    : '';
-  const stText = wa.state === 'logged_out'
-    ? '已登出（需重新配对）。先点“清除登录态”再输入手机号获取新配对码。'
-    : '当前未连接。输入要接入的 WhatsApp 手机号（带国家区号）获取配对码。';
-  body.innerHTML = `
-    <p class="muted">${esc(stText)}${wa.lastError ? ' · ' + esc(wa.lastError) : ''}</p>
-    ${code}${qrHtml}
-    <div class="row-inline">
-      <input id="waPhone" inputmode="numeric" placeholder="手机号（带国家区号，只填数字，如 8613800138000）">
-      <button class="btn primary" id="btnWaPair">获取配对码</button>
-    </div>
-    ${wa.state === 'logged_out' ? '<button class="btn ghost" id="btnWaReset2">清除登录态</button>' : ''}
-    <p class="muted" style="font-size:12px">提示：这是非官方协议层连接，请只用“被动回复来询盘的客户”，不要群发。</p>`;
-  $('#btnWaPair').onclick = async () => {
-    const phone = $('#waPhone').value.trim();
-    if (!phone) return toast('请输入手机号');
-    try {
-      const res = await api('/api/wa/pair', { method: 'POST', body: { phone } });
-      toast('配对码已生成，请在手机上输入');
-      refreshWaModal();
-    } catch (e) { toast('获取失败：' + e.message); }
-  };
-  const r2 = $('#btnWaReset2');
-  if (r2) r2.onclick = async () => { await api('/api/wa/reset', { method: 'POST' }); refreshWaModal(); };
+       </ol>`;
+    }
+  } else if (lastCode) {
+    lastCode = '';
+    codeArea.innerHTML = '';
+    codeArea.style.display = 'none';
+  }
+
+  // 二维码：只有换新码时才替换图片；换码间隙保留旧图，不闪烁
+  if (wa.qrDataUrl) {
+    if (lastQrUrl !== wa.qrDataUrl) { lastQrUrl = wa.qrDataUrl; qrImg.src = wa.qrDataUrl; }
+    qrArea.style.display = '';
+  } else if (lastQrUrl) {
+    qrArea.style.display = '';
+  } else {
+    qrArea.style.display = 'none';
+  }
 }
 
 // ---------- 设置弹窗 ----------

@@ -71,11 +71,16 @@ app.get('/api/bootstrap', (c) => {
 });
 
 // ---------- WhatsApp 连接 ----------
+let qrCache = { raw: '', url: '' };
 app.get('/api/wa/status', async (c) => {
   const wa = getWaState();
   let qrDataUrl = '';
-  if (wa.state === 'qr' && getQr()) {
-    try { qrDataUrl = await QRCode.toDataURL(getQr(), { width: 280, margin: 1 }); } catch {}
+  const raw = wa.state === 'qr' ? getQr() : '';
+  if (raw) {
+    if (qrCache.raw !== raw) {
+      try { qrCache = { raw, url: await QRCode.toDataURL(raw, { width: 280, margin: 1, errorCorrectionLevel: 'M' }) }; } catch {}
+    }
+    qrDataUrl = qrCache.url;
   }
   return c.json({ wa: { ...wa, qrDataUrl } });
 });
@@ -176,6 +181,14 @@ app.get('/api/media/:name', (c) => {
 });
 
 // ---------- 静态页面 ----------
+// 页面/脚本/样式不做强缓存，保证更新后刷新即生效
+app.use('/*', async (c, next) => {
+  await next();
+  const p = c.req.path;
+  if (c.res && (p === '/' || p.endsWith('.html') || p.endsWith('.js') || p.endsWith('.css'))) {
+    try { c.res.headers.set('Cache-Control', 'no-cache'); } catch {}
+  }
+});
 app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
