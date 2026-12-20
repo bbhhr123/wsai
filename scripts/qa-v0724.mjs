@@ -307,6 +307,8 @@ add('深挖修复：AI 跟进候选按到期+次数过滤不饿死；手机手�
   assert(screenSrc.includes('db.listAiFollowupCandidates(now, 30, maxF, minIdle)'), '跟进调度调用未传到期/次数参数');
   const pipeSrc = read('src/pipeline.js');
   assert(pipeSrc.includes("if (c && (c.status === 'ai' || c.needs_human))") && pipeSrc.includes('needs_human: 0, ai_next_followup_at: 0'), '手机手工回复未清除待人工状态');
+  assert(pipeSrc.includes('AI 回复临时失败') && pipeSrc.includes('scheduleAiReply(jid, attempt + 1)') && pipeSrc.includes("res.error === 'llm'") && pipeSrc.includes('attempt < 2'), 'AI 临时失败缺少退避重试');
+  assert(pipeSrc.includes("if (aiReplyTimers.get(jid) === rt) aiReplyTimers.delete(jid);"), 'AI 重试定时器未纳入人工接管取消链路');
   assert(pipeSrc.includes('ssePublish(\'msg\', { jid: target.jid, message: db.getMessage(targetId)'), 'reaction 更新缺少 SSE 推送');
   const serverSrc = read('src/server.js');
   assert(serverSrc.includes('汇率无效，无法把人民币单价折算为报价币种'), '单证保存缺少无效汇率拦截');

@@ -55,9 +55,10 @@ function cancelScheduledAi(jid) {
   const t = aiReplyTimers.get(jid);
   if (t) { clearTimeout(t); aiReplyTimers.delete(jid); }
 }
-function scheduleAiReply(jid) {
+function scheduleAiReply(jid, attempt = 0) {
   cancelScheduledAi(jid);
-  const delay = Math.max(2500, Number(process.env.AI_REPLY_DEBOUNCE_MS || 6500));
+  const baseDelay = Math.max(2500, Number(process.env.AI_REPLY_DEBOUNCE_MS || 6500));
+  const delay = baseDelay + (attempt > 0 ? 15000 * attempt : 0);
   const t = setTimeout(() => {
     aiReplyTimers.delete(jid);
     enqueue(jid, async () => {
@@ -66,7 +67,29 @@ function scheduleAiReply(jid) {
       const recent = db.getRecentMessages(jid, 1);
       const last = recent[recent.length - 1];
       if (!last || last.dir !== 'in') return; // 已被人工/AI 回复过，不重复抢话
-      await aiRespond(jid, sendPaced);
+      let retryable = false;
+      try {
+        const res = await aiRespond(jid, sendPaced);
+        // LLM 临时失败 / 坏 JSON 且客户最后一条仍是来信：退避重试，避免客户被永久晾着
+        if (res && (res.error === 'llm' || res.skipped === 'bad_json')) retryable = true;
+      } catch (e) {
+        console.error('[queue]', jid, e?.message);
+        retryable = true;
+      }
+      if (retryable && attempt < 2 && String(db.getSetting('ai_global') || '1') === '1') {
+        const c2 = db.getContact(jid);
+        const latest = db.getRecentMessages(jid, 1);
+        const lastNow = latest[latest.length - 1];
+        if (c2 && c2.status === 'ai' && lastNow && lastNow.dir === 'in') {
+          const rt = setTimeout(() => {
+            if (aiReplyTimers.get(jid) === rt) aiReplyTimers.delete(jid);
+            scheduleAiReply(jid, attempt + 1);
+          }, 20000 * (attempt + 1));
+          if (rt.unref) rt.unref();
+          aiReplyTimers.set(jid, rt);
+          console.warn(`[queue] ${jid} AI 回复临时失败，${20 * (attempt + 1)} 秒后第 ${attempt + 1} 次重试`);
+        }
+      }
     });
   }, delay);
   if (t.unref) t.unref();
