@@ -75,9 +75,15 @@ function localTimeStr(tz) {
 }
 function countryLabel(c) {
   if (!c) return '';
+  return c.country || c.country_code || '';
+}
+/** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体，Windows 上不会变成字母） */
+function countryChip(c) {
+  if (!c) return '';
+  const code = String(c.country_code || '').toUpperCase();
   const name = c.country || '';
-  if (!name) return c.country_code || '';
-  return `${flagEmoji(c.country_code)} ${name}`;
+  if (!code && !name) return '<span class="cc-badge cc-none">?</span> 未知国家';
+  return `${code ? `<span class="cc-badge">${esc(code)}</span>` : ''}${name ? ` ${esc(name)}` : ''}`;
 }
 function fmtDateTime(ts) {
   if (!ts) return '';
@@ -91,6 +97,51 @@ function toLocalInput(ts) {
 }
 function tagsOf(c) { return String(c.tags || '').split(',').map((s) => s.trim()).filter(Boolean); }
 function followDue(c) { return c.follow_up_at && c.follow_up_at <= Date.now(); }
+
+// ---------- 展示辅助：头像 / 昵称 / 号码 ----------
+function jidDigits(jid) { return String(jid || '').split('@')[0].replace(/\D/g, ''); }
+function isNumericName(name) {
+  const s = String(name || '').trim();
+  return !s || /^[\d\s+\-()]+$/.test(s);
+}
+function fmtPhone(p) {
+  const raw = String(p || '').trim();
+  const d = raw.replace(/\D/g, '');
+  if (!d) return raw;
+  if (d.length <= 7) return '+' + d;
+  if (d[0] === '1' && d.length >= 11) {
+    const tail = d.slice(11);
+    return `+1 ${d.slice(1, 4)}-${d.slice(4, 7)}-${d.slice(7, 11)}${tail ? ' ' + tail : ''}`;
+  }
+  if (d.startsWith('86') && d.length === 13) return `+86 ${d.slice(2, 5)} ${d.slice(5, 9)} ${d.slice(9)}`;
+  return '+' + d;
+}
+function displayName(c) {
+  if (!c) return '未命名客户';
+  const n = String(c.name || '').trim();
+  if (n && !isNumericName(n)) return n;
+  const p = c.phone || '';
+  if (p) return fmtPhone(p);
+  const id = String(c.jid || '').split('@')[0].replace(/\D/g, '');
+  return id ? `客户 ${id.slice(-6)}` : '未命名客户';
+}
+function hasRealName(c) { return !!c && !isNumericName(c.name); }
+function hashNum(s) { let h = 0; for (const ch of String(s ?? '')) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h; }
+function initialsOf(c) {
+  const n = String(c?.name || '').trim();
+  if (n && !isNumericName(n)) {
+    const parts = n.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return n.slice(0, 2).toUpperCase();
+  }
+  const d = String(c?.phone || jidDigits(c?.jid)).replace(/\D/g, '');
+  return d ? d.slice(-2) : '?';
+}
+function avatarHtml(c, cls = '') {
+  const seed = `av-${hashNum(c?.jid || c?.phone || '?') % 8}`;
+  const url = `/api/avatar/${encodeURIComponent(c?.jid || '')}`;
+  return `<div class="avatar ${seed} ${cls}"><span>${esc(initialsOf(c))}</span><img src="${url}" alt="" loading="lazy" decoding="async" onerror="this.remove()"></div>`;
+}
 
 // ---------- 登录 ----------
 function showLogin() {
@@ -212,9 +263,9 @@ function renderCustomers() {
       ? `<span class="${followDue(c) ? 'due-text' : ''}">${fmtDateTime(c.follow_up_at)}</span>${c.follow_up_note ? `<div class="muted sm">${esc(c.follow_up_note)}</div>` : ''}`
       : '<span class="muted">-</span>';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><b>${esc(c.name || c.phone)}</b><div class="muted sm">${esc(c.lang || '')}</div></td>
-      <td>${esc(countryLabel(c) || '未知')}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
-      <td>${esc(c.phone || '')}</td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><b>${esc(displayName(c))}</b><div class="muted sm">${esc(c.lang || '')}${c.note ? ' · 📝 ' + esc(c.note) : ''}</div></div></div></td>
+      <td>${countryChip(c) || '未知'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
+      <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
       <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div></td>
       <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
       <td>${tg || '<span class="muted">-</span>'}</td>
@@ -254,7 +305,7 @@ async function loadWa() {
 function renderStats() {
   const s = state.stats || {};
   $('#statsRow').innerHTML =
-    `客户 <b>${s.total || 0}</b>　A <b>${s.A || 0}</b>　B <b>${s.B || 0}</b>　C <b>${s.C || 0}</b>　⏰<b>${s.followup || 0}</b>`;
+    `客户 <b>${s.total || 0}</b>　A <b>${s.A || 0}</b>　B <b>${s.B || 0}</b>　C <b>${s.C || 0}</b>　待跟进 <b>${s.followup || 0}</b>`;
 }
 
 function renderContacts() {
@@ -266,7 +317,6 @@ function renderContacts() {
   }
   list.innerHTML = state.contacts.map((c) => {
     const active = c.jid === state.currentJid ? ' active' : '';
-    const initial = esc((c.name || c.phone || '?').trim().slice(0, 1).toUpperCase());
     const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
     const tags = [];
     if (followDue(c)) tags.push('<span class="tag due">⏰待跟进</span>');
@@ -276,14 +326,30 @@ function renderContacts() {
     else tags.push('<span class="tag closed">结束</span>');
     const unread = c.unread ? `<span class="unread">${c.unread}</span>` : '';
     const lt = localTimeStr(c.tz);
-    const ct = `${flagEmoji(c.country_code)} ${c.country || '未知国家'}${lt ? ' · 当地 ' + lt : ''}`;
+    const countryHtml = countryChip(c);
+    const phone = c.phone ? fmtPhone(c.phone) : '';
+    const metaBits = [];
+    if (lt) metaBits.push(`当地 ${lt}`);
+    if (phone && hasRealName(c)) metaBits.push(phone);
+    if (c.lang) metaBits.push(String(c.lang).toUpperCase());
+    const aliasId = (!c.phone && !hasRealName(c)) ? `ID ${String(c.jid || '').split('@')[0].slice(-8)}` : '';
+    const noteLine = c.note
+      ? `<div class="ci-note">📝 ${esc(c.note)}</div>`
+      : (c.summary ? `<div class="ci-note ci-ai-note">✦ ${esc(c.summary)}</div>` : '');
+    let leftLine = '';
+    if (c.follow_up_at) leftLine = `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}`;
+    else if (aliasId) leftLine = aliasId;
     return `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
-      <div class="avatar">${initial}</div>
+      ${avatarHtml(c)}
       <div class="ci-main">
-        <div class="ci-top"><span class="ci-name">${esc(c.name || c.phone)}</span><span class="ci-time">${fmtTime(c.last_ts)}</span></div>
-        <div class="ci-sub">${esc(ct)} · ${esc(c.phone || '')}</div>
+        <div class="ci-top">
+          <span class="ci-name"><span class="ci-country">${countryHtml}</span><span class="ci-dot">·</span>${esc(displayName(c))}</span>
+          <span class="ci-time">${fmtTime(c.last_ts)}</span>
+        </div>
+        <div class="ci-sub">${esc(metaBits.join(' · ') || (c.phone ? '' : '号码待同步'))}</div>
+        ${noteLine}
         <div class="ci-bottom">
-          <span class="ci-snippet">${esc(c.summary || c.note || '')}</span>
+          <span class="ci-snippet">${esc(leftLine)}</span>
           <span class="ci-tags">${unread}${badge}${tags.join('')}</span>
         </div>
       </div>
@@ -362,14 +428,16 @@ async function loadThread(force = false) {
 function renderChatHeader() {
   const c = state.contact;
   if (!c) return;
-  $('#chatName').textContent = c.name || c.phone;
+  const av = $('#chatAvatar');
+  if (av) av.innerHTML = avatarHtml(c, 'lg');
+  $('#chatName').textContent = displayName(c);
   const b = $('#chatBadge');
   b.className = 'badge ' + (c.grade || '');
-  b.textContent = c.grade || '';
+  b.textContent = c.grade ? `${c.grade} 类` : '';
   b.style.display = c.grade ? 'inline-block' : 'none';
   const lt = localTimeStr(c.tz);
-  const ct = countryLabel(c);
-  const parts = [ct, lt ? `当地 ${lt}` : '', c.phone, STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns} 轮`];
+  const ct = countryLabel(c) || '🌐 未知国家';
+  const parts = [ct, lt ? `当地 ${lt}` : '', c.phone ? fmtPhone(c.phone) : '号码未同步', STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns || 0} 轮`];
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   $('#chatSub').textContent = parts.filter(Boolean).join(' · ');
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
@@ -384,7 +452,7 @@ function renderInfoPanel() {
   const s = c.slots || {};
   let ad = '';
   try { ad = c.source_ad ? JSON.parse(c.source_ad).title || '' : ''; } catch { ad = c.source_ad || ''; }
-  const kv = (k, v) => `<span class="kv"><span class="k">${k}</span><span class="v">${esc(v || '-')}</span></span>`;
+  const kv = (k, v, raw = false) => `<span class="kv"><span class="k">${k}</span><span class="v">${raw ? (v || '-') : esc(v || '-')}</span></span>`;
   const lt = localTimeStr(c.tz);
   const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', ai: 'AI 判定', system: '系统' };
   const eventsHtml = (state.events || []).length
@@ -395,6 +463,7 @@ function renderInfoPanel() {
     <div class="info-summary"><span class="k">AI 摘要</span>${esc(c.summary || '（AI 尚未总结）')}</div>
 
     <div class="info-sec">客户档案</div>
+    <div class="info-grid">
     <span class="kv"><span class="k">等级</span>
       <select id="gradeSelect">
         <option value="">未评</option>
@@ -402,9 +471,9 @@ function renderInfoPanel() {
       </select>
     </span>
     ${kv('分数', String(c.score ?? 0))}
-    ${kv('国家', countryLabel(c) || '未知')}
+    ${kv('国家', countryChip(c) || '未知', true)}
     ${kv('当地时间', lt ? `${lt}${c.tz ? '（' + c.tz + '）' : ''}` : '未知时区')}
-    ${kv('手机号', c.phone)}
+    ${kv('手机号', c.phone ? fmtPhone(c.phone) : '号码待同步')}
     ${kv('语言', c.lang)}
     ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
     ${kv('自述市场', s.market)}
@@ -415,6 +484,7 @@ function renderInfoPanel() {
     ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
     ${kv('广告来源', ad)}
     ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
+    </div>
 
     <div class="info-sec">客户管理（人工资料）</div>
     <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="客户昵称" value="${esc(c.name || '')}"></label>
@@ -497,23 +567,26 @@ function renderMessages() {
     const dayKey = d.toDateString();
     if (dayKey !== lastDate) {
       lastDate = dayKey;
-      html += `<div class="msg-day">${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}</div>`;
+      const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+      html += `<div class="msg-day"><span>${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}</span></div>`;
     }
     const side = m.dir === 'in' ? 'in' : 'out';
     let mediaHtml = '';
     if (m.media) {
       const url = `/api/media/${encodeURIComponent(m.media)}`;
-      if (m.type === 'image') mediaHtml = `<img src="${url}" alt="image" loading="lazy">`;
+      if (m.type === 'image') mediaHtml = `<a class="bubble-media" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="image" loading="lazy"></a>`;
       else mediaHtml = `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
     }
     // 译文行：客户消息显示中文译文；我发出的消息若与原文不同则显示中文原文
     let trHtml = '';
-    if (m.dir === 'in' && m.translated) trHtml = `<div class="tr">${esc(m.translated)}</div>`;
-    else if (m.dir === 'out' && m.translated && m.translated !== m.text) trHtml = `<div class="tr">${esc(m.translated)}</div>`;
+    if (m.dir === 'in' && m.translated) trHtml = `<div class="tr"><span class="tr-tag">译</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
+    else if (m.dir === 'out' && m.translated && m.translated !== m.text) trHtml = `<div class="tr tr-orig"><span class="tr-tag">原文</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
     const who = m.sender === 'ai' ? 'AI' : m.sender === 'human' ? '我' : '';
+    const bodyText = m.text && m.text !== `[${m.type}]` ? esc(m.text) : (m.type !== 'text' && !m.media ? esc(m.text) : '');
     html += `<div class="msg-row ${side}">
-      <div class="bubble">${mediaHtml}${m.text && m.text !== `[${m.type}]` ? esc(m.text) : (m.type !== 'text' && !m.media ? esc(m.text) : '')}${trHtml}
-        <div class="meta">${who ? `<span>${who}</span>` : ''}<span>${fmtTime(m.ts, false)}</span></div>
+      <div class="bubble${m.sender === 'ai' ? ' from-ai' : ''}">
+        <div class="bubble-text">${mediaHtml}${bodyText}</div>${trHtml}
+        <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}<span>${fmtTime(m.ts, false)}</span></div>
       </div>
     </div>`;
   }

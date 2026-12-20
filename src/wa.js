@@ -10,7 +10,7 @@ import makeWASocket, {
 } from 'baileys';
 import pino from 'pino';
 import { config, ensureDirs } from './config.js';
-import { handleMessages, importHistory, bindSocket } from './pipeline.js';
+import { handleMessages, importHistory, bindSocket, updateContactsFromSync } from './pipeline.js';
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -112,6 +112,13 @@ export async function startWa() {
         else if (ev.type === 'append') await importHistory({ messages: ev.messages }); // 离线期间积压/历史消息：只入库不触发 AI
       } catch (e) { console.error('[wa] upsert 处理失败:', e.message); }
     });
+    // 通讯录同步（与 WhatsApp Web 一样：通讯录名字/推送昵称随时更新，补全 LID→手机号映射）
+    const onContacts = (list) => {
+      if (!alive()) return;
+      try { updateContactsFromSync(list); } catch (e) { console.warn('[wa] 通讯录同步失败:', e.message); }
+    };
+    newSock.ev.on('contacts.upsert', onContacts);
+    newSock.ev.on('contacts.update', onContacts);
     // 配对时 WhatsApp 会分批推送历史会话：只导入到后台列表，不触发 AI 回复
     newSock.ev.on('messaging-history.set', async (ev) => {
       if (!alive()) return;

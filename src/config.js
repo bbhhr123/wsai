@@ -37,6 +37,7 @@ export const config = {
     maxOutPerDay: Number(process.env.MAX_OUT_PER_DAY || 300),
   },
   mediaDir: path.join(DATA_DIR, 'media'),
+  avatarsDir: path.join(DATA_DIR, 'avatars'),
   authDir: path.join(DATA_DIR, 'auth'),
   dbFile: path.join(DATA_DIR, 'wsai.db'),
 };
@@ -44,5 +45,6 @@ export const config = {
 export function ensureDirs() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.mkdirSync(config.mediaDir, { recursive: true });
+  fs.mkdirSync(config.avatarsDir, { recursive: true });
   fs.mkdirSync(config.authDir, { recursive: true });
 }

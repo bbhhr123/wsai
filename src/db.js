@@ -151,7 +151,30 @@ export function allSettings() {
 // ---------- contacts ----------
 
 export function phoneFromJid(jid) {
+  // @lid / @hosted.lid 是 WhatsApp 匿名地址，不是手机号，绝不能当成号码去识别国家
+  if (/@(lid|hosted\.lid)$/i.test(String(jid || ''))) return '';
   return String(jid || '').split('@')[0].split(':')[0];
+}
+
+export function isLidJid(jid) {
+  return /@(lid|hosted\.lid)$/i.test(String(jid || ''));
+}
+
+export function isNumericName(name) {
+  const s = String(name || '').trim();
+  return !s || /^[\d\s+\-()]+$/.test(s);
+}
+
+/** 从多个候选里挑最好的昵称：优先真实昵称，数字/号码式昵称只作兜底 */
+export function bestName(...cands) {
+  let fallback = '';
+  for (const raw of cands) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    if (!isNumericName(s)) return s;
+    if (!fallback) fallback = s;
+  }
+  return fallback;
 }
 
 /** 手机号 → 国家中文名（由区号表识别，识别不了返回 ''） */
@@ -180,26 +203,28 @@ function safeParse(s, fallback) {
 /** 新消息到达时创建/更新联系人；返回 { contact, isNew } */
 export function touchContact(jid, pushName, sourceAd) {
   const now = Date.now();
-  const exists = db.prepare('SELECT jid, name, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
+  const exists = db.prepare('SELECT jid, name, phone, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
   const phone = phoneFromJid(jid);
   const geo = geoFieldsFromPhone(phone);
+  const pn = bestName(pushName);
+  const isPn = !!pn && !isNumericName(pn);
   if (!exists) {
     db.prepare(
       `INSERT INTO contacts(jid, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
        VALUES(?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
-    ).run(jid, phone, pushName || phone, geo.country, geo.country_code, geo.tz, sourceAd || '', now, now);
+    ).run(jid, phone, pn || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, now);
     return { contact: getContact(jid), isNew: true };
   }
-  // 老数据缺国家/时区时补上（昵称/备注等人工资料绝不动）
-  if ((!exists.country_code && geo.country_code) || (!exists.tz && geo.tz)) {
+  // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）
+  if (phone && ((!exists.country_code && geo.country_code) || (!exists.tz && geo.tz))) {
     const patch = {};
     if (!exists.country_code && geo.country_code) { patch.country_code = geo.country_code; if (!exists.country) patch.country = geo.country; }
     if (!exists.tz && geo.tz) patch.tz = geo.tz;
     updateContact(jid, patch);
   }
-  // 昵称：只在「还没有名字 / 名字就是手机号默认值」时用 WhatsApp 推送的昵称补上，绝不覆盖人工改过的昵称
-  if (pushName && (!exists.name || exists.name === phone)) {
-    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pushName, jid);
+  // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称
+  if (isPn && isNumericName(exists.name)) {
+    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pn, jid);
   }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
   db.prepare('UPDATE contacts SET last_ts = ? WHERE jid = ?').run(now, jid);
@@ -217,6 +242,82 @@ export function updateContact(jid, fields) {
   if (!sets.length) return;
   vals.push(jid);
   db.prepare(`UPDATE contacts SET ${sets.join(', ')} WHERE jid = ?`).run(...vals);
+}
+
+/** 仅当当前昵称为空或号码式时，写入真实昵称（同步通讯录/推送名用，不覆盖人工昵称） */
+export function setNameIfPlaceholder(jid, name) {
+  const clean = String(name || '').trim();
+  if (!jid || !clean || isNumericName(clean)) return false;
+  const row = db.prepare('SELECT name FROM contacts WHERE jid = ?').get(jid);
+  if (!row || !isNumericName(row.name)) return false;
+  db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(clean, jid);
+  return true;
+}
+
+/** 把 LID 匿名会话合并到真实手机号会话（同一客户的历史消息/跟进/单证归一，避免列表重复） */
+export function mergeContactJid(fromJid, toJid) {
+  if (!fromJid || !toJid || fromJid === toJid) return false;
+  const a = db.prepare('SELECT * FROM contacts WHERE jid = ?').get(fromJid);
+  if (!a) return false;
+  const b = db.prepare('SELECT * FROM contacts WHERE jid = ?').get(toJid);
+  const phone = phoneFromJid(toJid);
+  const geo = geoFieldsFromPhone(phone);
+  try {
+    db.transaction(() => {
+      if (!b) {
+        // 目标不存在：直接把主键挪过去并补上真实手机号/国家
+        db.prepare('UPDATE contacts SET jid = ?, phone = ?, country = ?, country_code = ?, tz = ? WHERE jid = ?')
+          .run(toJid, phone || b?.phone || '', geo.country || a.country || '', geo.country_code || a.country_code || '', geo.tz || a.tz || '', fromJid);
+      } else {
+        const name = bestName(b.name, a.name);
+        const merged = {
+          phone: b.phone || phone,
+          name,
+          country: b.country || geo.country || a.country || '',
+          country_code: b.country_code || geo.country_code || a.country_code || '',
+          tz: b.tz || geo.tz || a.tz || '',
+          lang: b.lang || a.lang || 'en',
+          grade: b.grade || a.grade || '',
+          score: Math.max(Number(b.score) || 0, Number(a.score) || 0),
+          summary: b.summary || a.summary || '',
+          slots: (() => { try { return JSON.stringify({ ...safeParse(a.slots, {}), ...safeParse(b.slots, {}) }); } catch { return '{}'; } })(),
+          status: b.status === 'closed' && a.status !== 'closed' ? a.status : (b.status || a.status || 'ai'),
+          needs_human: Math.max(Number(b.needs_human) || 0, Number(a.needs_human) || 0),
+          source_ad: b.source_ad || a.source_ad || '',
+          unread: Math.max(Number(b.unread) || 0, Number(a.unread) || 0),
+          bot_turns: Math.max(Number(b.bot_turns) || 0, Number(a.bot_turns) || 0),
+          last_ts: Math.max(Number(b.last_ts) || 0, Number(a.last_ts) || 0),
+          note: (b.note || a.note || ''),
+          tags: [b.tags, a.tags].filter(Boolean).join(',').split(',').map((s) => s.trim()).filter((s, i, arr) => s && arr.indexOf(s) === i).join(','),
+          follow_up_at: Math.max(Number(b.follow_up_at) || 0, Number(a.follow_up_at) || 0),
+          follow_up_note: b.follow_up_note || a.follow_up_note || '',
+        };
+        const cols = Object.keys(merged);
+        db.prepare(`UPDATE contacts SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE jid = ?`).run(...cols.map((k) => merged[k]), toJid);
+        db.prepare('DELETE FROM contacts WHERE jid = ?').run(fromJid);
+      }
+      db.prepare('UPDATE OR IGNORE messages SET jid = ? WHERE jid = ?').run(toJid, fromJid);
+      db.prepare('DELETE FROM messages WHERE jid = ?').run(fromJid);
+      db.prepare('UPDATE customer_events SET jid = ? WHERE jid = ?').run(toJid, fromJid);
+      db.prepare("UPDATE docs SET customer_jid = ? WHERE customer_jid = ?").run(toJid, fromJid);
+    })();
+    return true;
+  } catch (e) { console.warn('[db] mergeContactJid:', e.message); return false; }
+}
+
+/** 旧数据修复：把 LID 匿名号当成手机号写进 phone/country 的记录清掉（下次拿到映射会自动合并） */
+export function fixFakeLidContacts() {
+  let n = 0;
+  try {
+    const rows = db.prepare("SELECT jid, phone FROM contacts WHERE jid LIKE '%@lid' OR jid LIKE '%@hosted.lid'").all();
+    for (const r of rows) {
+      if (!r.phone) continue;
+      // LID 匿名号的 phone 字段必然是数字串（之前被误当成手机号），清空避免假国家/假号码
+      db.prepare("UPDATE contacts SET phone = '', country = '', country_code = '', tz = '' WHERE jid = ?").run(r.jid);
+      n++;
+    }
+  } catch (e) { console.warn('[db] fixFakeLidContacts:', e.message); }
+  return n;
 }
 
 export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {

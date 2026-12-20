@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b141a">
-  <title>wsai · WhatsApp 询盘初筛</title>
-  <link rel="stylesheet" href="/style.css?v=6">
+  <meta name="theme-color" content="#070b14">
+  <title>wsai · WhatsApp 外贸 AI 接待台</title>
+  <link rel="stylesheet" href="/style.css?v=7">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -171,6 +171,7 @@
       <div id="chatView" class="chat-view hidden">
         <header class="chat-head">
           <button id="btnBack" class="icon-btn back-btn" title="返回列表">←</button>
+          <div id="chatAvatar" class="chat-avatar"></div>
           <div class="chat-title">
             <div class="chat-name"><span id="chatName"></span><span id="chatBadge" class="badge"></span></div>
             <div class="chat-sub" id="chatSub"></div>
@@ -187,7 +188,7 @@
         <div id="messages" class="messages"></div>
 
         <footer class="composer">
-          <textarea id="msgInput" rows="1" placeholder="输入中文或英文，发送时自动翻译成客户语言 · Enter 发送 / Shift+Enter 换行"></textarea>
+          <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行" placeholder="输入中文或英文，自动翻译发送"></textarea>
           <button id="btnSend" class="btn primary">发送</button>
         </footer>
       </div>
@@ -241,6 +242,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>

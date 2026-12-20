@@ -48,6 +48,7 @@ function saveLidMapSoon() {
   lidSaveTimer.unref?.();
 }
 function bareUser(j) { return String(j || '').split('@')[0].split(':')[0]; }
+function isLidUser(j) { return /@(lid|hosted\.lid)$/i.test(String(j || '')); }
 /** 归一化为 @s.whatsapp.net；不是手机号 JID 返回 '' */
 function pnJid(j) {
   const s = String(j || '');
@@ -65,7 +66,39 @@ function lidLookup(lid) {
 }
 function learnLidPair(lid, pn) {
   if (!lid || !pn) return;
-  if (lidMap.get(lid) !== pn) { lidMap.set(lid, pn); saveLidMapSoon(); }
+  const isNew = lidMap.get(lid) !== pn;
+  if (isNew) { lidMap.set(lid, pn); saveLidMapSoon(); }
+  // 之前按 LID 匿名号存过这位客户：合并到真实手机号会话，列表不再出现重复的「长数字客户」
+  try { db.mergeContactJid(`${lid}@lid`, pn); db.mergeContactJid(`${lid}@hosted.lid`, pn); } catch {}
+}
+
+/** 启动/导入后：把历史上按 LID 匿名号存下的客户，按已知映射全部归并到真实手机号 */
+export function migrateLidContacts() {
+  let n = 0;
+  try {
+    for (const [lid, pn] of lidMap) {
+      if (!lid || !pn) continue;
+      if (db.mergeContactJid(`${lid}@lid`, pn)) n++;
+      if (db.mergeContactJid(`${lid}@hosted.lid`, pn)) n++;
+    }
+  } catch (e) { console.warn('[lid] 迁移失败:', e.message); }
+  if (n) log(`[lid] 已将 ${n} 个匿名会话归并到真实手机号客户`);
+  return n;
+}
+
+/** 实时通讯录同步（contacts.upsert / contacts.update）：补昵称、补 LID→手机号映射 */
+export function updateContactsFromSync(list = []) {
+  if (!Array.isArray(list)) return;
+  for (const c of list) {
+    if (!c) continue;
+    const pn = pnJid(c.phoneNumber) || pnJid(c.id);
+    const lid = lidUserOf(c.lid) || lidUserOf(c.id);
+    if (lid && pn) learnLidPair(lid, pn);
+    const name = db.bestName(c.name, c.notify, c.verifiedName, c.username, c.pushName);
+    if (!name) continue;
+    if (pn) db.setNameIfPlaceholder(pn, name);
+    if (lid) db.setNameIfPlaceholder(`${lid}@lid`, name);
+  }
 }
 
 /** 从消息 key 解析客户手机号 JID：优先手机号，其次 @lid 映射，再其次保留 @lid 地址（不丢消息） */
@@ -293,7 +326,13 @@ export async function importHistory(ev = {}) {
   const learn = (lid, pnRaw) => {
     const l = lidUserOf(lid);
     const p = pnJid(pnRaw);
-    if (l && p && lidMap.get(l) !== p) { lidMap.set(l, p); learned++; }
+    if (!l || !p) return;
+    if (lidMap.get(l) !== p) {
+      lidMap.set(l, p); learned++;
+      // 已有按 LID 存的旧客户：立刻归并到手机号，历史消息跟着迁移
+      db.mergeContactJid(`${l}@lid`, p);
+      db.mergeContactJid(`${l}@hosted.lid`, p);
+    }
   };
   for (const p of ev.lidPnMappings || []) learn(p.lid, p.pn);
   for (const c of contacts) {
@@ -313,7 +352,31 @@ export async function importHistory(ev = {}) {
 
   // 2) 昵称表：按解析后的手机号 JID 存昵称
   const nameMap = new Map();
-  const putName = (j, n) => { if (j && n && !nameMap.has(j)) nameMap.set(j, n); };
+  const putName = (j, n) => {
+    if (!j || !n) return;
+    const clean = String(n).trim();
+    if (!clean) return;
+    const old = nameMap.get(j);
+    // 已经存了真实昵称就不被号码式名字覆盖；反之把号码式名字升级成真实昵称
+    if (!old) { nameMap.set(j, clean); return; }
+    if (db.isNumericName(old) && !db.isNumericName(clean)) nameMap.set(j, clean);
+  };
+  const pnToLid = new Map();
+  for (const [l, p] of lidMap) { if (!pnToLid.has(p)) pnToLid.set(p, l); }
+  const putAll = (j, n) => {
+    if (!j || !n) return;
+    const clean = String(n).trim();
+    if (!clean) return;
+    putName(j, clean);
+    // LID 与手机号都登记同一昵称，消息无论以哪种 JID 落库都能拿到名字
+    if (isLidUser(j)) {
+      const p = lidMap.get(bareUser(j));
+      if (p) putName(p, clean);
+    } else {
+      const l = pnToLid.get(j);
+      if (l) putName(`${l}@lid`, clean);
+    }
+  };
   const resolveDirectoryJid = (idRaw, lidRaw, pnRaw) => {
     const p = pnJid(pnRaw) || pnJid(idRaw);
     if (p) return p;
@@ -323,11 +386,15 @@ export async function importHistory(ev = {}) {
   };
   for (const c of contacts) {
     const j = resolveDirectoryJid(c.id, c.lid, c.phoneNumber);
-    putName(j, c.name || c.notify || c.verifiedName || c.username || '');
+    putAll(j, db.bestName(c.name, c.notify, c.verifiedName, c.username));
+    const pn = pnJid(c.phoneNumber) || pnJid(c.id);
+    if (pn) putAll(pn, db.bestName(c.name, c.notify, c.verifiedName, c.username));
+    const l = lidUserOf(c.lid) || lidUserOf(c.id);
+    if (l) putAll(`${l}@lid`, db.bestName(c.name, c.notify, c.verifiedName, c.username));
   }
   for (const ch of chats) {
     const j = resolveDirectoryJid(ch.id, ch.lidJid || ch.accountLid, ch.pnJid);
-    putName(j, ch.name || ch.displayName || ch.username || '');
+    putAll(j, db.bestName(ch.name, ch.displayName, ch.username));
   }
 
   let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0;
@@ -350,7 +417,7 @@ export async function importHistory(ev = {}) {
       const fromMe = !!m.key.fromMe;
       // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
       if (!text && !media) { skippedEmpty++; continue; }
-      const name = (!fromMe && m.pushName) || nameMap.get(jid) || '';
+      const name = (!fromMe && db.bestName(nameMap.get(jid), m.pushName)) || nameMap.get(jid) || '';
       const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '');
       if (isNew) {
         db.updateContact(jid, { status: 'human', needs_human: 0, unread: 0, last_ts: waTs });
@@ -368,6 +435,7 @@ export async function importHistory(ev = {}) {
     const upd = db.db.prepare('UPDATE contacts SET last_ts = ? WHERE jid = ? AND (last_ts IS NULL OR last_ts < ?)');
     for (const [jid, ts] of lastByJid) upd.run(ts, jid, ts);
   });
+  migrateLidContacts();
   for (const jid of historyNewContacts) log(`[history] 导入历史客户 ${jid} (${nameMap.get(jid) || '-'})`);
   if (added) {
     console.log(new Date().toISOString(), `[history] 本批导入 ${added} 条消息，累计 ${historyImported} 条，涉及 ${lastByJid.size} 个会话（跳过: 无JID ${skippedNoJid} / 超期 ${skippedOld} / 空内容 ${skippedEmpty}）`);

@@ -11,11 +11,13 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth } from './wa.js';
-import { humanSend, translateContactPending, cleanupMedia } from './pipeline.js';
+import { humanSend, translateContactPending, cleanupMedia, migrateLidContacts } from './pipeline.js';
+import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
 import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
+import { getAvatar, cleanupAvatars } from './avatar.js';
 
 // 去掉敏感字段后的设置（Key 永不下发前端）
 function publicSettings() {
@@ -374,6 +376,23 @@ app.get('/api/docs/:id/print', (c) => {
   return c.html(renderDocHtml(doc, company));
 });
 
+// ---------- 客户头像（需登录；按需从 WhatsApp 取预览头像并本地缓存） ----------
+const AV_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+// 没有头像/未连接时返回 1x1 透明 GIF（200），前端直接露出渐变色首字母头像，避免满屏 404 报错
+const BLANK_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+app.get('/api/avatar/:jid', async (c) => {
+  const jid = c.req.param('jid');
+  if (!/^[A-Za-z0-9@._:-]{5,80}$/.test(jid)) return c.json({ error: 'bad jid' }, 400);
+  let fp = null;
+  try { fp = await getAvatar(jid); } catch {}
+  if (!fp || !fp.startsWith(config.avatarsDir + path.sep) || !fs.existsSync(fp)) {
+    return new Response(BLANK_GIF, { status: 200, headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'private, max-age=180' } });
+  }
+  const ext = fp.split('.').pop().toLowerCase();
+  const buf = fs.readFileSync(fp);
+  return new Response(buf, { headers: { 'Content-Type': AV_MIME[ext] || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' } });
+});
+
 // ---------- 媒体文件（需登录） ----------
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf', mp4: 'video/mp4', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 app.get('/api/media/:name', (c) => {
@@ -399,6 +418,8 @@ app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
 startWa();
+try { const n = fixFakeLidContacts(); if (n) console.log(new Date().toISOString(), `[lid] 清理 ${n} 条被误当成手机号的匿名号记录`); } catch {}
+try { migrateLidContacts(); } catch (e) { console.warn('[lid] 启动迁移失败:', e.message); }
 try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `[geo] 为 ${n} 个老联系人补齐国家/时区`); } catch {}
 
 // ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
@@ -407,7 +428,8 @@ function maintenance() {
     const n = db.pruneOldMessages();
     db.optimizeDb();
     const m = cleanupMedia();
-    if (n || m) console.log(new Date().toISOString(), `[maint] 清理超期消息 ${n} 条，媒体文件 ${m} 个`);
+    const av = cleanupAvatars();
+    if (n || m || av) console.log(new Date().toISOString(), `[maint] 清理超期消息 ${n} 条，媒体文件 ${m} 个，旧头像 ${av} 个`);
   } catch (e) { console.warn('[maint]', e.message); }
 }
 setTimeout(maintenance, 60 * 1000).unref();
