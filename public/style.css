@@ -346,6 +346,9 @@ input, textarea, select { font: inherit; color: inherit; }
 .llm-badge.ok { color: #86efac; border-color: rgba(37, 211, 102, .55); }
 .llm-models { font-size: 12.5px; color: var(--muted); line-height: 1.55; word-break: break-all; }
 .llm-custom { display: flex; flex-direction: column; gap: 8px; }
+.llm-custom-models { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+.llm-custom-models input { flex: 1 1 220px; min-width: 0; }
+.llm-custom-models .btn { white-space: nowrap; padding: 8px 12px; font-size: 13.5px; flex: 0 0 auto; }
 .llm-keyrow input { min-width: 0; font-size: 14px; }
 .llm-keyrow .btn { white-space: nowrap; padding: 8px 12px; font-size: 13.5px; }
 

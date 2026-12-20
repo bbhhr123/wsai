@@ -72,16 +72,27 @@ async function callOnce(ep, messages, opts = {}) {
         if (ep.providerId === 'zhipu' && /^glm-4\.(5|6|7)/i.test(ep.model) && !/v$/i.test(ep.model) && thinking) {
           body.thinking = { type: thinking };
         }
-        const resp = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${ep.apiKey}`,
-          },
-          body: JSON.stringify(body),
-          signal: ctrl.signal,
-        });
-        const data = await resp.json().catch(() => ({}));
+        const base = ep.baseUrl.replace(/\/+$/, '');
+        const urls = [`${base}/chat/completions`];
+        // 自定义接口常见两种填法：https://host/v1 或 https://host；根地址先试原路径，返回 HTML/404 时自动兼容 /v1
+        if (ep.providerId === 'custom' && !/\/v\d+$/i.test(base)) urls.push(`${base}/v1/chat/completions`);
+        let resp;
+        let data = null;
+        for (let ui = 0; ui < urls.length; ui++) {
+          resp = await fetch(urls[ui], {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${ep.apiKey}`,
+            },
+            body: JSON.stringify(body),
+            signal: ctrl.signal,
+          });
+          data = await resp.json().catch(() => null);
+          if (ui < urls.length - 1 && (resp.status === 404 || resp.status === 405 || (resp.ok && !data))) continue;
+          break;
+        }
+        data = data || {};
         if (!resp.ok) {
           const msg = data?.error?.message || `HTTP ${resp.status}`;
           const err = new Error(msg);

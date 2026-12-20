@@ -16,7 +16,7 @@ import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
-import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey } from './models.js';
+import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerKey } from './models.js';
 import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
@@ -644,6 +644,44 @@ app.post('/api/llm/test', async (c) => {
   } catch (e) {
     return c.json({ error: String(e.message || e).slice(0, 200), ms: Date.now() - t0, provider: ep.providerName, model: ep.model });
   }
+});
+
+// 自动获取自定义 OpenAI 兼容接口的模型列表（GET {base}/v1/models 或 {base}/models，Bearer Key）
+app.post('/api/llm/custom/models', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  let base = String(body.baseUrl ?? getCustom().baseUrl ?? '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(base)) return c.json({ error: '请先填写接口地址（以 http:// 或 https:// 开头）' }, 400);
+  base = base.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+  const key = String(body.key || '').trim() || providerKey(getProvider('custom'));
+  if (!key) return c.json({ error: '请先填写 API Key（或先保存 Key）' }, 400);
+  const candidates = /\/v\d+$/i.test(base)
+    ? [`${base}/models`, `${base.replace(/\/v\d+$/i, '')}/models`]
+    : [`${base}/v1/models`, `${base}/models`];
+  const attempts = [];
+  for (const url of candidates) {
+    let resp;
+    try {
+      resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch (e) {
+      attempts.push(`${url}(${e.name === 'TimeoutError' ? '超时' : '网络错误'})`);
+      continue;
+    }
+    const text = await resp.text().catch(() => '');
+    if (!resp.ok) { attempts.push(`${url}(HTTP ${resp.status})`); continue; }
+    let j = null;
+    try { j = JSON.parse(text); } catch {}
+    if (!j) { attempts.push(`${url}(返回非 JSON，可能不是 OpenAI 兼容接口)`); continue; }
+    const arr = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
+    const ids = [...new Set(arr.map((x) => (typeof x === 'string' ? x : x?.id || x?.name || '')).map((s) => String(s).trim()).filter(Boolean))];
+    if (!ids.length) { attempts.push(`${url}(返回 ${resp.status} 但没有模型列表)`); continue; }
+    const normBase = url.replace(/\/models\/?$/i, '');
+    return c.json({ ok: true, models: ids.slice(0, 500), count: Math.min(ids.length, 500), endpoint: url, baseUrl: normBase });
+  }
+  return c.json({ error: `未获取到模型列表，请检查接口地址或 Key（${attempts.join('；')}）` }, 400);
 });
 
 // ---------- 外贸工作台：汇率 + 单证（报价单 / 形式发票 PI） ----------

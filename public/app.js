@@ -2106,7 +2106,11 @@ function renderLlmProviders() {
     const customRow = p.id === 'custom'
       ? `<div class="llm-custom">
            <input type="text" id="llmCustomBase" placeholder="接口地址，如 https://api.openai.com/v1（不带 /chat/completions）" value="${esc((p.custom && p.custom.baseUrl) || '')}">
-           <input type="text" id="llmCustomModels" placeholder="模型 ID，多个用英文逗号分隔，如 gpt-4o-mini,gemini-2.5-flash" value="${esc((p.custom && p.custom.models) || '')}">
+           <div class="llm-custom-models">
+             <input type="text" id="llmCustomModels" placeholder="模型 ID，多个用英文逗号分隔，如 gpt-4o-mini,gemini-2.5-flash" value="${esc((p.custom && p.custom.models) || '')}">
+             <button type="button" class="btn ghost" id="llmFetchModels">自动获取模型</button>
+           </div>
+           <div class="llm-models" id="llmModelsHint">填好接口地址和 Key，点「自动获取模型」自动拉取模型 ID；点「测试」或「保存设置」后生效。</div>
          </div>`
       : `<div class="llm-models">可选模型：${esc(modelsText)}</div>`;
     return `<div class="llm-row" data-pid="${esc(p.id)}">
@@ -2121,6 +2125,26 @@ function renderLlmProviders() {
     </div>`;
   }).join('');
 
+  box.querySelector('#llmFetchModels')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const baseUrl = (box.querySelector('#llmCustomBase')?.value || '').trim();
+    const typedKey = (box.querySelector('[data-llmkey="custom"]')?.value || '').trim();
+    const hint = box.querySelector('#llmModelsHint');
+    if (!baseUrl) return toast('请先填写接口地址');
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '获取中…';
+    try {
+      const r = await api('/api/llm/custom/models', { method: 'POST', body: { baseUrl, key: typedKey || undefined } });
+      const models = r.models || [];
+      const inp = box.querySelector('#llmCustomModels');
+      if (inp) inp.value = models.join(', ');
+      if (r.baseUrl) { const baseInp = box.querySelector('#llmCustomBase'); if (baseInp) baseInp.value = r.baseUrl; }
+      if (hint) hint.textContent = `已自动获取 ${models.length} 个模型${r.baseUrl ? '，接口地址已规范为 ' + r.baseUrl : ''}：${models.slice(0, 8).join(', ')}${models.length > 8 ? ' …' : ''}（点「测试」或「保存设置」生效）`;
+      toast(`已获取 ${models.length} 个模型`);
+    } catch (err) {
+      if (hint) hint.textContent = '自动获取失败：' + err.message;
+      toast('获取失败：' + err.message);
+    } finally { btn.disabled = false; btn.textContent = old; }
+  });
   box.querySelectorAll('.llm-clear').forEach((b) => b.addEventListener('click', async () => {
     const pid = b.dataset.clear;
     if (!confirm('确定清除该供应商的 API Key？')) return;
