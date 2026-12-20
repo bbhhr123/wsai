@@ -10,7 +10,7 @@ import makeWASocket, {
 } from 'baileys';
 import pino from 'pino';
 import { config, ensureDirs } from './config.js';
-import { handleMessages, importHistory, bindSocket, updateContactsFromSync } from './pipeline.js';
+import { handleMessages, importHistory, bindSocket, updateContactsFromSync, learnLidMapping, resolveLidContacts } from './pipeline.js';
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -88,6 +88,8 @@ export async function startWa() {
         st.pairingCode = '';
         st.me = newSock.user?.id || '';
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
+        // 连接后读取协议层保存的 LID→手机号映射，把匿名客户归并到真实号码（不阻塞连接）
+        setTimeout(() => { if (alive()) resolveLidContacts(newSock).catch(() => {}); }, 2500);
       }
       if (connection === 'close') {
         const err = lastDisconnect?.error;
@@ -119,12 +121,18 @@ export async function startWa() {
     };
     newSock.ev.on('contacts.upsert', onContacts);
     newSock.ev.on('contacts.update', onContacts);
+    // WhatsApp 应用状态同步推来的 LID↔手机号 映射：立刻记录并归并对应客户
+    newSock.ev.on('lid-mapping.update', (m) => {
+      if (!alive() || !m) return;
+      try { learnLidMapping(m.lid, m.pn); } catch (e) { console.warn('[wa] LID 映射处理失败:', e.message); }
+    });
     // 配对时 WhatsApp 会分批推送历史会话：只导入到后台列表，不触发 AI 回复
     newSock.ev.on('messaging-history.set', async (ev) => {
       if (!alive()) return;
       try {
         console.log(new Date().toISOString(), `[wa] 收到历史同步: chats=${ev.chats?.length || 0} msgs=${ev.messages?.length || 0} contacts=${ev.contacts?.length || 0} isLatest=${ev.isLatest}`);
         await importHistory(ev);
+        resolveLidContacts(newSock).catch(() => {});
       } catch (e) { console.error('[wa] 历史导入失败:', e.message); }
     });
   } catch (e) {

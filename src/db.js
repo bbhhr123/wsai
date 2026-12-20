@@ -305,6 +305,13 @@ export function mergeContactJid(fromJid, toJid) {
   } catch (e) { console.warn('[db] mergeContactJid:', e.message); return false; }
 }
 
+/** 列出仍是 LID 匿名号的联系人（启动/同步后用于向协议层核验真实手机号） */
+export function lidContactJids(limit = 500) {
+  try {
+    return db.prepare("SELECT jid FROM contacts WHERE jid LIKE '%@lid' OR jid LIKE '%@hosted.lid' ORDER BY last_ts DESC LIMIT ?").all(limit).map((r) => r.jid);
+  } catch { return []; }
+}
+
 /** 旧数据修复：把 LID 匿名号当成手机号写进 phone/country 的记录清掉（下次拿到映射会自动合并） */
 export function fixFakeLidContacts() {
   let n = 0;

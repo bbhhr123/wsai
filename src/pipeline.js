@@ -72,6 +72,41 @@ function learnLidPair(lid, pn) {
   try { db.mergeContactJid(`${lid}@lid`, pn); db.mergeContactJid(`${lid}@hosted.lid`, pn); } catch {}
 }
 
+/** 供事件/外部调用：记录一组 LID→手机号 映射并归并联系人 */
+export function learnLidMapping(lidRaw, pnRaw) {
+  const l = lidUserOf(lidRaw) || bareUser(lidRaw);
+  const p = pnJid(pnRaw);
+  if (!l || !p) return false;
+  learnLidPair(l, p);
+  return true;
+}
+
+let resolvingLids = false;
+/** 从协议层已保存的 LID↔手机号映射（auth 目录 lid-mapping 键）批量解析匿名客户并归并，避免满屏长数字 */
+export async function resolveLidContacts(sock) {
+  if (resolvingLids || !sock) return 0;
+  const lids = db.lidContactJids(500);
+  if (!lids.length) return 0;
+  const lm = sock.signalRepository?.lidMapping;
+  if (!lm || typeof lm.getPNsForLIDs !== 'function') return 0;
+  resolvingLids = true;
+  let merged = 0;
+  try {
+    for (let i = 0; i < lids.length; i += 50) {
+      const chunk = lids.slice(i, i + 50);
+      try {
+        const pairs = await lm.getPNsForLIDs(chunk);
+        for (const pair of pairs || []) {
+          if (pair?.lid && pair?.pn && learnLidMapping(pair.lid, pair.pn)) merged++;
+        }
+      } catch (e) { console.warn('[lid] 批量解析失败:', e.message); }
+    }
+    const n = migrateLidContacts();
+    if (merged || n) log(`[lid] 协议层映射解析完成：登记 ${merged} 个映射，迁移 ${n} 个历史匿名客户`);
+  } finally { resolvingLids = false; }
+  return merged;
+}
+
 /** 启动/导入后：把历史上按 LID 匿名号存下的客户，按已知映射全部归并到真实手机号 */
 export function migrateLidContacts() {
   let n = 0;
