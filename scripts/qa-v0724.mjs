@@ -45,7 +45,7 @@ const checks = [];
 const add = (name, fn) => checks.push({ name, fn });
 
 // 1. 语法 + 资源版本
-add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升到 v=30', () => {
+add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升到 v=30+ 且 JS/CSS 同版本', () => {
   const files = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => path.join('src', f));
   files.push(path.join('public', 'app.js'));
   for (const f of fs.readdirSync(path.join(ROOT, 'scripts')).filter((x) => x.endsWith('.mjs'))) files.push(path.join('scripts', f));
@@ -54,8 +54,10 @@ add('语法：全量后端/前端/脚本 --check 通过；静态资源统一升�
     assert(r.status === 0, `${f}: ${r.stderr || r.stdout}`);
   }
   const html = read('public/index.html');
-  assert(html.includes('/app.js?v=30') && html.includes('/style.css?v=30'), '静态资源未升到 v=30');
-  assert(!/\?v=(?:28|29)/.test(html), '仍有旧版静态资源 v=28/29');
+  const jsV = (html.match(/\/app\.js\?v=(\d+)/) || [])[1];
+  const cssV = (html.match(/\/style\.css\?v=(\d+)/) || [])[1];
+  assert(jsV && cssV && jsV === cssV && Number(jsV) >= 30, `静态资源版本异常 js=${jsV} css=${cssV}`);
+  assert(!/\?v=(?:2\d|30|31|32)/.test(html), '仍有旧版静态资源缓存参数');
 });
 
 // 2. P0：aiRespond replies 变量 + 接管竞态 + 样品上下文
@@ -307,7 +309,7 @@ add('深挖修复：AI 跟进候选按到期+次数过滤不饿死；手机手�
   assert(screenSrc.includes('db.listAiFollowupCandidates(now, 30, maxF, minIdle)'), '跟进调度调用未传到期/次数参数');
   const pipeSrc = read('src/pipeline.js');
   assert(pipeSrc.includes("if (c && (c.status === 'ai' || c.needs_human))") && pipeSrc.includes('needs_human: 0, ai_next_followup_at: 0'), '手机手工回复未清除待人工状态');
-  assert(pipeSrc.includes('AI 回复临时失败') && pipeSrc.includes('scheduleAiReply(jid, attempt + 1)') && pipeSrc.includes("res.error === 'llm'") && pipeSrc.includes('attempt < 2'), 'AI 临时失败缺少退避重试');
+  assert(pipeSrc.includes('AI 回复临时失败') && pipeSrc.includes('scheduleAiReply(jid, attempt + 1, 100)') && pipeSrc.includes("res.error === 'llm'") && pipeSrc.includes('attempt < 2') && pipeSrc.includes('const waitMs = 3000 * (attempt + 1)'), 'AI 临时失败缺少退避重试');
   assert(pipeSrc.includes("if (aiReplyTimers.get(jid) === rt) aiReplyTimers.delete(jid);"), 'AI 重试定时器未纳入人工接管取消链路');
   assert(pipeSrc.includes('ssePublish(\'msg\', { jid: target.jid, message: db.getMessage(targetId)'), 'reaction 更新缺少 SSE 推送');
   const serverSrc = read('src/server.js');
@@ -315,24 +317,24 @@ add('深挖修复：AI 跟进候选按到期+次数过滤不饿死；手机手�
   const appSrc = read('public/app.js');
   assert(appSrc.includes('const jid = state.currentJid;') && appSrc.includes('if (state.currentJid !== jid) {') && appSrc.includes('if (input.value.trim() === text)'), '发送消息未锁定会话/未保护新输入');
   assert(appSrc.includes(".star-item[data-jump]") && !appSrc.includes("panel.querySelectorAll('.star-item').forEach"), '资料栏单证按钮仍误触发星标跳转');
-  assert(appSrc.includes("const targetText = String(s.target || '').trim();") && appSrc.includes("input.value = targetText || s.zh;") && appSrc.includes('已填入 ${String(state.suggestLang'), '点击建议仍填入中文主文案而非英文译文');
+  assert(appSrc.includes("const rawTarget = String(s.target || '').trim();") && appSrc.includes("const targetText = rawTarget && !/[\\u3400-\\u9fff]/.test(rawTarget) ? rawTarget : '';") && appSrc.includes("input.value = targetText || s.zh;") && appSrc.includes('已填入 ${String(state.suggestLang'), '点击建议仍填入中文主文案而非英文译文');
   assert(appSrc.includes('PLACEHOLDER_TEXTS.has(raw)'), '媒体说明以 [ 开头仍会被当占位符隐藏');
   assert(appSrc.includes('scheduleSaveContactsCache') && appSrc.includes('es.onerror = () =>') && appSrc.includes("if (sseConn !== es) return"), '缓存去抖或 SSE 旧连接保护缺失');
   assert(appSrc.includes('const isQuote = h.quoteReady === true') && appSrc.includes('客户需要人工接管'), '非报价转人工通知标题仍固定为报价齐全');
-  assert(appSrc.includes("if (m.dir === 'in') setTimeout(() => { if (state.currentJid === d.jid && !state.threadBusy) loadThread(false); }, 60);"), '外发 SSE 仍触发整段回拉');
+  assert(appSrc.includes("if (m.dir === 'in') setTimeout(() => { if (state.currentJid === d.jid && !(state.threadBusy && state.threadBusyJid === d.jid)) loadThread(false); }, 60);"), '外发 SSE 仍触发整段回拉');
 });
 
 // 9c. 知识库 v8：第二轮全网扩展检索内容、分钟级更新时间、场景注入
 add('知识库 v8：14 个新模块、更新时间精确到分钟、48 章节、44+ 来源、价格/付款/贸易/追问/跟进场景正确注入且无价格交期数字', () => {
   const pb = JSON.parse(read('data/kb/sales_playbook.json'));
-  assert(pb.version === '2026-12-21-v8', `version=${pb.version}`);
+  assert(/^2026-12-21-v(\d+)$/.test(pb.version) && Number(pb.version.split('-v')[1]) >= 8, `version=${pb.version}`);
   assert(/^2026-12-21 \d{2}:\d{2}$/.test(pb.updatedAt), `updatedAt 未精确到分钟: ${pb.updatedAt}`);
   const keys = ['dialogue_principles_v8', 'why_we_ask_v8', 'negotiation_dialogues_v8', 'price_objection_v8', 'discovery_questions_v8', 'closing_dialogues_v8', 'followup_playbook_v8', 'payment_trust_v8', 'trade_terms_v8', 'whatsapp_dialogues_v8', 'distributor_brand_v8', 'buyer_psychology_culture_v8', 'after_sales_growth_v8', 'ai_tone_guard_v8'];
   for (const k of keys) assert(pb[k] && Object.keys(pb[k]).length >= 6, `v8 模块缺失或过短: ${k}`);
   const moneyTime = /(?:\$\s*\d|€\s*\d|£\s*\d|¥\s*\d|\b(?:USD|EUR|RMB|CNY)\b|\d+(?:[.,]\d+)?\s*(?:usd|dollars?|dollars|美元|美金|元|块|days?|weeks?|months?|hours?|天|周|个月|小时))/i;
   for (const k of keys) assert(!moneyTime.test(JSON.stringify(pb[k])), `${k} 含疑似价格/交期数字`);
   const st = kbMod.salesPlaybookStats();
-  assert(st.sections >= 48 && st.sources >= 44 && st.updatedAt === pb.updatedAt, JSON.stringify(st));
+  assert(st.sections >= 49 && st.sources >= 44 && st.updatedAt === pb.updatedAt, JSON.stringify(st));
   const priceCtx = kbMod.buildSalesPlaybookContext('Your price is too high, another supplier is cheaper, give me discount', {}, 'contacted');
   assert(priceCtx.length <= 5600 && priceCtx.includes('谈判对话(') && priceCtx.includes('价格异议：'), '价格场景未注入 v8 对话/异议');
   const whyCtx = kbMod.buildSalesPlaybookContext('Why do you keep asking for these details? I already told you', {}, 'new');

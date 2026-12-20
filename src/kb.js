@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ROOT } from './config.js';
 
 const KB_FILE = path.join(ROOT, 'data', 'kb', 'kb.json');
-const PLAYBOOK_FILE = path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
+const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
 let playbookCache = { mtime: 0, data: null };
 
 export function loadSalesPlaybook() {
@@ -34,9 +34,10 @@ export function salesPlaybookStats() {
     'discovery_questions_v8', 'closing_dialogues_v8', 'followup_playbook_v8', 'payment_trust_v8',
     'trade_terms_v8', 'whatsapp_dialogues_v8', 'distributor_brand_v8', 'buyer_psychology_culture_v8',
     'after_sales_growth_v8', 'ai_tone_guard_v8',
+    'product_cards_v9', 'review_rules',
   ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
-  return { loaded: !!pb.version, version: pb.version || '', updatedAt: pb.updatedAt || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
+  return { loaded: !!pb.version, version: pb.version || '', updatedAt: pb.updatedAt || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length, reviewRules: Array.isArray(pb.review_rules) ? pb.review_rules.length : 0 };
 }
 
 const OBJECTION_TRIGGERS = {
@@ -133,7 +134,21 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     if (repeatV8) out.push(`- 对话原则（反复问/必须换说法）：${pickV8(pb.dialogue_principles_v8, seedV8 + 4)}`);
   }
   if (Array.isArray(pb.ai_tone_guard_v8) && pb.ai_tone_guard_v8.length) out.push(`- 回复红线：${pickV8(pb.ai_tone_guard_v8, 2)}`);
+  // 对话复盘沉淀的规则：永远排在最前面注入，最新复盘规则优先（最多 5 条，避免提示词膨胀）
+  if (Array.isArray(pb.review_rules) && pb.review_rules.length) {
+    const rules = pb.review_rules
+      .map((x) => (typeof x === 'string' ? x : x && x.rule))
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+      .slice(-5)
+      .reverse();
+    for (const rule of rules) out.push(`- 复盘硬规则（必须遵守）：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
+  }
   if (Array.isArray(pb.whatsapp_dialogues_v8) && pb.whatsapp_dialogues_v8.length) out.push(`- WhatsApp 对话：${pickV8(pb.whatsapp_dialogues_v8, 3)}`);
+  if (Array.isArray(pb.product_cards_v9) && pb.product_cards_v9.length
+      && /cheapest|lowest|budget|affordable|best\s*value|show\s*me|these\s+(?:\w+\s+){0,2}(?:styles?|bags?|handbags?|backpacks?)|photo|picture|image|pitcher|styles?|catalog|款式|图片|照片|最便宜|最低|预算|看看|目录/i.test(hay)) {
+    for (const line of pb.product_cards_v9.slice(0, 3)) out.push(`- 产品卡片与兑现纪律：${line}`);
+  }
   if (Array.isArray(pb.buyer_psychology_culture_v8) && pb.buyer_psychology_culture_v8.length) out.push(`- 买家心理/文化：${pickV8(pb.buyer_psychology_culture_v8, 5)}`);
   if (asksWhyV8 && Array.isArray(pb.why_we_ask_v8) && pb.why_we_ask_v8.length) {
     out.push(`- 为什么收集信息：${pickV8(pb.why_we_ask_v8, 1)}`);

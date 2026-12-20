@@ -17,28 +17,39 @@ const FALLBACK = {
 };
 
 let mem = null;
+let inflight = null;
 
 export async function getFx(force = false) {
   const now = Date.now();
   if (!force && mem && now - mem.ts < 10 * 60 * 1000) return mem;
-  let cached = null;
-  try { cached = JSON.parse(db.getSetting('fx_cache') || 'null'); } catch {}
-  if (!force && cached && cached.rates && now - cached.ts < 6 * 3600 * 1000) { mem = cached; return mem; }
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch('https://open.er-api.com/v6/latest/USD', { signal: ctrl.signal });
-    clearTimeout(timer);
-    const data = await resp.json().catch(() => null);
-    if (data && data.result === 'success' && data.rates) {
-      const rates = {};
-      for (const c of CURRENCY_LIST) if (data.rates[c]) rates[c] = data.rates[c];
-      const out = { base: 'USD', rates, ts: now, source: 'open.er-api.com', updated: data.time_last_update_utc || '' };
-      try { db.setSetting('fx_cache', JSON.stringify(out)); } catch {}
-      mem = out;
-      return out;
+  if (inflight) return inflight;
+  const task = (async () => {
+    let cached = null;
+    try { cached = JSON.parse(db.getSetting('fx_cache') || 'null'); } catch {}
+    if (!force && cached && cached.rates && now - cached.ts < 6 * 3600 * 1000) { mem = cached; return mem; }
+    let timer = null;
+    try {
+      const ctrl = new AbortController();
+      timer = setTimeout(() => ctrl.abort(), 4000);
+      const resp = await fetch('https://open.er-api.com/v6/latest/USD', { signal: ctrl.signal });
+      const data = await resp.json().catch(() => null);
+      if (data && data.result === 'success' && data.rates) {
+        const rates = {};
+        for (const c of CURRENCY_LIST) if (data.rates[c]) rates[c] = data.rates[c];
+        const out = { base: 'USD', rates, ts: now, source: 'open.er-api.com', updated: data.time_last_update_utc || '', refreshFailed: false };
+        try { db.setSetting('fx_cache', JSON.stringify(out)); } catch {}
+        mem = out;
+        return out;
+      }
+      console.warn('[fx] 汇率接口返回异常，使用缓存/兜底');
+    } catch (e) { console.warn('[fx] 拉取汇率失败:', e.message); }
+    finally { if (timer) clearTimeout(timer); }
+    if (cached && cached.rates) {
+      mem = cached;
+      return { ...cached, source: `${cached.source || 'cache'}(缓存)`, refreshFailed: true };
     }
-  } catch (e) { console.warn('[fx] 拉取汇率失败:', e.message); }
-  if (cached && cached.rates) { mem = cached; return { ...cached, source: `${cached.source || 'cache'}(缓存)` }; }
-  return { base: 'USD', rates: FALLBACK, ts: now, source: 'fallback', updated: '' };
+    return { base: 'USD', rates: FALLBACK, ts: now, source: 'fallback', updated: '', refreshFailed: true };
+  })();
+  inflight = task;
+  try { return await task; } finally { if (inflight === task) inflight = null; }
 }

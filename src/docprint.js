@@ -65,7 +65,11 @@ export function renderDocHtml(rawDoc, rawCompany = {}) {
 
   const toName = [doc.customer_company, doc.customer_name].filter(Boolean).join(' / ');
   const title = isPI ? 'PROFORMA INVOICE' : 'QUOTATION';
-  const validLabel = isPI && doc.valid_until === doc.payment ? 'Payment Terms' : 'Valid Until';
+  const validTrim = String(doc.valid_until || '').trim();
+  const paymentTrim = String(doc.payment || '').trim();
+  const validIsDate = /^\d{4}-\d{2}-\d{2}/.test(validTrim);
+  const validLabel = isPI ? (validIsDate ? 'Valid Until' : 'Payment Terms') : 'Valid Until';
+  const showValid = !!validTrim && !(isPI && validTrim === paymentTrim);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -94,7 +98,8 @@ export function renderDocHtml(rawDoc, rawCompany = {}) {
   .box div { margin: 2px 0; }
   .terms { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 18px; font-size: 13px; }
   .terms span b { margin-right: 4px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; min-width: 560px; }
   th { text-align: left; background: #111827; color: #fff; padding: 10px 9px; font-size: 12px; letter-spacing: .4px; }
   th.num, td.num { text-align: right; white-space: nowrap; }
   td { border-bottom: 1px solid #e5e7eb; padding: 10px 9px; vertical-align: top; }
@@ -110,6 +115,8 @@ export function renderDocHtml(rawDoc, rawCompany = {}) {
     body { background: #fff; }
     .toolbar { display: none !important; }
     .sheet { margin: 0; max-width: none; box-shadow: none; border-radius: 0; padding: 18px 22px; }
+    .table-wrap { overflow: visible; }
+    table { min-width: 0; }
   }
   @media (max-width: 640px) {
     .sheet { margin: 10px; padding: 20px 16px; }
@@ -148,17 +155,19 @@ export function renderDocHtml(rawDoc, rawCompany = {}) {
       <div><b>Incoterm:</b> ${esc(doc.incoterm || 'FOB')}${doc.port ? ' · ' + esc(doc.port) : ''}</div>
       ${doc.payment ? `<div><b>Payment:</b> ${esc(doc.payment)}</div>` : ''}
       ${doc.lead_time ? `<div><b>Lead Time:</b> ${esc(doc.lead_time)}</div>` : ''}
-      ${doc.valid_until ? `<div><b>${esc(validLabel)}:</b> ${esc(doc.valid_until)}</div>` : ''}
+      ${showValid ? `<div><b>${esc(validLabel)}:</b> ${esc(validTrim)}</div>` : ''}
       <div><b>Currency:</b> ${esc(cur)}</div>
     </div>
   </div>
 
+  <div class="table-wrap">
   <table>
     <thead>
       <tr><th>#</th><th>Description</th><th class="num">Qty</th><th class="num">Unit Price</th><th class="num">Amount</th></tr>
     </thead>
     <tbody>${rows || '<tr><td colspan="5">No items</td></tr>'}</tbody>
   </table>
+  </div>
 
   <div class="totals">
     <div class="row"><span>Subtotal</span><span>${esc(money(subtotal, cur))}${showCny ? `<div class="cny">${esc(cnyMoney(subtotalCny))}</div>` : ''}</span></div>
@@ -180,8 +189,10 @@ document.getElementById('copyQuoteText').addEventListener('click', async () => {
     if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(QUOTE_TEXT);
     else {
       const ta = document.createElement('textarea');
-      ta.value = QUOTE_TEXT; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      ta.value = QUOTE_TEXT; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.left = '0'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      try { ta.setSelectionRange(0, ta.value.length); } catch (err) {}
+      document.execCommand('copy'); ta.remove();
     }
     btn.textContent = 'Copied';
     setTimeout(() => { btn.textContent = old; }, 1500);

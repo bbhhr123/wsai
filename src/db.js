@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS customer_events (
   ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_jid_ts ON customer_events(jid, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_events_type_ts ON customer_events(type, ts DESC);
 CREATE TABLE IF NOT EXISTS docs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   type TEXT NOT NULL DEFAULT 'quotation',       -- quotation 报价单 | pi 形式发票
@@ -100,6 +101,24 @@ CREATE TABLE IF NOT EXISTS quick_replies (
   content TEXT NOT NULL,
   created_ts INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_archives (
+  jid TEXT PRIMARY KEY,
+  contact_code TEXT DEFAULT '',
+  contact_name TEXT DEFAULT '',
+  saved_at INTEGER NOT NULL,
+  last_ts INTEGER DEFAULT 0,
+  last_message_id TEXT DEFAULT '',
+  last_count INTEGER DEFAULT 0,
+  transcript_json TEXT DEFAULT '[]',   -- 按客户会话保存的聊天记录快照（JSON 数组）
+  file_path TEXT DEFAULT '',           -- data/chat_archive/ 下的可读归档文件
+  review_status TEXT DEFAULT 'pending', -- pending=待 AI 复盘 | reviewed=已复盘
+  reviewed_at INTEGER DEFAULT 0,
+  last_reviewed_message_id TEXT DEFAULT '',
+  review_json TEXT DEFAULT '',
+  ai_issue_count INTEGER DEFAULT 0,
+  rules_added INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_chat_archives_last_ts ON chat_archives(last_ts DESC);
 `);
 
 // ---------- 轻量迁移：老库补列（幂等） ----------
@@ -665,7 +684,7 @@ const stmtGetMsgAck = db.prepare('SELECT ack FROM messages WHERE id = ?');
 const stmtSetMsgAck = db.prepare('UPDATE messages SET ack = ?, ack_ts = ? WHERE id = ?');
 const pendingMsgAcks = new Map(); // 回执事件可能早于 addMessage 落库（发送返回与事件到达竞态），先暂存后补写
 const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
-const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC LIMIT ?');
+const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC, rowid DESC LIMIT ?');
 const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
 const stmtUntranslated = db.prepare(
   "SELECT id, text, ts FROM messages WHERE jid = ? AND dir = 'in' AND translated = '' AND length(text) > 1 AND substr(text, 1, 1) != '[' ORDER BY ts DESC LIMIT ?"
@@ -790,6 +809,105 @@ export function getRecentMessages(jid, limit = 16) {
   return getMessages(jid, limit);
 }
 
+// ---------- 对话存档与 AI 复盘 ----------
+const stmtLatestMsg = db.prepare("SELECT id, ts FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC, rowid DESC LIMIT 1");
+const stmtMsgCount = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 AND COALESCE(text, '') != ''");
+
+export function listUnsavedChats(limit = 200) {
+  try {
+    const rows = db.prepare(
+      `SELECT c.jid, c.code, c.name, c.phone, c.country, c.last_ts,
+              a.last_ts AS saved_last_ts, a.last_message_id, a.last_count, a.review_status, a.saved_at
+       FROM contacts c
+       LEFT JOIN chat_archives a ON a.jid = c.jid
+       WHERE EXISTS (SELECT 1 FROM messages m WHERE m.jid = c.jid AND COALESCE(m.deleted, 0) = 0 AND COALESCE(m.text, '') != '')
+       ORDER BY c.last_ts DESC
+       LIMIT ?`
+    ).all(Math.max(1, Math.min(500, Number(limit) || 200)));
+    const out = [];
+    for (const r of rows) {
+      const latest = stmtLatestMsg.get(r.jid);
+      const count = stmtMsgCount.get(r.jid)?.n || 0;
+      if (!latest || !count) continue;
+      const unsaved = !r.saved_at || r.last_message_id !== latest.id || Number(r.last_count || 0) !== count;
+      if (!unsaved) continue;
+      out.push({ ...r, latest_message_id: latest.id, message_count: count });
+    }
+    return out;
+  } catch { return []; }
+}
+
+export function getArchive(jid) {
+  try { return db.prepare('SELECT * FROM chat_archives WHERE jid = ?').get(jid) || null; } catch { return null; }
+}
+
+export function saveChatArchive(row) {
+  const jid = String(row && row.jid || '');
+  if (!jid) return null;
+  const old = getArchive(jid);
+  const sameReviewed = !!(old && old.last_reviewed_message_id && old.last_reviewed_message_id === row.last_message_id && old.review_status === 'reviewed');
+  const status = sameReviewed ? 'reviewed' : 'pending';
+  db.prepare(
+    `INSERT INTO chat_archives(jid, contact_code, contact_name, saved_at, last_ts, last_message_id, last_count, transcript_json, file_path, review_status, reviewed_at, last_reviewed_message_id, review_json, ai_issue_count, rules_added)
+     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(jid) DO UPDATE SET
+       contact_code = excluded.contact_code, contact_name = excluded.contact_name,
+       saved_at = excluded.saved_at, last_ts = excluded.last_ts,
+       last_message_id = excluded.last_message_id, last_count = excluded.last_count,
+       transcript_json = excluded.transcript_json, file_path = excluded.file_path,
+       review_status = excluded.review_status,
+       reviewed_at = CASE WHEN excluded.review_status = 'reviewed' THEN chat_archives.reviewed_at ELSE 0 END,
+       last_reviewed_message_id = CASE WHEN excluded.review_status = 'reviewed' THEN chat_archives.last_reviewed_message_id ELSE '' END,
+       review_json = CASE WHEN excluded.review_status = 'reviewed' THEN chat_archives.review_json ELSE '' END,
+       ai_issue_count = CASE WHEN excluded.review_status = 'reviewed' THEN chat_archives.ai_issue_count ELSE 0 END,
+       rules_added = CASE WHEN excluded.review_status = 'reviewed' THEN chat_archives.rules_added ELSE 0 END`
+  ).run(
+    jid, String(row.contact_code || ''), String(row.contact_name || ''), Number(row.saved_at) || Date.now(),
+    Number(row.last_ts) || 0, String(row.last_message_id || ''), Number(row.last_count) || 0,
+    String(row.transcript_json || '[]'), String(row.file_path || ''), status,
+    sameReviewed ? (old.reviewed_at || 0) : 0,
+    sameReviewed ? (old.last_reviewed_message_id || '') : '',
+    sameReviewed ? (old.review_json || '') : '',
+    sameReviewed ? (old.ai_issue_count || 0) : 0,
+    sameReviewed ? (old.rules_added || 0) : 0
+  );
+  return getArchive(jid);
+}
+
+export function listChatsPendingReview(limit = 10) {
+  try {
+    return db.prepare(
+      `SELECT * FROM chat_archives
+       WHERE review_status != 'reviewed' OR last_reviewed_message_id != last_message_id
+       ORDER BY last_ts DESC LIMIT ?`
+    ).all(Math.max(1, Math.min(50, Number(limit) || 10)));
+  } catch { return []; }
+}
+
+export function markChatReviewed(jid, { last_message_id = '', review_json = '', issue_count = 0, rules_added = 0 } = {}) {
+  try {
+    db.prepare(
+      `UPDATE chat_archives SET review_status = 'reviewed', reviewed_at = ?, last_reviewed_message_id = ?, review_json = ?, ai_issue_count = ?, rules_added = ?
+       WHERE jid = ?`
+    ).run(Date.now(), String(last_message_id || ''), String(review_json || ''), Number(issue_count) || 0, Number(rules_added) || 0, jid);
+    return true;
+  } catch { return false; }
+}
+
+export function chatArchiveStats() {
+  try {
+    const a = db.prepare('SELECT COUNT(*) AS n, MAX(saved_at) AS last_saved, MAX(reviewed_at) AS last_reviewed, SUM(CASE WHEN review_status = \'reviewed\' AND last_reviewed_message_id = last_message_id THEN 1 ELSE 0 END) AS reviewed FROM chat_archives').get() || {};
+    const pendingReviews = db.prepare("SELECT COUNT(*) AS n FROM chat_archives WHERE review_status != 'reviewed' OR last_reviewed_message_id != last_message_id").get()?.n || 0;
+    return {
+      archivedChats: a.n || 0,
+      reviewedChats: a.reviewed || 0,
+      pendingReviews,
+      lastSavedAt: a.last_saved || 0,
+      lastReviewedAt: a.last_reviewed || 0,
+    };
+  } catch { return { archivedChats: 0, reviewedChats: 0, pendingReviews: 0, lastSavedAt: 0, lastReviewedAt: 0 }; }
+}
+
 /** 清理超期消息，防止 SQLite 无限膨胀（默认保留 180 天，可用 MSG_RETENTION_DAYS 调整） */
 export function pruneOldMessages() {
   const keepDays = Number(process.env.MSG_RETENTION_DAYS || 180);
@@ -851,25 +969,32 @@ export function getOutCountToday() {
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 function round4(n) { return Math.round((Number(n) || 0) * 10000) / 10000; }
 
+function finiteClamp(v, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(max, Math.max(0, n));
+}
+
 export function sanitizeDocItems(items, opts = {}) {
   const baseCny = opts.baseCurrency === 'CNY';
-  const rate = Number(opts.fxRate) > 0 ? Number(opts.fxRate) : 0;
+  const rate = Number(opts.fxRate) > 0 && Number.isFinite(Number(opts.fxRate)) ? Math.min(1e6, Number(opts.fxRate)) : 0;
   return (Array.isArray(items) ? items : []).slice(0, 60).map((it) => {
-    const qty = Math.max(0, Number(it?.qty) || 0);
+    const qty = finiteClamp(it?.qty, 1000000);
     const unit = String(it?.unit || 'pcs').trim().slice(0, 20) || 'pcs';
     const desc = String(it?.desc || '').trim().slice(0, 200);
     const spec = String(it?.spec || '').trim().slice(0, 200);
     if (baseCny) {
       // 新版报价单：老板录入人民币单价，报价币种单价 = 人民币单价 / 汇率（1 报价币 = rate 人民币）
       let cny = Number(it?.price_cny);
-      if ((it?.price_cny === undefined || it?.price_cny === null || it?.price_cny === '' || !(cny >= 0)) && rate > 0) cny = (Number(it?.price) || 0) * rate;
-      cny = Math.max(0, round2(cny));
+      if (!Number.isFinite(cny) || it?.price_cny === undefined || it?.price_cny === null || it?.price_cny === '' || cny < 0) cny = rate > 0 ? finiteClamp(it?.price, 1e8) * rate : 0;
+      cny = Math.max(0, round2(Math.min(1e8, cny)));
       const price = rate > 0 ? round4(cny / rate) : 0;
       return { desc, spec, qty, unit, price, price_cny: cny };
     }
-    const price = Math.max(0, round4(it?.price));
-    const priceCny = it?.price_cny !== undefined && it?.price_cny !== null && it?.price_cny !== ''
-      ? Math.max(0, round2(it.price_cny))
+    const price = Math.max(0, round4(finiteClamp(it?.price, 1e8)));
+    const rawCny = it?.price_cny;
+    const priceCny = rawCny !== undefined && rawCny !== null && rawCny !== '' && Number.isFinite(Number(rawCny)) && Number(rawCny) >= 0
+      ? Math.max(0, round2(Math.min(1e8, Number(rawCny))))
       : (rate > 0 ? round2(price * rate) : 0);
     return { desc, spec, qty, unit, price, price_cny: priceCny };
   }).filter((it) => it.desc || it.qty || it.price || it.price_cny);
@@ -939,25 +1064,25 @@ export function saveDoc(input = {}) {
   const type = input.type === 'pi' ? 'pi' : 'quotation';
   const currency = String(input.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
   const baseCurrency = input.base_currency === 'CNY' ? 'CNY' : '';
-  let fxRate = Math.max(0, Number(input.fx_rate) || 0);
+  let fxRate = finiteClamp(input.fx_rate, 1e6);
   if (baseCurrency === 'CNY') {
     if (currency === 'CNY') fxRate = 1;
     if (!(fxRate > 0)) throw new Error('缺少汇率，无法把人民币折算为报价币种');
   }
   const items = sanitizeDocItems(input.items, { baseCurrency, fxRate });
   const subtotal = round2(items.reduce((s, it) => s + it.qty * it.price, 0));
-  let freightCny = Math.max(0, round2(input.freight_cny));
+  let freightCny = Math.max(0, round2(finiteClamp(input.freight_cny, 1e9)));
   let freight;
   if (baseCurrency === 'CNY') {
     if (!(freightCny > 0)) {
-      const rawFreight = Math.max(0, Number(input.freight) || 0);
+      const rawFreight = finiteClamp(input.freight, 1e9);
       // 新版界面传的是人民币运费；兼容旧调用方传报价币种运费时按汇率还原人民币
-      freightCny = rawFreight > 0 && fxRate > 0 && input.freight_is_cny === false ? round2(rawFreight * fxRate) : Math.max(0, round2(rawFreight));
+      freightCny = rawFreight > 0 && fxRate > 0 && input.freight_is_cny === false ? round2(Math.min(1e9, rawFreight * fxRate)) : Math.max(0, round2(rawFreight));
     }
     freight = round2(freightCny / fxRate);
   } else {
-    freight = Math.max(0, round2(input.freight));
-    freightCny = fxRate > 0 ? round2(freight * fxRate) : freightCny;
+    freight = round2(finiteClamp(input.freight, 1e9));
+    freightCny = fxRate > 0 ? round2(finiteClamp(freight * fxRate, 1e9)) : freightCny;
   }
   const total = round2(subtotal + freight);
   const now = Date.now();

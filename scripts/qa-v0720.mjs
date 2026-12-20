@@ -45,7 +45,7 @@ add('JSON 完整性 kb.json / sales_playbook.json / image_index.json', () => {
   pb = readJson('data/kb/sales_playbook.json');
   imgIdx = readJson('data/kb/image_index.json');
   assert(kb.categories?.length === 13 && kb.faq?.length >= 200, 'KB 分类或 FAQ 数量异常');
-  assert(/^2026-12-(20|21)-v[678]$/.test(pb.version), '销售手册版本不是 v6/v7');
+  assert(/^2026-12-(20|21)-v[6-9]$/.test(pb.version), '销售手册版本不是 v6-v9');
 });
 
 // 9-16 知识库 / 销售手册

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
@@ -24,6 +25,7 @@ import { buildQuoteText } from './quotetext.js';
 import { translateDocEnglish } from './docenglish.js';
 import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
+import { runReviewCycle, getReviewStatus } from './review.js';
 
 // 单证输出前准备：把用户填写的中文商品名/公司名/备注/国家等翻成英文（带缓存），并兜底清洗残留中文
 async function englishDocContext(doc) {
@@ -256,7 +258,8 @@ const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').sl
 app.get('/api/contacts', (c) => {
   const filter = c.req.query('filter') || 'all';
   const q = c.req.query('q') || '';
-  const limit = Number(c.req.query('limit') || 500);
+  const rawLimit = Number(c.req.query('limit'));
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, Math.max(1, Math.floor(rawLimit))) : 500;
   const etag = `"${sha1(`${filter}|${q}|${limit}|${db.contactsVersion()}`)}"`;
   if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
@@ -271,7 +274,7 @@ app.get('/api/contacts', (c) => {
 // ---------- 客户 CSV 导出（Excel 可直接打开，带 BOM） ----------
 app.get('/api/contacts/export', (c) => {
   const rows = db.exportContacts();
-  const head = ['编号', '昵称', '名字', '姓氏', '手机号', '国家', '语言', '等级', '阶段', '意向金额USD', '状态', '已加好友', '标签', '备注', 'AI摘要', '最近联系', '下次跟进', '跟进事项', 'AI跟进次数'];
+  const head = ['编号', '昵称', '名字', '姓氏', '手机号', '国家', '语言', '等级', '阶段', '意向金额USD', '状态', '已添加联系人', '标签', '备注', 'AI摘要', '最近联系', '下次跟进', '跟进事项', 'AI跟进次数'];
   const esc = (v) => {
     let s = v === null || v === undefined ? '' : String(v);
     if (/^[=+\-@]/.test(s)) s = "'" + s; // 防 CSV 公式注入
@@ -284,7 +287,7 @@ app.get('/api/contacts/export', (c) => {
     lines.push([
       r.code, r.name, r.first_name, r.last_name, r.phone, r.country, r.lang, r.grade,
       STAGE_LABELS[r.stage || 'new'] || r.stage || '新询盘', r.deal_value || '', statusMap[r.status] || r.status,
-      r.saved ? '是' : '否', String(r.tags || '').replace(/["\[\]]/g, '').replace(/,+/g, '、'), r.note, r.summary, fmt(r.last_ts), fmt(r.follow_up_at), r.follow_up_note,
+      (r.wa_saved || r.wa_confirmed || r.saved) ? '是' : '否', String(r.tags || '').replace(/["\[\]]/g, '').replace(/,+/g, '、'), r.note, r.summary, fmt(r.last_ts), fmt(r.follow_up_at), r.follow_up_note,
       r.ai_followups || 0,
     ].map(esc).join(','));
   }
@@ -664,12 +667,35 @@ app.get('/api/kb/stats', (c) => {
   });
 });
 
+// ---------- 对话存档与 AI 复盘（规则式对话训练） ----------
+app.get('/api/review/status', (c) => c.json(getReviewStatus()));
+
+app.post('/api/review/run', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
+  try {
+    const res = await runReviewCycle({
+      collect: body.collect !== false,
+      review: body.review !== false,
+      collectLimit: body.collectLimit,
+      reviewLimit: body.reviewLimit,
+    });
+    return c.json(res);
+  } catch (e) {
+    if (e && e.busy) return c.json({ error: e.message }, 409);
+    console.warn('[review] 复盘失败:', e && e.message);
+    return c.json({ error: `复盘失败：${(e && e.message) || '模型服务暂时不可用'}` }, 502);
+  }
+});
+
 // ---------- 设置 ----------
 app.get('/api/settings', (c) => c.json({ settings: publicSettings() }));
 
 app.post('/api/settings', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
   // 先校验 Key，再保存任何设置；防止把后台登录密码/过短文本误存成 API Key（浏览器自动填充常见坑）
   if (body.llm_keys && typeof body.llm_keys === 'object') {
     for (const [pid, val] of Object.entries(body.llm_keys)) {
@@ -743,15 +769,45 @@ app.post('/api/settings', async (c) => {
   for (const k of allow) {
     if (body[k] === undefined) continue;
     let v = typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]);
-    if (k === 'llm_thinking') v = v === '1' ? '1' : '0';
+    if (k === 'ai_global' || k === 'ai_followup_enabled' || k === 'llm_thinking') {
+      v = (v === '1' || v === 'true') ? '1' : '0';
+    }
     if (k === 'wechat_id') v = String(body[k] || '').trim();
     if (k === 'agent_name' || k === 'agent_name_en') v = String(body[k] || '').trim().slice(0, 30);
     if (k === 'sample_policy') v = String(body[k] || '').trim().slice(0, 500);
+    if (k === 'extra_prompt') v = String(body[k] ?? '').trim().slice(0, 8000);
+    if (k === 'kb_notes') v = String(body[k] ?? '').trim().slice(0, 30000);
+    if (k === 'company') {
+      let co = body[k];
+      if (typeof co === 'string') { try { co = JSON.parse(co); } catch { co = {}; } }
+      if (!co || typeof co !== 'object' || Array.isArray(co)) co = {};
+      const safe = {};
+      for (const f of ['name', 'website', 'address', 'intro', 'moqNote', 'payment', 'shipping', 'email', 'phone']) {
+        if (co[f] === undefined) continue;
+        const cap = f === 'intro' ? 1500 : (f === 'shipping' || f === 'moqNote' ? 800 : 300);
+        safe[f] = String(co[f] ?? '').trim().slice(0, cap);
+      }
+      v = JSON.stringify(safe);
+    }
     if (k === 'llm_model_chat_fallback' || k === 'llm_model_translate_fallback') v = String(body[k] || '').trim();
     if (k === 'moq' || k === 'moq_style' || k === 'moq_order') {
       const fallback = k === 'moq_order' ? 300 : 30;
-      const n = Math.max(1, Math.min(1000000, Math.round(Number(body[k]) || fallback)));
+      const n = Math.max(1, Math.min(100000, Math.round(Number(body[k]) || fallback)));
       v = String(n);
+    }
+    if (k === 'a_min_score') {
+      const n = Number(body[k]);
+      const cur = Number(db.getSetting('a_min_score'));
+      const use = Number.isFinite(n) ? n : (Number.isFinite(cur) ? cur : 5.5);
+      v = String(Math.max(-10, Math.min(20, Math.round(use * 10) / 10)));
+    }
+    if (k === 'ai_followup_after_min') {
+      const n = Number(body[k]);
+      v = String(Number.isFinite(n) ? Math.max(10, Math.min(1440, Math.round(n))) : 45);
+    }
+    if (k === 'ai_max_followups') {
+      const n = Number(body[k]);
+      v = String(Number.isFinite(n) ? Math.max(1, Math.min(10, Math.round(n))) : 3);
     }
     db.setSetting(k, v);
   }
@@ -893,6 +949,7 @@ app.get('/api/docs/:id', (c) => {
 app.post('/api/docs', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '单证数据格式不正确' }, 400);
   try {
     // 新版报价单：人民币录入 → 按汇率折算报价币种；客户端没带汇率/汇率无效时由服务端补实时汇率
     if (body && body.base_currency === 'CNY') {
@@ -989,10 +1046,43 @@ app.get('/api/media/:name', async (c) => {
   if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..') || name.startsWith('.')) return c.json({ error: 'bad name' }, 400);
   const fp = path.join(config.mediaDir, name);
   if (!fp.startsWith(config.mediaDir + path.sep)) return c.json({ error: 'not found' }, 404);
-  let buf = null;
-  try { buf = await fs.promises.readFile(fp); } catch { return c.json({ error: 'not found' }, 404); }
+  let st = null;
+  try { st = await fs.promises.stat(fp); } catch { return c.json({ error: 'not found' }, 404); }
+  if (!st.isFile()) return c.json({ error: 'not found' }, 404);
   const ext = name.split('.').pop().toLowerCase();
-  return new Response(buf, { headers: { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' } });
+  const size = st.size;
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'private, max-age=86400',
+    'Accept-Ranges': 'bytes',
+  };
+  const range = String(c.req.header('range') || '').trim();
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(range);
+    let start = NaN, end = NaN;
+    if (m) {
+      if (m[1] === '' && m[2] !== '') {
+        const suffix = Number(m[2]);
+        if (Number.isFinite(suffix) && suffix > 0) { start = Math.max(0, size - suffix); end = size - 1; }
+      } else if (m[1] !== '') {
+        start = Number(m[1]);
+        end = m[2] === '' ? size - 1 : Math.min(size - 1, Number(m[2]));
+      }
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end >= size || start > end || size === 0) {
+      return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+    }
+    const stream = fs.createReadStream(fp, { start, end });
+    stream.on('error', () => {});
+    return new Response(Readable.toWeb(stream), {
+      status: 206,
+      headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) },
+    });
+  }
+  if (size === 0) return new Response(null, { status: 200, headers: { ...headers, 'Content-Length': '0' } });
+  const stream = fs.createReadStream(fp);
+  stream.on('error', () => {});
+  return new Response(Readable.toWeb(stream), { status: 200, headers: { ...headers, 'Content-Length': String(size) } });
 });
 
 // ---------- 静态页面 ----------
@@ -1000,9 +1090,17 @@ app.get('/api/media/:name', async (c) => {
 app.use('/*', async (c, next) => {
   await next();
   const p = c.req.path;
-  if (c.res && (p === '/' || p.endsWith('.html') || p.endsWith('.js') || p.endsWith('.css'))) {
-    try { c.res.headers.set('Cache-Control', 'no-cache'); } catch {}
-  }
+  const ok = c.res && (c.res.status === 200 || c.res.status === 304);
+  if (!ok) return;
+  try {
+    if (p === '/' || p === '/index.html' || p.endsWith('.html')) {
+      c.res.headers.set('Cache-Control', 'no-cache');
+    } else if ((p.endsWith('.js') || p.endsWith('.css')) && c.req.query('v')) {
+      c.res.headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (p.endsWith('.js') || p.endsWith('.css')) {
+      c.res.headers.set('Cache-Control', 'no-cache');
+    }
+  } catch {}
 });
 app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));

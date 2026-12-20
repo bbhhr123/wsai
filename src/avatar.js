@@ -8,6 +8,14 @@ import { getSocket } from './wa.js';
 const MAX_BYTES = 512 * 1024;
 const NEG_TTL_MS = 30 * 60 * 1000;   // 取不到头像的 JID：30 分钟内不再重复问 WhatsApp
 const negCache = new Map();          // jid -> 失败时间
+function noteNeg(jid) {
+  negCache.set(jid, Date.now());
+  if (negCache.size > 5000) {
+    const cutoff = Date.now() - NEG_TTL_MS;
+    for (const [k, t] of negCache) if (t < cutoff) negCache.delete(k);
+    while (negCache.size > 5000) negCache.delete(negCache.keys().next().value);
+  }
+}
 const inflight = new Map();          // jid -> Promise<path|null>
 let running = 0;
 const waiters = [];
@@ -76,23 +84,25 @@ export async function getAvatar(jid) {
   if (!sock || !sock.user) return null;
 
   const task = withSlot(async () => {
+    let timer = null;
     try {
       const url = await Promise.race([
         sock.profilePictureUrl(jid, 'preview'),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('avatar timeout')), 4500)),
+        new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('avatar timeout')), 4500); }),
       ]);
-      if (!url) { negCache.set(jid, Date.now()); return null; }
+      if (!url) { noteNeg(jid); return null; }
       const got = await download(url);
-      if (!got) { negCache.set(jid, Date.now()); return null; }
+      if (!got) { noteNeg(jid); return null; }
       ensureDirs();
       const fp = path.join(config.avatarsDir, `${fileOf(jid)}.${got.ext}`);
       fs.writeFileSync(fp, got.buf);
       negCache.delete(jid);
       return fp;
     } catch {
-      negCache.set(jid, Date.now());
+      noteNeg(jid);
       return null;
     } finally {
+      if (timer) clearTimeout(timer);
       inflight.delete(jid);
     }
   });

@@ -17,6 +17,8 @@ const state = {
   infoOpen: false,
   infoTab: 'info',
   infoSig: '',
+  infoDirty: false,
+  infoRenderSig: '',
   events: [],
   view: 'chats',
   customers: [],
@@ -52,16 +54,19 @@ const state = {
   threadCache: new Map(),
   threadBusy: false,
   threadBusyId: 0,
+  threadBusyJid: '',
   threadReqId: 0,
   threadLoading: false,
   threadSeq: 0,
   contactsBusy: false,
+  contactsPending: false,
   waBusy: false,
   notifyBusy: false,
   shownMsgIds: new Set(),
   shownHandoffs: new Map(),
   msgSig: '',
   customersBusy: false,
+  customersPending: false,
   customersEtag: '',
   copiedHint: false,
   addPromptDismissed: new Set(),
@@ -285,11 +290,17 @@ function readContactsCache() {
   try { const o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return o && Array.isArray(o.contacts) ? o : null; } catch { return null; }
 }
 // 建议缓存持久化到 sessionStorage（最多 20 条，切客户/刷新后秒开，不重复调模型）
-const SUGGEST_CACHE_KEY = 'wsai_suggest_v1';
+const SUGGEST_CACHE_KEY = 'wsai_suggest_v2';
 function loadSuggestCache() {
   try {
     const arr = JSON.parse(sessionStorage.getItem(SUGGEST_CACHE_KEY) || '[]');
-    if (Array.isArray(arr)) for (const [k, v] of arr.slice(-20)) { if (k && Array.isArray(v)) state.suggestCache.set(k, v); }
+    if (!Array.isArray(arr)) return;
+    for (const [k, v] of arr.slice(-20)) {
+      if (!k || !Array.isArray(v)) continue;
+      // 旧缓存里可能有缺译文/中文译文条目：直接丢弃，避免点击建议把中文填进输入框
+      const clean = v.filter((s) => s && String(s.zh || '').trim() && String(s.target || '').trim() && !/[\u3400-\u9fff]/.test(String(s.target)));
+      if (clean.length) state.suggestCache.set(k, clean);
+    }
   } catch {}
 }
 function saveSuggestCache() {
@@ -366,10 +377,10 @@ function startTimers() {
 }
 
 async function loadContacts(force = false) {
-  if (state.contactsBusy) return;
+  if (state.contactsBusy) { state.contactsPending = true; return; }
   state.contactsBusy = true;
   try {
-    const data = await api(`/api/contacts?filter=${encodeURIComponent(state.filter)}&q=${encodeURIComponent(state.q)}`, { etag: force ? '' : state.contactsEtag });
+    const data = await api(`/api/contacts?limit=2000&filter=${encodeURIComponent(state.filter)}&q=${encodeURIComponent(state.q)}`, { etag: force ? '' : state.contactsEtag });
     if (data.__notModified) return;
     // 服务端未返回新 ETag 时保持兼容；正常会带新 ETag
     state.contactsEtag = data.etag || '';
@@ -380,12 +391,16 @@ async function loadContacts(force = false) {
     if (state.view === 'customers') loadCustomers();
   } catch {} finally {
     state.contactsBusy = false;
+    if (state.contactsPending) {
+      state.contactsPending = false;
+      setTimeout(() => { if (!state.contactsBusy) loadContacts(); }, 0);
+    }
   }
 }
 
 // ---------- 客户管理视图 ----------
 async function loadCustomers() {
-  if (state.customersBusy) return;
+  if (state.customersBusy) { state.customersPending = true; return; }
   state.customersBusy = true;
   try {
     const data = await api('/api/contacts?filter=all&limit=2000', { etag: state.customersEtag || '' });
@@ -394,7 +409,13 @@ async function loadCustomers() {
     state.customers = data.contacts || [];
     state.stats = data.stats || {};
     renderCustomers();
-  } catch {} finally { state.customersBusy = false; }
+  } catch {} finally {
+    state.customersBusy = false;
+    if (state.customersPending) {
+      state.customersPending = false;
+      setTimeout(() => { if (!state.customersBusy) loadCustomers(); }, 0);
+    }
+  }
 }
 
 function setView(v, fromPop = false) {
@@ -412,10 +433,10 @@ function setView(v, fromPop = false) {
   if (v === 'docs') {
     renderDocs();
     if (state.docsTab === 'fx') {
-      if (!state.fx) loadFx(true); else renderFx();
+      if (!state.fx) loadFx().catch(() => {}); else renderFx();
     } else {
       loadDocs();
-      if (!state.fx) loadFx(true).catch(() => {});
+      if (!state.fx) loadFx().catch(() => {});
     }
   }
 }
@@ -462,14 +483,16 @@ function renderCustomers() {
       : '<span class="muted">-</span>';
     const cc = countryChip(c);
     const dv = Number(c.deal_value) > 0 ? ` <span class="deal-val">$${Number(c.deal_value).toLocaleString('en-US')}</span>` : '';
+    const sumText = c.summary || '';
+    const noteText = c.note ? `备注：${c.note}` : '';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}${c.note ? ' · 备注：' + esc(c.note) : ''}</div></div></div></td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}</div></div></div></td>
       <td>${cc || '<span class="muted">-</span>'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
       <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
       <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
       <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
       <td>${tg || '<span class="muted">-</span>'}</td>
-      <td class="cust-sum">${esc(c.summary || '')}${c.note ? `<div class="muted sm">备注：${esc(c.note)}</div>` : ''}</td>
+      <td class="cust-sum"><div class="cust-sum-txt" title="${esc(sumText)}">${esc(sumText)}</div>${noteText ? `<div class="cust-note-txt muted sm" title="${esc(noteText)}">${esc(noteText)}</div>` : ''}</td>
       <td>${fu}</td>
       <td>${fmtTime(c.last_ts)}</td>
       <td><button class="btn sm cust-open" data-jid="${esc(c.jid)}">打开</button></td>
@@ -573,6 +596,7 @@ function renderContacts() {
     else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
     else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
     const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
+    const snippetTitle = c.note ? `备注：${c.note}` : (c.summary ? `✦ ${c.summary}` : (c.follow_up_at ? `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}` : aliasId));
     const html = `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
       ${avatarHtml(c, 'clickable')}
       <div class="ci-main">
@@ -582,7 +606,7 @@ function renderContacts() {
         </div>
         <div class="ci-sub">${metaParts.join('<span class="ci-dot">·</span>') || (c.phone ? '' : '号码待同步')}</div>
         <div class="ci-bottom">
-          <span class="ci-snippet">${snippetHtml}</span>
+          <span class="ci-snippet" title="${esc(snippetTitle || '')}">${snippetHtml}</span>
           <span class="ci-tags">${unread}${badge}${stage}${tags.join('')}</span>
         </div>
       </div>
@@ -629,6 +653,7 @@ function closePops() {
 async function openChat(jid) {
   if (!jid) return;
   if (state.currentJid === jid && !$('#chatView').classList.contains('hidden')) return;
+  if (fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
   stickBottom = true;
   jumpingBottom = false;
   state.scrollUnread = 0;
@@ -637,6 +662,8 @@ async function openChat(jid) {
   resetScrollBottomBtn();
   state.currentJid = jid;
   const mySeq = ++state.threadSeq;
+  state.infoDirty = false;
+  state.infoRenderSig = '';
   state.replyTo = null;
   state.suggestions = [];
   state.suggestOpen = false;
@@ -697,13 +724,19 @@ async function openChat(jid) {
 }
 
 function closeChat() {
+  if (fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
   state.currentJid = null;
   jumpingBottom = false;
   state.scrollUnread = 0;
   resetScrollBottomBtn();
   state.threadSeq++;
   state.threadLoading = false;
+  state.threadBusy = false;
+  state.threadBusyId = 0;
+  state.threadBusyJid = '';
   state.infoOpen = false;
+  state.infoDirty = false;
+  state.infoRenderSig = '';
   state.replyTo = null;
   state.suggestOpen = false;
   state.suggestions = [];
@@ -846,10 +879,12 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
   const jid = jidArg || state.currentJid;
   if (!jid) return;
   if (seqArg && seqArg !== state.threadSeq) return;
-  if (state.threadBusy && !force) return;
+  // 只在“同一个会话已有请求在途”时去重；切换到别的会话不能被上一个会话的请求卡住
+  if (state.threadBusy && state.threadBusyJid === jid && !force) return;
   const reqId = ++state.threadReqId;
   state.threadBusy = true;
   state.threadBusyId = reqId;
+  state.threadBusyJid = jid;
   try {
     const etag = force ? '' : (state.currentJid === jid ? state.threadEtag : '');
     const data = await api(`/api/contacts/${encodeURIComponent(jid)}`, { etag });
@@ -880,9 +915,10 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     if (state.threadCache.size > 12) state.threadCache.delete(state.threadCache.keys().next().value);
     renderChatHeader();
     if (infoChanged) {
-      // 正在资料面板里输入（编辑备注/跟进）时不要重绘，避免打断输入；离开输入框后的下一次轮询再刷新
+      // 正在资料面板里输入（含刚失焦但未保存的编辑）时不要重绘，避免打断输入/覆盖未保存内容
       const ae = document.activeElement;
-      const busy = !force && ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+      const focusInPanel = ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+      const busy = !force && (state.infoDirty || focusInPanel);
       if (!busy) { state.infoSig = psig; renderInfoPanel(); }
     }
     const entAfter = state.threadCache.get(jid);
@@ -909,7 +945,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
   } catch (e) {
     if (e.message !== '未登录') console.warn(e);
   } finally {
-    if (state.threadBusyId === reqId) { state.threadBusy = false; state.threadBusyId = 0; }
+    if (state.threadBusyId === reqId) { state.threadBusy = false; state.threadBusyId = 0; state.threadBusyJid = ''; }
   }
 }
 
@@ -1071,11 +1107,22 @@ function adCardHtml(ad) {
 function renderInfoPanel() {
   const panel = $('#infoPanel');
   panel.classList.toggle('hidden', !state.infoOpen);
-  if (!state.infoOpen || !state.contact) return;
+  if (!state.infoOpen || !state.contact) { state.infoRenderSig = ''; return; }
   const c = state.contact;
   const s = c.slots || {};
   const ad = parseAd(c, state.messages);
   const adTitle = ad ? (ad.title || 'Facebook 广告') : '';
+  // 数据没变化就跳过整块 DOM 重建（SSE 高频推送/轮询时省掉大量重排）
+  const renderSig = JSON.stringify([
+    c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
+    c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
+    c.summary, c.score, c.grade, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at,
+    c.phone, s, (state.events || []).length, (state.events || [])[0]?.id || '', (state.events || []).map((ev) => `${ev.id}:${ev.ts}`).slice(0, 3).join(','),
+    (state.starred || []).map((m) => m.id).join(','),
+    (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(','), adTitle,
+  ]);
+  if (renderSig === state.infoRenderSig) return;
+  state.infoRenderSig = renderSig;
   const lt = localTimeStr(c.tz);
   const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', stage: '阶段', ai: 'AI 判定', handoff: '转人工', system: '系统' };
   const eventsHtml = (state.events || []).length
@@ -1224,14 +1271,17 @@ function renderInfoPanel() {
       ${state.infoTab === 'profile' ? profileTabHtml : state.infoTab === 'docs' ? docsTabHtml : infoTabHtml}
     </div>
   `;
+  state.infoDirty = false;
 
   // 通用绑定
   panel.querySelectorAll('.info-tab').forEach((b) => b.addEventListener('click', () => {
     state.infoTab = b.dataset.itab;
     state.infoSig = ''; // 强制重绘新 tab（保存前输入会丢失，切 tab 前提示）
+    state.infoDirty = false;
+    state.infoRenderSig = '';
     renderInfoPanel();
   }));
-  $('#infoClose')?.addEventListener('click', () => { state.infoOpen = false; try { localStorage.setItem('wsai_info_open', '0'); } catch {} renderInfoPanel(); });
+  $('#infoClose')?.addEventListener('click', () => { state.infoOpen = false; state.infoDirty = false; try { localStorage.setItem('wsai_info_open', '0'); } catch {} renderInfoPanel(); });
   panel.querySelectorAll('[data-newdoc]').forEach((b) => b.addEventListener('click', () => {
     state.docsTab = b.dataset.newdoc === 'pi' ? 'pi' : 'quotation';
     state.pendingDocCustomer = { jid: c.jid, type: state.docsTab };
@@ -1273,7 +1323,7 @@ function renderInfoPanel() {
       const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: { auto_translate: e.target.checked ? 1 : 0 } });
       state.contact = r.contact;
       toast(e.target.checked ? '已开启该客户自动翻译' : '已关闭该客户自动翻译');
-      state.infoSig = ''; renderInfoPanel();
+      state.infoSig = ''; state.infoDirty = false; state.infoRenderSig = ''; renderInfoPanel();
     } catch (err) { e.target.checked = !e.target.checked; toast(err.message); }
   });
 
@@ -1295,7 +1345,7 @@ function renderInfoPanel() {
     } catch (e) { toast(e.message); }
   });
 
-  const setFollow = (ts) => { const el = $('#pfFollowAt'); if (el) el.value = ts ? toLocalInput(ts) : ''; };
+  const setFollow = (ts) => { const el = $('#pfFollowAt'); if (el) { el.value = ts ? toLocalInput(ts) : ''; state.infoDirty = true; } };
   $('#fuTom')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
   $('#fu3d')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
   $('#fuClear')?.addEventListener('click', () => setFollow(0));
@@ -1304,6 +1354,7 @@ function renderInfoPanel() {
     const list = inp.value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
     if (!list.includes(b.dataset.tag)) list.push(b.dataset.tag);
     inp.value = list.slice(0, 16).join(',');
+    state.infoDirty = true;
   }));
   $('#pfSave')?.addEventListener('click', async () => {
     const ft = $('#pfFollowAt')?.value ? new Date($('#pfFollowAt').value).getTime() : 0;
@@ -1322,7 +1373,7 @@ function renderInfoPanel() {
       const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: patch });
       state.contact = r.contact; state.events = r.events || state.events;
       toast('客户资料已保存');
-      state.threadSig = ''; state.infoSig = '';
+      state.threadSig = ''; state.infoSig = ''; state.infoDirty = false; state.infoRenderSig = '';
       renderContacts();
       loadThread(true);
     } catch (e) { toast(e.message); }
@@ -1334,12 +1385,20 @@ function renderInfoPanel() {
       const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/event`, { method: 'POST', body: { type: $('#evType')?.value || 'note', content } });
       state.events = r.events || state.events;
       $('#evContent').value = '';
-      state.infoSig = '';
+      state.infoSig = ''; state.infoDirty = false; state.infoRenderSig = '';
       renderInfoPanel();
       toast('已添加跟进记录');
     } catch (e) { toast(e.message); }
   });
 }
+// 记录资料面板里的未保存输入：输入框失焦后 SSE/轮询也不能覆盖用户正在编辑的内容
+$('#infoPanel')?.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el) return;
+  if (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|file|button|submit|hidden)$/i.test(String(el.type || 'text')))) {
+    state.infoDirty = true;
+  }
+});
 
 function parseJsonSafe(s) { try { return JSON.parse(s); } catch { return null; } }
 function quoteOf(m) {
@@ -1773,8 +1832,14 @@ function renderSuggestBar() {
     const s = state.suggestions[Number(b.dataset.si)];
     if (!s) return;
     const input = $('#msgInput');
-    // 建议卡片上已给出客户语言译文时，默认填入客户语言（如英文），不要填中文主文案
-    const targetText = String(s.target || '').trim();
+    // 建议卡片上已给出客户语言译文时，默认填入客户语言（如英文），绝不把中文主文案填进输入框
+    const rawTarget = String(s.target || '').trim();
+    const targetText = rawTarget && !/[\u3400-\u9fff]/.test(rawTarget) ? rawTarget : '';
+    if (!targetText && /[\u3400-\u9fff]/.test(String(s.zh || '')) && String(state.suggestLang || 'en') !== 'zh') {
+      toast('该条建议缺少客户语言译文，正在重新生成…');
+      loadSuggestions(true);
+      return;
+    }
     input.value = targetText || s.zh;
     input.focus();
     input.dispatchEvent(new Event('input'));
@@ -2178,7 +2243,7 @@ function renderProfileModal() {
 // ---------- 添加联系人（名字/姓氏/手机号/验证 WhatsApp） ----------
 function openContactAdd(jid, pre = {}) {
   const c = (state.contact && state.contact.jid === jid) ? state.contact
-    : (state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || state.profileContact);
+    : (state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || (state.profileContact && state.profileContact.jid === jid ? state.profileContact : null));
   if (!c) return toast('客户不存在');
   let first = c.first_name || '';
   let last = c.last_name || '';
@@ -2632,23 +2697,72 @@ async function openSettings() {
   $('#setFollowMax').value = s.ai_max_followups || 3;
   $('#setMsg').textContent = '';
   showModal('settingsModal');
-  // 知识库状态
-  const kbEl = $('#kbStats');
-  if (kbEl) {
-    kbEl.textContent = '加载知识库状态…';
-    api('/api/kb/stats').then((k) => {
-      const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
-      const pb = k.playbook || {};
-      const rawU = String(pb.updatedAt || '').trim();
-      const mU = rawU.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
-      const showU = rawU ? (mU ? `${mU[1]} ${mU[2]}` : rawU) : '';
-      const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
-      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
-    }).catch(() => { kbEl.textContent = '知识库状态读取失败'; });
-  }
+  refreshKbStats();
+  refreshReviewStatus();
   await loadLlmCatalog();
   renderSettingsModels();
 }
+
+async function refreshKbStats() {
+  const kbEl = $('#kbStats');
+  if (!kbEl) return;
+  kbEl.textContent = '加载知识库状态…';
+  try {
+    const k = await api('/api/kb/stats');
+    const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
+    const pb = k.playbook || {};
+    const rawU = String(pb.updatedAt || '').trim();
+    const mU = rawU.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+    const showU = rawU ? (mU ? `${mU[1]} ${mU[2]}` : rawU) : '';
+    const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
+    kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 复盘规则 ${pb.reviewRules || 0} 条 · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
+  } catch { kbEl.textContent = '知识库状态读取失败'; }
+}
+
+async function refreshReviewStatus() {
+  const el = $('#reviewStatus');
+  if (!el) return;
+  try {
+    const s = await api('/api/review/status');
+    const bits = [
+      `已归档 ${s.archivedChats || 0} 个会话`,
+      `未保存待收集 ${s.pendingChats || 0} 个`,
+      `待 AI 复盘 ${s.pendingReviews || 0} 个`,
+      `复盘规则 ${s.totalReviewRules || 0} 条`,
+    ];
+    if (s.kbUpdatedAt) bits.push(`知识库更新 ${s.kbUpdatedAt}`);
+    el.textContent = bits.join(' · ');
+  } catch { el.textContent = '复盘状态读取失败'; }
+}
+
+$('#btnReviewChats')?.addEventListener('click', async () => {
+  const btn = $('#btnReviewChats');
+  if (!btn || btn.disabled) return;
+  const oldTxt = btn.textContent;
+  const out = $('#reviewResult');
+  btn.disabled = true; btn.textContent = '正在归档并 AI 复盘…';
+  if (out) out.textContent = '正在按客户会话收集未保存聊天记录，并调用 AI 复盘找问题、写入知识库规则，请稍候（通常几秒到二十几秒）…';
+  try {
+    const r = await api('/api/review/run', { method: 'POST', body: { reviewLimit: 5 } });
+    const lines = [
+      `已归档 ${r.collected || 0} 个会话，AI 复盘 ${r.reviewed || 0} 个会话，新增 ${r.rulesAdded || 0} 条知识库规则（当前共 ${r.totalReviewRules || 0} 条）。`,
+    ];
+    if (r.remainingUnsaved) lines.push(`还有 ${r.remainingUnsaved} 个会话含未保存新消息，可再点一次继续收集。`);
+    const withIssues = (r.reviews || []).filter((x) => x && x.issues && x.issues.length);
+    for (const rv of withIssues.slice(0, 4)) {
+      lines.push(`· ${rv.customer || '客户'}：${rv.summary || '发现回复问题'}（${rv.issues.length} 个问题，新增 ${rv.rulesAdded || 0} 条规则）`);
+    }
+    if (r.reviews && r.reviews.length && !withIssues.length) lines.push('本轮未发现明显错误回复。');
+    if (r.pendingReviews) lines.push(`还有 ${r.pendingReviews} 个会话待复盘，可再点一次。`);
+    if (out) out.textContent = lines.join('\n');
+    toast(`复盘完成：归档 ${r.collected || 0} 个会话，新增 ${r.rulesAdded || 0} 条规则`, 5200);
+    await refreshKbStats();
+    await refreshReviewStatus();
+  } catch (e) {
+    if (out) out.textContent = '复盘失败：' + (e.message || '请稍后重试');
+    toast('复盘失败：' + (e.message || '请稍后重试'), 5200);
+  } finally { btn.disabled = false; btn.textContent = oldTxt; }
+});
 $('#btnSaveSettings').addEventListener('click', async () => {
   const saveBtn = $('#btnSaveSettings');
   if (saveBtn.disabled) return;
@@ -2912,7 +3026,7 @@ function mergeSseContact(contact, opts = {}) {
   state.contacts.sort((a, b) => (Number(b.last_ts) || 0) - (Number(a.last_ts) || 0));
   if (state.currentJid === jid) {
     const ae = document.activeElement;
-    const busyInfo = ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+    const busyInfo = state.infoDirty || (ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
     state.contact = { ...(state.contact || {}), ...contact };
     const tc = state.threadCache.get(jid);
     if (tc) tc.contact = state.contact;
@@ -2961,7 +3075,7 @@ function connectEvents() {
       mergeSseMessage(m, d.jid);
       scheduleRenderMessages();
       // 客户来信：清未读并同步最新线程状态；自家外发消息已实时带全量 contact/message，不再每条都整段回拉
-      if (m.dir === 'in') setTimeout(() => { if (state.currentJid === d.jid && !state.threadBusy) loadThread(false); }, 60);
+      if (m.dir === 'in') setTimeout(() => { if (state.currentJid === d.jid && !(state.threadBusy && state.threadBusyJid === d.jid)) loadThread(false); }, 60);
     }
     if (m.dir === 'in' && (document.hidden || !isCurrent)) {
       if (!state.shownMsgIds) state.shownMsgIds = new Set();
@@ -2992,7 +3106,7 @@ function connectEvents() {
     const d = handleSsePayload(e); if (!d) return;
     if (state.currentJid && (!d.jid || d.jid === state.currentJid)) {
       state.threadEtag = '';
-      setTimeout(() => { if (!state.threadBusy) loadThread(false); }, 40);
+      setTimeout(() => { if (!(state.threadBusy && state.threadBusyJid === state.currentJid)) loadThread(false); }, 40);
     }
   });
   sseConn.addEventListener('handoff', (e) => {
@@ -3001,7 +3115,7 @@ function connectEvents() {
     showHandoffNotify(d);
     if (state.currentJid === d.jid) {
       state.threadEtag = '';
-      setTimeout(() => { if (!state.threadBusy) loadThread(false); }, 40);
+      setTimeout(() => { if (!(state.threadBusy && state.threadBusyJid === d.jid)) loadThread(false); }, 40);
     } else {
       // 非当前会话也同步线程缓存失效，点击切换时直接拿到最新状态
       const tc = state.threadCache.get(d.jid); if (tc) tc.etag = '';
@@ -3189,15 +3303,18 @@ function openDocEditorShell(title) {
   state.editingDocId = 0;
   $('#docEditTitle').textContent = title;
   $('#docNoLabel').textContent = '保存后自动生成单号';
+  $('#docsView')?.classList.add('editing');
   $('#docsListPane').classList.add('hidden');
   $('#fxPane').classList.add('hidden');
   $('#docEditor').classList.remove('hidden');
   $('#btnNewDoc').classList.add('hidden');
+  fillDocCustomerSelect();
   $('#docItems').innerHTML = '';
   addDocItemRow({ unit: 'pcs' });
 }
 
 function closeDocEditor(silent) {
+  $('#docsView')?.classList.remove('editing');
   const ed = $('#docEditor'); if (!ed) return;
   if (!ed.classList.contains('hidden')) {
     ed.classList.add('hidden');
@@ -3206,8 +3323,9 @@ function closeDocEditor(silent) {
   }
 }
 
-async function applyDocFx(cur, savedRate = 0, savedSource = '', savedTs = 0) {
-  if ((!state.fx || !state.fx.rates) && cur !== 'CNY') { try { await loadFx(); } catch {} }
+function applyDocFx(cur, savedRate = 0, savedSource = '', savedTs = 0) {
+  // 不阻塞等待网络：汇率缺失时先让编辑器立即可用，后台拉取完成后自动回填
+  if ((!state.fx || !state.fx.rates) && cur !== 'CNY') loadFx().catch(() => {});
   const live = docFxRateOf(cur, state.fx);
   const rate = Number(savedRate) > 0 ? Number(savedRate) : live;
   const inp = $('#docFxRate');
@@ -3232,9 +3350,18 @@ async function newDoc() {
   $('#docCustomer').value = '';
   $('#docCompany').value = ''; $('#docContact').value = ''; $('#docPhone').value = ''; $('#docCountry').value = ''; $('#docEmail').value = '';
   $('#docCurrency').value = 'USD'; $('#docIncoterm').value = 'FOB'; $('#docPort').value = '';
-  const d = new Date(); d.setDate(d.getDate() + 15);
-  $('#docValid').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  $('#docValidLabel').firstChild.textContent = isPI ? '有效期 / 付款期限说明' : '报价有效期至';
+  const validEl = $('#docValid');
+  if (validEl) {
+    validEl.type = isPI ? 'text' : 'date';
+    validEl.placeholder = isPI ? '例如 100% before shipment 或 2027-01-15' : '';
+    if (isPI) validEl.value = '';
+    else {
+      const d = new Date(); d.setDate(d.getDate() + 15);
+      validEl.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  }
+  const vl = $('#docValidLabel');
+  if (vl && vl.firstChild) vl.firstChild.textContent = isPI ? '付款期限 / 有效期说明' : '报价有效期至';
   $('#docPayment').value = '100% before shipment';
   $('#docLead').value = 'To be confirmed';
   $('#docFreight').value = '0'; $('#docNotes').value = '';
@@ -3249,7 +3376,8 @@ async function newDoc() {
 async function editDoc(id) {
   try {
     const { doc } = await api(`/api/docs/${id}`);
-    if (!state.fx || !state.fx.rates) { try { await loadFx(); } catch {} }
+    // 后台补汇率，不阻塞打开编辑器（网络慢时此前会卡住 8 秒）
+    if (!state.fx || !state.fx.rates) loadFx().catch(() => {});
     openDocEditorShell(doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION');
     state.editingDocId = doc.id;
     state.editingDocType = doc.type === 'pi' ? 'pi' : 'quotation';
@@ -3272,8 +3400,17 @@ async function editDoc(id) {
     if (!$('#docIncoterm').value) { $('#docIncoterm').value = 'FOB'; }
     updateIncotermHint();
     $('#docPort').value = doc.port || '';
-    $('#docValid').value = /^\d{4}-\d{2}-\d{2}$/.test(doc.valid_until || '') ? doc.valid_until : '';
-    $('#docValidLabel').firstChild.textContent = doc.type === 'pi' ? '有效期 / 付款期限说明' : '报价有效期至';
+    const isPIEdit = doc.type === 'pi';
+    const validEl = $('#docValid');
+    if (validEl) {
+      validEl.type = isPIEdit ? 'text' : 'date';
+      validEl.placeholder = isPIEdit ? '例如 100% before shipment 或 2027-01-15' : '';
+      validEl.value = isPIEdit
+        ? String(doc.valid_until || '')
+        : (/^\d{4}-\d{2}-\d{2}$/.test(doc.valid_until || '') ? doc.valid_until : '');
+    }
+    const vl = $('#docValidLabel');
+    if (vl && vl.firstChild) vl.firstChild.textContent = isPIEdit ? '付款期限 / 有效期说明' : '报价有效期至';
     $('#docPayment').value = doc.payment || '100% before shipment';
     $('#docLead').value = doc.lead_time || 'To be confirmed';
     // 旧单证保存的是报价币种单价：编辑时按当前/已存汇率折算回人民币输入，保持总价一致
@@ -3406,7 +3543,7 @@ function recalcDocTotals() {
   }
 }
 
-async function saveDoc(printAfter) {
+async function saveDoc(printAfter, printWin = null) {
   if (state.savingDoc) return null;
   state.savingDoc = true;
   try {
@@ -3450,13 +3587,24 @@ async function saveDoc(printAfter) {
     // 保持编辑器打开
     $('#docEditor').classList.remove('hidden'); $('#docsListPane').classList.add('hidden'); $('#btnNewDoc').classList.add('hidden');
     recalcDocTotals();
-    if (printAfter) window.open(`/api/docs/${doc.id}/print`, '_blank');
+    if (printAfter) {
+      const url = `/api/docs/${doc.id}/print`;
+      if (printWin && !printWin.closed) printWin.location.href = url;
+      else window.open(url, '_blank');
+    }
     return doc;
   } catch (e) { toast(e.message || '保存失败'); return null; }
   } finally { state.savingDoc = false; }
 }
 $('#docSave').addEventListener('click', () => saveDoc(false));
-$('#docSavePrint').addEventListener('click', () => saveDoc(true));
+$('#docSavePrint').addEventListener('click', async () => {
+  if (state.savingDoc) return;
+  // 在点击事件内同步打开打印窗口（后续有 await，异步再 window.open 会被浏览器拦截）
+  let w = null;
+  try { w = window.open('about:blank', '_blank'); } catch {}
+  const doc = await saveDoc(true, w);
+  if (!doc && w && !w.closed) { try { w.close(); } catch {} }
+});
 $('#docCopy').addEventListener('click', async () => {
   // 先保存当前编辑内容（含未保存的修改），再复制最新文字报价，避免复制到旧版本
   const doc = await saveDoc(false);
@@ -3470,26 +3618,40 @@ $('#docCopy').addEventListener('click', async () => {
 });
 
 // ----- 汇率换算 -----
-async function loadFx(force = false) {
-  if (state.fxLoading) return null;
+let fxLoadPromise = null;
+function loadFx(force = false) {
+  if (fxLoadPromise) {
+    if (!force) return fxLoadPromise;
+    // 强制刷新时如果已有普通加载在途：等它结束后再真正执行一次 force 刷新，避免误报“已刷新”
+    return fxLoadPromise.then(() => loadFx(true));
+  }
   state.fxLoading = true;
-  try {
-    state.fx = await api('/api/fx' + (force ? '?force=1' : ''));
-    const ed = $('#docEditor');
-    if (ed && !ed.classList.contains('hidden')) {
-      const cur = $('#docCurrency')?.value || 'USD';
-      const inp = $('#docFxRate');
-      if (inp && !(Number(inp.value) > 0) && !state.docFxSavedRate) {
-        const r = docFxRateOf(cur, state.fx);
-        if (r > 0) { inp.value = String(round4(r)); state.docFxSource = state.fx.source || ''; state.docFxTs = state.fx.ts || Date.now(); }
+  fxLoadPromise = (async () => {
+    try {
+      const fx = await api('/api/fx' + (force ? '?force=1' : ''));
+      state.fx = fx;
+      const ed = $('#docEditor');
+      if (ed && !ed.classList.contains('hidden')) {
+        const cur = $('#docCurrency')?.value || 'USD';
+        const inp = $('#docFxRate');
+        if (inp && !(Number(inp.value) > 0) && !state.docFxSavedRate) {
+          const r = docFxRateOf(cur, state.fx);
+          if (r > 0) { inp.value = String(round4(r)); state.docFxSource = state.fx.source || ''; state.docFxTs = state.fx.ts || Date.now(); }
+        }
       }
-    }
-    renderFx();
-    const ed2 = $('#docEditor');
-    if (ed2 && !ed2.classList.contains('hidden')) recalcDocTotals();
-    return true;
-  } catch (e) { toast(e.message || '汇率加载失败'); return false; }
-  finally { state.fxLoading = false; }
+      renderFx();
+      const ed2 = $('#docEditor');
+      if (ed2 && !ed2.classList.contains('hidden')) recalcDocTotals();
+      if (force && fx && fx.refreshFailed) {
+        toast('汇率刷新失败，仍显示缓存/备用汇率');
+        return false;
+      }
+      return true;
+    } catch (e) { toast(e.message || '汇率加载失败'); return false; }
+    finally { state.fxLoading = false; }
+  })();
+  fxLoadPromise.finally(() => { fxLoadPromise = null; });
+  return fxLoadPromise;
 }
 function fxConvert() {
   const fx = state.fx; const out = $('#fxResult');
@@ -3518,18 +3680,36 @@ function renderFx() {
 ['fxAmount'].forEach((id) => $('#' + id)?.addEventListener('input', fxConvert));
 ['fxFrom', 'fxTo'].forEach((id) => $('#' + id)?.addEventListener('change', fxConvert));
 $('#fxSwap')?.addEventListener('click', () => { const a = $('#fxFrom'), b = $('#fxTo'); const t = a.value; a.value = b.value; b.value = t; fxConvert(); });
-$('#fxRefresh')?.addEventListener('click', async () => { toast('正在刷新汇率…'); const ok = await loadFx(true); if (ok !== false) toast('汇率已刷新'); });
+$('#fxRefresh')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    toast('正在刷新汇率…');
+    const ok = await loadFx(true);
+    if (ok) toast('汇率已刷新');
+    else if (!state.fx?.refreshFailed) { /* 失败提示已在 loadFx 内展示 */ }
+  } finally { btn.disabled = false; }
+});
 
 // 进入工作台时初始化下拉与汇率（后续 setView 会再刷新数据）
 fillCurSelects();
-// 手机端输入框变窄：用短占位文案，避免折行被裁切
+// 手机端输入框变窄：用更短的占位文案，避免折行被裁切；用媒体查询 change 监听，避免手机滚动地址栏时反复写 DOM
 (function syncComposerPlaceholder() {
   const el = $('#msgInput'); if (!el) return;
-  const small = window.matchMedia('(max-width: 900px)').matches;
-  el.placeholder = small ? '输入中文自动翻译发送；原样发请点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」';
-  window.addEventListener('resize', () => {
-    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入中文自动翻译发送；原样发请点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」';
-  });
+  const mq600 = window.matchMedia('(max-width: 600px)');
+  const mq900 = window.matchMedia('(max-width: 900px)');
+  const apply = () => {
+    el.placeholder = mq600.matches
+      ? '输入中文，自动翻译发送'
+      : (mq900.matches ? '输入中文自动翻译；原样发点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」');
+  };
+  apply();
+  const bind = (mq) => {
+    if (mq.addEventListener) mq.addEventListener('change', apply);
+    else if (mq.addListener) mq.addListener(apply);
+  };
+  bind(mq600); bind(mq900);
 })();
 
 // ---------- 弹窗关闭 / 浏览器返回键 ----------

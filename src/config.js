@@ -31,8 +31,8 @@ export const config = {
     timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 45000),
   },
   ai: {
-    paceMinMs: Number(process.env.PACE_MIN_MS || 1600),
-    paceMaxMs: Number(process.env.PACE_MAX_MS || 4200),
+    paceMinMs: Number(process.env.PACE_MIN_MS || 250),
+    paceMaxMs: Number(process.env.PACE_MAX_MS || 650),
     maxBotTurns: Number(process.env.MAX_BOT_TURNS || 60),
     maxOutPerDay: Number(process.env.MAX_OUT_PER_DAY || 300),
   },

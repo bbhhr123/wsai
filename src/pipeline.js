@@ -55,10 +55,11 @@ function cancelScheduledAi(jid) {
   const t = aiReplyTimers.get(jid);
   if (t) { clearTimeout(t); aiReplyTimers.delete(jid); }
 }
-function scheduleAiReply(jid, attempt = 0) {
+function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
   cancelScheduledAi(jid);
-  const baseDelay = Math.max(2500, Number(process.env.AI_REPLY_DEBOUNCE_MS || 6500));
-  const delay = baseDelay + (attempt > 0 ? 15000 * attempt : 0);
+  // 合并客户连发消息的防抖窗口：1.5 秒足够合并连续短句，又不会让客户觉得 AI 迟迟不回
+  const baseDelay = Math.max(600, Number(process.env.AI_REPLY_DEBOUNCE_MS || 1500));
+  const delay = delayOverride > 0 ? delayOverride : baseDelay;
   const t = setTimeout(() => {
     aiReplyTimers.delete(jid);
     enqueue(jid, async () => {
@@ -68,26 +69,43 @@ function scheduleAiReply(jid, attempt = 0) {
       const last = recent[recent.length - 1];
       if (!last || last.dir !== 'in') return; // 已被人工/AI 回复过，不重复抢话
       let retryable = false;
+      const startedAt = Date.now();
       try {
         const res = await aiRespond(jid, sendPaced);
-        // LLM 临时失败 / 坏 JSON 且客户最后一条仍是来信：退避重试，避免客户被永久晾着
+        // LLM 临时失败 / 坏 JSON 且客户最后一条仍是来信：短退避重试，避免客户被永久晾着
         if (res && (res.error === 'llm' || res.skipped === 'bad_json')) retryable = true;
       } catch (e) {
         console.error('[queue]', jid, e?.message);
         retryable = true;
+      }
+      // 竞态兜底：AI 正在生成/发送时客户又补发了新消息（不在本轮 history 里）→ 立刻再回一轮，绝不漏回
+      if (String(db.getSetting('ai_global') || '1') === '1') {
+        const cAfterTurn = db.getContact(jid);
+        if (cAfterTurn && cAfterTurn.status === 'ai') {
+          const rows = db.getRecentMessages(jid, 8) || [];
+          let newestIn = null;
+          for (let i = rows.length - 1; i >= 0; i--) { if (rows[i] && rows[i].dir === 'in') { newestIn = rows[i]; break; } }
+          if (newestIn && Number(newestIn.ts) > startedAt) {
+            scheduleAiReply(jid, 0, 200);
+            return;
+          }
+        }
       }
       if (retryable && attempt < 2 && String(db.getSetting('ai_global') || '1') === '1') {
         const c2 = db.getContact(jid);
         const latest = db.getRecentMessages(jid, 1);
         const lastNow = latest[latest.length - 1];
         if (c2 && c2.status === 'ai' && lastNow && lastNow.dir === 'in') {
+          // 只等待一次短退避（3 秒 / 6 秒）；之前外层 20 秒 + 内层 15 秒叠加会拖到 40 秒以上
+          const waitMs = 3000 * (attempt + 1);
           const rt = setTimeout(() => {
             if (aiReplyTimers.get(jid) === rt) aiReplyTimers.delete(jid);
-            scheduleAiReply(jid, attempt + 1);
-          }, 20000 * (attempt + 1));
+            if (String(db.getSetting('ai_global') || '1') !== '1') return;
+            scheduleAiReply(jid, attempt + 1, 100);
+          }, waitMs);
           if (rt.unref) rt.unref();
           aiReplyTimers.set(jid, rt);
-          console.warn(`[queue] ${jid} AI 回复临时失败，${20 * (attempt + 1)} 秒后第 ${attempt + 1} 次重试`);
+          console.warn(`[queue] ${jid} AI 回复临时失败，${Math.round(waitMs / 1000)} 秒后第 ${attempt + 1} 次重试`);
         }
       }
     });
@@ -737,18 +755,19 @@ async function pumpHistoryMedia() {
   }
 }
 
-/** 真人节奏发送：先“正在输入”，随机延迟后发出；返回消息 id */
+/** 轻量拟人发送：先亮“正在输入”让客户立刻看到反馈，再做短延迟发出；返回消息 id
+ *  旧版固定等 1.6–4.2s + 最长 2.4s 打字延迟，一条回复要 4–7 秒才发出；现降到约 0.5–1.7s，兼顾效率与防风控 */
 export async function sendPaced(jid, text) {
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   const min = config.ai.paceMinMs, max = config.ai.paceMaxMs;
-  const base = Math.floor(min + Math.random() * (max - min));
-  const extra = Math.min(2600, Math.floor(String(text).length * 30));
-  await sleep(base);
+  const base = Math.floor(min + Math.random() * Math.max(0, max - min));
+  const extra = Math.min(1100, Math.floor(280 + String(text || '').length * 12));
   try { await sockRef.sendPresenceUpdate('composing', jid); } catch {}
-  await sleep(Math.min(2400, 450 + extra));
-  try { await sockRef.sendPresenceUpdate('paused', jid); } catch {}
+  await sleep(base + extra);
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const sent = await sockRef.sendMessage(jid, { text });
+  // 发送后再清输入状态，不阻塞消息落库与界面回显
+  sockRef.sendPresenceUpdate('paused', jid).catch(() => {});
   const id = sent?.key?.id || '';
   if (id) trackSentId(id);
   db.bumpOutCount();
@@ -779,8 +798,12 @@ export async function sendAiImage(jid, url, caption = '', meta = {}) {
   let outCap = cap;
   if (HAN_RE.test(cap)) {
     const tgt = outgoingTargetLang(db.getContact(jid));
-    const translated = await translateToLang(cap, tgt, { priority: false }).catch(() => '');
-    if (!translated || HAN_RE.test(translated)) throw new Error('产品图说明翻译失败，已跳过发送');
+    let translated = '';
+    try { translated = await translateToLang(cap, tgt, { priority: false }); } catch (e) { translated = ''; }
+    if (!translated || HAN_RE.test(translated)) {
+      try { fs.unlinkSync(fp); } catch {}
+      throw new Error('产品图说明翻译失败，已跳过发送');
+    }
     outCap = String(translated).trim();
   }
   let sent;
@@ -916,17 +939,16 @@ async function handleOne(sock, m) {
   // 毫秒级推送：客户来信一入库就推给网页，左侧列表立刻置顶、当前会话直接冒泡，不等翻译/AI
   pushMsgEvent(jid, id);
 
-  // 先把客户原话翻成中文（气泡即时可见），不等待 AI；AI 回复走 6.5 秒防抖，客户连发多条只回一轮，更像真人
-  enqueue(jid, async () => {
-    const c0 = db.getContact(jid);
-    if (c0 && c0.auto_translate === 0) return; // 该客户关闭了自动翻译
-    if (text && !text.startsWith('[')) {
-      try {
-        const zh = await translateToZh(text);
-        if (zh) { db.setTranslated(id, zh); ssePublish('translate', { jid, id, translated: zh }); }
-      } catch (e) { console.warn('[tr] 译中失败:', e.message); }
-    }
-  });
+  // 先把客户原话翻成中文（气泡即时可见），不占用该客户的 AI 队列：翻译再慢也不能挡住 AI 生成回复
+  void (async () => {
+    try {
+      const c0 = db.getContact(jid);
+      if (!c0 || c0.auto_translate === 0) return; // 该客户关闭了自动翻译
+      if (!text || text.startsWith('[')) return;
+      const zh = await translateToZh(text);
+      if (zh) { db.setTranslated(id, zh); ssePublish('translate', { jid, id, translated: zh }); }
+    } catch (e) { console.warn('[tr] 译中失败:', e.message); }
+  })();
   // 客户发来图片：后台识别（OCR 标题/SKU/URL + 官网图片指纹 + 视觉复核），结果写入该消息 meta；
   // 同一个 jid 队列保证 AI 回复会等图片识别完成后再生成（客户连发文字+图片也能带上识别结果）
   if (type === 'image' && mediaName) {
@@ -1381,7 +1403,11 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   if (!buffer || !buffer.length) throw new Error('文件为空');
   if (buffer.length > 25 * 1024 * 1024) throw new Error('文件过大（最多 25MB）');
   const k = MEDIA_KINDS.includes(kind) ? kind : 'document';
-  const mime = String(mimetype || '').trim() || mimeFromFile(fileName);
+  let mime = String(mimetype || '').split(';')[0].trim().toLowerCase();
+  if (!mime || mime === 'application/octet-stream') mime = mimeFromFile(fileName);
+  if (!mime || mime === 'application/octet-stream') {
+    mime = k === 'image' ? 'image/jpeg' : k === 'video' ? 'video/mp4' : k === 'audio' ? 'audio/mpeg' : 'application/octet-stream';
+  }
   const rawCap = String(caption || '').trim().slice(0, 1024);
   const now = Date.now();
   const mid = `om-${now}-${Math.random().toString(36).slice(2, 8)}`;
