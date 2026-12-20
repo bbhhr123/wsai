@@ -64,6 +64,8 @@ const state = {
   copiedHint: false,
   addPromptDismissed: new Set(),
   addBarSig: '',
+  mediaSyncTried: new Set(),
+  mediaSyncingJid: '',
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
@@ -645,6 +647,22 @@ function fastPollThread(ms = 20000) {
   }, 1500);
 }
 
+// 历史图片/文件只同步了元数据时，打开该会话自动向手机端按需补拉一次历史（后端 5 分钟节流；同一页面每个会话只尝试一次）
+function maybeSyncChatMedia(jid) {
+  if (!jid || state.mediaSyncTried.has(jid)) return;
+  const mediaTypes = new Set(['image', 'video', 'audio', 'document', 'sticker']);
+  const missing = state.messages.some((m) => m && mediaTypes.has(m.type) && !m.media);
+  if (!missing) return;
+  state.mediaSyncTried.add(jid);
+  state.mediaSyncingJid = jid;
+  renderMessages();
+  api(`/api/contacts/${encodeURIComponent(jid)}/media-sync`, { method: 'POST' })
+    .catch(() => {})
+    .finally(() => {
+      if (state.mediaSyncingJid === jid) { state.mediaSyncingJid = ''; renderMessages(); }
+    });
+}
+
 async function loadThread(force = false, jidArg = null, seqArg = null) {
   const jid = jidArg || state.currentJid;
   if (!jid) return;
@@ -666,7 +684,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     state.starred = data.starred || [];
     state.pinned = data.pinned || [];
     const c = state.contact;
-    const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
+    const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
@@ -691,9 +709,11 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     if (msgChanged) {
       renderMessages();
       renderPinBar();
+      maybeSyncChatMedia(jid);
     } else if (force) {
       renderMessages();
       renderPinBar();
+      maybeSyncChatMedia(jid);
     }
     // 同步当前客户到左侧列表（不重新请求联系人接口，避免每次切客户多打一次接口）
     const idx = state.contacts.findIndex((x) => x.jid === jid);
@@ -1090,7 +1110,7 @@ function quoteOf(m) {
 function mediaHtmlOf(m) {
   if (!m.media) return '';
   const url = `/api/media/${encodeURIComponent(m.media)}`;
-  if (m.type === 'image') return `<a class="bubble-media" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="图片" loading="lazy"></a>`;
+  if (m.type === 'image' || m.type === 'sticker') return `<a class="bubble-media${m.type === 'sticker' ? ' sticker' : ''}" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${m.type === 'sticker' ? '贴纸' : '图片'}" loading="lazy" decoding="async"></a>`;
   if (m.type === 'video') return `<div class="bubble-media"><video src="${url}" controls preload="metadata" playsinline></video></div>`;
   if (m.type === 'audio') return `<div class="bubble-audio"><audio src="${url}" controls preload="metadata"></audio></div>`;
   if (m.type === 'document') {
@@ -1099,7 +1119,8 @@ function mediaHtmlOf(m) {
   }
   return `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
 }
-const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]']);
+const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]', '[audio]']);
+const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' };
 
 function renderMessages() {
   const box = $('#messages');
@@ -1138,9 +1159,15 @@ function renderMessages() {
       trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
     }
     const who = m.sender === 'ai' ? 'AI 销售' : m.sender === 'human' ? '我' : '';
+    const isMediaType = m.type && m.type !== 'text';
+    const isPlaceholderText = isMediaType && (!raw || raw.startsWith('['));
     let bodyText = '';
-    if (raw && !(m.type !== 'text' && PLACEHOLDER_TEXTS.has(raw))) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
-    else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    else if (!mediaHtml && isMediaType) {
+      const syncing = state.mediaSyncingJid === (state.currentJid || '');
+      const label = MEDIA_LABELS[m.type] || '媒体';
+      bodyText = `<div class="bubble-placeholder">${m.type === 'image' || m.type === 'sticker' ? '🖼️' : m.type === 'video' ? '🎥' : m.type === 'audio' ? '🎤' : '📄'} ${label}${syncing ? ' · 正在获取原文件…' : ' · 原文件未加载'}</div>`;
+    } else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     const q = quoteOf(m);
     const quoteHtml = q ? `<div class="quote"><span class="quote-who">${q.dir === 'out' ? '我方' : '客户'}</span><span class="quote-txt">${esc(q.text || '消息')}</span></div>` : '';
     const reaction = m.reaction ? `<div class="reaction-chip" title="表情回应">${esc(m.reaction)}</div>` : '';
@@ -1355,6 +1382,17 @@ function openMsgMenu(id, x, y) {
   menu.querySelectorAll('.mm-react').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); onAct('react', b.dataset.emoji); }));
   menu.querySelectorAll('.mm-item').forEach((b) => b.addEventListener('click', (ev) => { ev.stopPropagation(); onAct(b.dataset.act); }));
 }
+$('#messages').addEventListener('error', (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG') return;
+  const box = img.closest('.bubble-media');
+  if (!box || box.classList.contains('broken')) return;
+  box.classList.add('broken');
+  const sp = document.createElement('span');
+  sp.className = 'media-fallback';
+  sp.textContent = '图片无法加载（原图可能已过期）';
+  box.replaceChildren(sp);
+}, true);
 $('#messages').addEventListener('click', (e) => {
   const more = e.target.closest('.msg-more');
   if (more) { e.stopPropagation(); const r = more.getBoundingClientRect(); openMsgMenu(more.dataset.more, r.left - 180, r.bottom + 4); return; }
@@ -2109,6 +2147,7 @@ function renderLlmProviders() {
         const p2 = (llmCatalog.providers || []).find((x) => x.id === pid);
         if (p2) Object.assign(p, p2);
         if (inp) inp.value = '';
+        renderSettingsModels(); // 新配置 Key 后立刻把该供应商的模型补进下拉框，不用关掉重开设置
       }
     } catch (e) { toast('保存失败：' + e.message); return; }
     const first = (p.models || [])[0];

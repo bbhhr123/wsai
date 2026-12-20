@@ -22,10 +22,58 @@ function enqueue(jid, fn) {
   return next;
 }
 
+// AI 回复防抖：客户连续发几条（像真人聊天那样）时合并成一轮再回，避免机器人式逐条秒回/重复回复
+const aiReplyTimers = new Map();
+function cancelScheduledAi(jid) {
+  const t = aiReplyTimers.get(jid);
+  if (t) { clearTimeout(t); aiReplyTimers.delete(jid); }
+}
+function scheduleAiReply(jid) {
+  cancelScheduledAi(jid);
+  const delay = Math.max(2500, Number(process.env.AI_REPLY_DEBOUNCE_MS || 6500));
+  const t = setTimeout(() => {
+    aiReplyTimers.delete(jid);
+    enqueue(jid, async () => {
+      const c = db.getContact(jid);
+      if (!c || c.status !== 'ai') return;
+      const recent = db.getRecentMessages(jid, 1);
+      const last = recent[recent.length - 1];
+      if (!last || last.dir !== 'in') return; // 已被人工/AI 回复过，不重复抢话
+      await aiRespond(jid, sendPaced);
+    });
+  }, delay);
+  if (t.unref) t.unref();
+  aiReplyTimers.set(jid, t);
+}
+
 let sockRef = null;
 /** 是否处于已连接可用状态（socket 对象存在但尚未登录/断开时 user 为空） */
 function waReady() { return !!(sockRef && sockRef.user && (sockRef.user.id || sockRef.user.lid)); }
 export function bindSocket(sock) { sockRef = sock; }
+
+// 按需向手机端补拉某个会话的历史消息（只用于回填历史图片/文件等缺失媒体；每会话 5 分钟最多 1 次）
+const chatHistorySyncAt = new Map();
+export async function requestChatHistoryForMedia(jid) {
+  if (!jid) return { ok: false, error: '缺少会话' };
+  if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
+  if (typeof sockRef.fetchMessageHistory !== 'function') return { ok: false, error: '当前协议版本不支持按需历史同步' };
+  const now = Date.now();
+  if (now - (chatHistorySyncAt.get(jid) || 0) < 5 * 60000) return { ok: true, throttled: true };
+  const recent = db.getRecentMessages(jid, 8);
+  if (!recent.length) return { ok: false, error: '该会话没有消息' };
+  const anchor = recent[recent.length - 1];
+  const key = { remoteJid: jid, fromMe: anchor.dir === 'out', id: anchor.id };
+  chatHistorySyncAt.set(jid, now);
+  if (chatHistorySyncAt.size > 500) chatHistorySyncAt.delete(chatHistorySyncAt.keys().next().value);
+  try {
+    const reqId = await sockRef.fetchMessageHistory(60, key, anchor.wa_ts || anchor.ts);
+    log(`[media] 已向手机请求补拉历史媒体: ${jid} req=${reqId || '-'}`);
+    return { ok: true, requested: 1 };
+  } catch (e) {
+    chatHistorySyncAt.delete(jid);
+    return { ok: false, error: String(e.message || e) };
+  }
+}
 
 // ---------- JID 解析：新版 WhatsApp 大量会话改用 @lid 地址，需要映射回手机号 @s.whatsapp.net ----------
 // 映射来源：历史同步里的 lidPnMappings / contacts.phoneNumber / chats.pnJid，及实时消息的 remoteJidAlt。
@@ -281,11 +329,23 @@ function unwrap(msg) {
 function mimeExt(mime = '', fallback = 'bin') {
   const map = {
     'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
-    'application/pdf': 'pdf', 'video/mp4': 'mp4', 'audio/ogg; codecs=opus': 'ogg', 'audio/mpeg': 'mp3',
+    'application/pdf': 'pdf', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/3gpp': '3gp',
+    'audio/ogg; codecs=opus': 'ogg', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/wav': 'wav',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/zip': 'zip', 'application/vnd.rar': 'rar', 'text/csv': 'csv', 'text/plain': 'txt',
   };
   if (map[mime]) return map[mime];
-  const sub = mime.split('/')[1]?.split(';')[0];
-  return sub || fallback;
+  const sub = mime.split('/')[1]?.split(';')[0]?.split('+')[0];
+  return String(sub || fallback).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || fallback;
+}
+
+function mediaPlaceholder(type) {
+  return `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type === 'sticker' ? '贴纸' : type}]`;
 }
 
 function extract(msg) {
@@ -302,7 +362,7 @@ function extract(msg) {
   else if (m.videoMessage) { text = m.videoMessage.caption || ''; type = 'video'; media = m.videoMessage; ctx = m.videoMessage.contextInfo; }
   else if (m.documentMessage) { text = m.documentMessage.caption || ''; type = 'document'; media = m.documentMessage; ctx = m.documentMessage.contextInfo; fileName = String(m.documentMessage.fileName || '').slice(0, 120); }
   else if (m.audioMessage) { text = ''; type = 'audio'; media = m.audioMessage; ctx = m.audioMessage.contextInfo; }
-  else if (m.stickerMessage) { text = '[sticker]'; type = 'sticker'; }
+  else if (m.stickerMessage) { text = ''; type = 'sticker'; media = m.stickerMessage; ctx = m.stickerMessage.contextInfo; }
   else if (!m.protocolMessage && !m.reactionMessage && !m.senderKeyDistributionMessage) { text = ''; }
   else return null; // 协议/表情回应等忽略
 
@@ -339,16 +399,85 @@ function extract(msg) {
   return { text: String(text || '').trim(), type, media, ad, reply, m, fileName };
 }
 
-async function saveMedia(waMsg, media, id) {
+const QUIET_WA_LOGGER = { level: 'silent', trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {}, child() { return QUIET_WA_LOGGER; } };
+
+async function saveMedia(waMsg, media, id, opts = {}) {
   try {
-    const buf = await downloadMediaMessage(waMsg, 'buffer', {}, { logger: console });
-    const name = `${String(id).replace(/[^A-Za-z0-9_-]/g, '_')}.${mimeExt(media.mimetype)}`;
+    const maxBytes = Number(opts.maxBytes || 25 * 1024 * 1024);
+    const size = Number(media?.fileLength || 0);
+    if (size > maxBytes) {
+      if (!opts.quiet) console.warn(`[media] 跳过超大文件 ${id} (${Math.round(size / 1048576)}MB)`);
+      return '';
+    }
+    const buf = await downloadMediaMessage(waMsg, 'buffer', {}, { logger: QUIET_WA_LOGGER });
+    if (!buf || !buf.length) return '';
+    const ext = mimeExt(media?.mimetype || '', opts.fallbackExt || 'bin');
+    const name = `${String(opts.prefix || id).replace(/[^A-Za-z0-9_-]/g, '_')}.${ext}`;
     fs.mkdirSync(config.mediaDir, { recursive: true });
     fs.writeFileSync(path.join(config.mediaDir, name), buf);
     return name;
   } catch (e) {
-    console.warn('[media] 下载失败:', e.message);
+    if (!opts.quiet) console.warn('[media] 下载失败:', e.message);
     return '';
+  }
+}
+
+// ---------- 历史媒体回填队列：单并发、低频、带大小上限，避免一次性下载 100+ 图片拖慢 2 核小服务器 ----------
+// 历史消息导入时只拿到 WhatsApp 的历史元数据；这里在后台逐个下载落盘并回写 messages.media，前端轮询自动显示。
+const HIST_MEDIA_CAP = { image: 8 * 1024 * 1024, sticker: 4 * 1024 * 1024, video: 18 * 1024 * 1024, audio: 6 * 1024 * 1024, document: 12 * 1024 * 1024 };
+const histMediaQueue = [];
+const histMediaQueued = new Set();
+let histMediaBusy = false;
+let histMediaTimer = null;
+const histMediaStat = { ok: 0, fail: 0, skip: 0 };
+
+function scheduleHistMedia(delay = 350) {
+  if (histMediaTimer || histMediaBusy) return;
+  histMediaTimer = setTimeout(() => { histMediaTimer = null; pumpHistoryMedia(); }, delay);
+  if (histMediaTimer.unref) histMediaTimer.unref();
+}
+
+/** 把一条历史/补发媒体加入后台下载队列（按消息 id 去重，队列封顶 400 条） */
+function queueHistoryMedia(job) {
+  if (!job || !job.id || !job.waMsg || histMediaQueued.has(job.id)) return;
+  if (histMediaQueue.length >= 400) return;
+  histMediaQueued.add(job.id);
+  histMediaQueue.push(job);
+  scheduleHistMedia(1200);
+}
+
+async function pumpHistoryMedia() {
+  if (histMediaBusy) return;
+  const job = histMediaQueue.shift();
+  if (!job) {
+    if (histMediaStat.ok || histMediaStat.fail || histMediaStat.skip) {
+      log(`[media] 历史媒体后台处理：成功 ${histMediaStat.ok} / 失败或过期 ${histMediaStat.fail} / 跳过 ${histMediaStat.skip}`);
+      histMediaStat.ok = histMediaStat.fail = histMediaStat.skip = 0;
+    }
+    return;
+  }
+  histMediaBusy = true;
+  try {
+    const known = db.getMessage(job.id);
+    if (!known || known.media) { histMediaStat.skip++; return; }
+    const cap = HIST_MEDIA_CAP[job.type] || 10 * 1024 * 1024;
+    if (Number(job.fileLength || 0) > cap) { histMediaStat.skip++; return; }
+    const name = await saveMedia(job.waMsg, { mimetype: job.mimetype || '', fileLength: job.fileLength || 0 }, job.id, {
+      maxBytes: cap, quiet: true, prefix: `h-${job.id}`,
+    });
+    if (name) {
+      db.updateMessage(job.id, { media: name });
+      histMediaStat.ok++;
+    } else {
+      histMediaStat.fail++;
+    }
+  } catch (e) {
+    histMediaStat.fail++;
+  } finally {
+    histMediaQueued.delete(job.id);
+    histMediaBusy = false;
+    if (histMediaQueue.length) scheduleHistMedia(300);
+    else scheduleHistMedia(1500); // 让最后一轮统计日志能打印
   }
 }
 
@@ -429,10 +558,15 @@ async function handleOne(sock, m) {
     if (sentIds.has(id) || db.hasMessage(id)) return; // 自己程序发的回声
     // 手机/其它设备手动发的 → 人工已接手
     db.touchContact(jid, '', '');
-    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text, ts: Date.now(), wa_ts: waTs, meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
+    let mediaName = '';
+    if (media) mediaName = await saveMedia(m, media, id);
+    const fallbackText = text || (media ? mediaPlaceholder(type) : '');
+    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
+    if (media && !mediaName) queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
     db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
     if (c && c.status === 'ai') {
+      cancelScheduledAi(jid);
       db.updateContact(jid, { status: 'human', needs_human: 0 });
       log(`[takeover] 检测到手机手动回复，AI 已暂停: ${jid}`);
     }
@@ -449,7 +583,11 @@ async function handleOne(sock, m) {
   const pushName = m.pushName || '';
   const { contact, isNew } = db.touchContact(jid, pushName, ad);
   const metaIn = ad || (docName ? JSON.stringify({ fileName: docName }) : '');
-  db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type}]`, media: mediaName, ts: Date.now(), wa_ts: waTs, meta: metaIn, reply_to: reply || '' });
+  db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || mediaPlaceholder(type), media: mediaName, ts: Date.now(), wa_ts: waTs, meta: metaIn, reply_to: reply || '' });
+  if (media && !mediaName) {
+    // 首次下载失败（媒体刚上传还没就绪/网络抖动）：交给低频后台队列重试并回写
+    queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
+  }
   db.bumpLastTs(jid, Date.now());
   db.bumpUnread(jid);
 
@@ -463,24 +601,19 @@ async function handleOne(sock, m) {
   }
   if (isNew) log(`[new] 新客户 ${jid} (${pushName || '-'})，已自动添加到联系人`);
 
+  // 先把客户原话翻成中文（气泡即时可见），不等待 AI；AI 回复走 6.5 秒防抖，客户连发多条只回一轮，更像真人
   enqueue(jid, async () => {
-    // 翻译成中文 与 AI 初筛/回复 并行执行（AI 用客户原话，不依赖译文），少等一次模型时间
-    const trJob = (async () => {
-      const c0 = db.getContact(jid);
-      if (c0 && c0.auto_translate === 0) return; // 该客户关闭了自动翻译
-      if (text && !text.startsWith('[')) {
-        try {
-          const zh = await translateToZh(text);
-          if (zh) db.setTranslated(id, zh);
-        } catch (e) { console.warn('[tr] 译中失败:', e.message); }
-      }
-    })();
-    const aiJob = (async () => {
-      const c = db.getContact(jid);
-      if (c && c.status === 'ai') await aiRespond(jid, sendPaced);
-    })();
-    await Promise.all([trJob, aiJob]);
+    const c0 = db.getContact(jid);
+    if (c0 && c0.auto_translate === 0) return; // 该客户关闭了自动翻译
+    if (text && !text.startsWith('[')) {
+      try {
+        const zh = await translateToZh(text);
+        if (zh) db.setTranslated(id, zh);
+      } catch (e) { console.warn('[tr] 译中失败:', e.message); }
+    }
   });
+  const cAfter = db.getContact(jid);
+  if (cAfter && cAfter.status === 'ai') scheduleAiReply(jid);
 }
 
 export async function handleMessages(sock, msgs) {
@@ -490,7 +623,7 @@ export async function handleMessages(sock, msgs) {
 }
 
 // ---------- 历史聊天记录导入（配对/重连时 WhatsApp 推送的旧消息） ----------
-// 只入库用于查看和人工接待：不触发 AI、不自动回复、不下载媒体、不计未读。
+// 只入库用于查看和人工接待：不触发 AI、不自动回复、不计未读；非文本消息只把媒体下载交给低频后台队列。
 // 导入的联系人默认 status='human'（人工/待跟进），避免 AI 突然去回复老客户。
 const HISTORY_DAYS = Number(process.env.HISTORY_DAYS || 120);
 const HISTORY_MAX_MESSAGES = Number(process.env.HISTORY_MAX_MESSAGES || 20000);
@@ -629,9 +762,14 @@ export async function importHistory(ev = {}) {
   const nameBackfilled = applyNameMap();
   if (nameBackfilled) log(`[history] 通讯录/推送名回填 ${nameBackfilled} 个客户昵称`);
 
-  let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0;
+  let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0, mediaQueued = 0;
   const lastByJid = new Map();
   const historyNewContacts = [];
+  const mediaJobs = [];
+  const pushMediaJob = (m, id, jid, ex) => {
+    if (!ex || !ex.media || ex.type === 'text') return;
+    mediaJobs.push({ waMsg: m, id, jid, type: ex.type, mimetype: ex.media.mimetype || '', fileLength: Number(ex.media.fileLength || 0) });
+  };
   // 整批放进一个事务：几千条历史消息一次提交，写入快、不长时间占用数据库锁
   db.runInTransaction(() => {
     for (const m of msgs) {
@@ -640,11 +778,19 @@ export async function importHistory(ev = {}) {
       const jid = resolveJid(m.key);
       if (!jid) { skippedNoJid++; continue; }
       const id = m.key.id;
-      if (!id || db.hasMessage(id)) continue;
+      if (!id) continue;
       const waTs = waTsMs(m.messageTimestamp);
       if (!waTs || waTs < cutoff) { skippedOld++; continue; }
       const ex = extract(m.message);
       if (!ex) { skippedEmpty++; continue; }
+      // 已入库消息：若是按需重同步回来的同一条，只补它缺失的历史媒体（不重复建消息）
+      if (db.hasMessage(id)) {
+        if (ex.media && ex.type !== 'text') {
+          const known = db.getMessage(id);
+          if (known && !known.media) pushMediaJob(m, id, jid, ex);
+        }
+        continue;
+      }
       const { text, type, ad, media, fileName: docName } = ex;
       const fromMe = !!m.key.fromMe;
       // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
@@ -658,8 +804,9 @@ export async function importHistory(ev = {}) {
       }
       db.addMessage({
         id, jid, dir: fromMe ? 'out' : 'in', sender: fromMe ? 'human' : 'customer', type,
-        text: text || `[${type}]`, ts: waTs, wa_ts: waTs, meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
+        text: text || mediaPlaceholder(type), ts: waTs, wa_ts: waTs, meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
       });
+      if (media) pushMediaJob(m, id, jid, ex);
       added++; historyImported++;
       const prev = lastByJid.get(jid) || 0;
       if (waTs > prev) lastByJid.set(jid, waTs);
@@ -668,6 +815,10 @@ export async function importHistory(ev = {}) {
     const recalc = db.db.prepare('UPDATE contacts SET last_ts = COALESCE((SELECT MAX(ts) FROM messages WHERE messages.jid = ?), 0) WHERE jid = ?');
     for (const jid of lastByJid.keys()) recalc.run(jid, jid);
   });
+  // 事务提交后再把媒体下载交给后台单并发队列（不阻塞导入，不拖慢接口）
+  if (mediaJobs.length) {
+    for (const job of mediaJobs) { queueHistoryMedia(job); mediaQueued++; }
+  }
   migrateLidContacts();
   const backfilled2 = applyNameMap();
   if (backfilled2) log(`[history] 合并后再次回填 ${backfilled2} 个客户昵称`);

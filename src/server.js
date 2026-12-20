@@ -11,7 +11,7 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber } from './wa.js';
-import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName } from './pipeline.js';
+import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
@@ -240,6 +240,14 @@ app.get('/api/contacts/:jid', (c) => {
     status: 200,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'private, no-cache' },
   });
+});
+
+// 按需向手机拉取该会话最近历史，用于回填历史图片/文件的缺失媒体（每会话 5 分钟最多一次，结果通过历史同步事件异步写回）
+app.post('/api/contacts/:jid/media-sync', async (c) => {
+  const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const r = await requestChatHistoryForMedia(jid);
+  return c.json(r, r.ok ? 200 : 400);
 });
 
 // 单条消息「立即翻译」（历史/任意气泡按钮触发，译文落库后不再重复调模型）
@@ -565,11 +573,9 @@ app.post('/api/settings', async (c) => {
       }
     }
   }
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate'];
-  for (const k of allow) {
-    if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
-  }
-  // 各供应商 Key：留空=不改；"__clear__"=清除；否则覆盖（已校验）
+  // 先保存 Key / 自定义接口（已校验）；如果本次同时切换模型，需要能让新模型立即通过解析校验
+  const oldKeysRaw = db.getSetting('llm_keys') || '';
+  const oldCustomRaw = db.getSetting('llm_custom') || '';
   if (body.llm_keys && typeof body.llm_keys === 'object') {
     const cur = getKeys();
     for (const [pid, val] of Object.entries(body.llm_keys)) {
@@ -581,12 +587,28 @@ app.post('/api/settings', async (c) => {
     }
     db.setSetting('llm_keys', JSON.stringify(cur));
   }
-  // 自定义 OpenAI 兼容接口
   if (body.llm_custom && typeof body.llm_custom === 'object') {
     const baseUrl = String(body.llm_custom.baseUrl ?? '').trim().replace(/\/+$/, '');
     const models = Array.isArray(body.llm_custom.models) ? body.llm_custom.models.join(',') : String(body.llm_custom.models ?? '').trim();
-    if (baseUrl && !/^https?:\/\//i.test(baseUrl)) return c.json({ error: '自定义接口地址需以 http:// 或 https:// 开头' }, 400);
+    if (baseUrl && !/^https?:\/\//i.test(baseUrl)) {
+      if (oldKeysRaw) db.setSetting('llm_keys', oldKeysRaw); else db.setSetting('llm_keys', '{}');
+      return c.json({ error: '自定义接口地址需以 http:// 或 https:// 开头' }, 400);
+    }
     db.setSetting('llm_custom', JSON.stringify({ baseUrl, models }));
+  }
+  // 对话/翻译模型必须可解析（供应商存在 + 模型 ID 非空 + 有可用 Key）；避免选了个没 Key 的模型却悄悄回退到默认模型
+  for (const [k, label] of [['llm_model_chat', '对话/成交模型'], ['llm_model_translate', '翻译模型']]) {
+    if (body[k] === undefined) continue;
+    const spec = String(body[k] || '').trim();
+    if (!spec || !resolveSpec(spec)) {
+      db.setSetting('llm_keys', oldKeysRaw || '{}');
+      db.setSetting('llm_custom', oldCustomRaw || '{}');
+      return c.json({ error: `${label}未配置可用 API Key 或模型不存在：${spec || '(空)'}，设置未保存` }, 400);
+    }
+  }
+  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate'];
+  for (const k of allow) {
+    if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
   }
   return c.json({ ok: true, settings: publicSettings() });
 });

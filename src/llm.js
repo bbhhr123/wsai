@@ -158,7 +158,8 @@ export async function chat(messages, opts = {}) {
     err.fatal = true;
     throw err;
   }
-  const fb = fallbackSpec();
+  // 对话/建议严格走设置里选择的模型：失败时只重试该供应商的其它 Key，不静默切到别的模型（避免用户以为已切换却仍走旧模型）
+  const fb = purpose === 'chat' ? null : fallbackSpec();
   const attempts = buildAttempts(primary, fb);
   if (!attempts.length) {
     const err = new Error('模型服务认证失败，请检查设置中的 API Key');

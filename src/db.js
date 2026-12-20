@@ -489,6 +489,7 @@ export function threadVersion(jid) {
   try {
     const c = db.prepare(`SELECT code,name,first_name,last_name,saved,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
+      COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
       COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp FROM messages WHERE jid = ?`).get(jid);
     const e = db.prepare('SELECT COUNT(*) n, COALESCE(MAX(id),0) mid FROM customer_events WHERE jid = ?').get(jid);
@@ -617,7 +618,7 @@ export function setTranslated(id, translated) {
   return stmtSetTranslated.run(translated, id); // 注意占位符顺序：SET translated = ? (1) WHERE id = ? (2)
 }
 
-const MSG_EDITABLE = new Set(['translated', 'reaction', 'starred', 'pinned', 'deleted', 'reply_to', 'text', 'meta']);
+const MSG_EDITABLE = new Set(['translated', 'reaction', 'starred', 'pinned', 'deleted', 'reply_to', 'text', 'meta', 'media']);
 /** 局部更新一条消息（表情回应 / 星标 / 置顶 / 本地删除 / 引用） */
 export function updateMessage(id, fields = {}) {
   const keys = Object.keys(fields).filter((k) => MSG_EDITABLE.has(k));

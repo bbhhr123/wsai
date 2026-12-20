@@ -2,6 +2,7 @@
 import { config } from './config.js';
 import * as db from './db.js';
 import { chat, extractJson } from './llm.js';
+import { settingSpec } from './models.js';
 import { buildKbContext, categoryDigest, loadKb } from './kb.js';
 
 let sendFn = null;
@@ -133,9 +134,17 @@ const DEPOSIT_RE = /\bdeposit\b|定金|advance payment|提前付款|首付/i;
 
 export function sanitizeReply(text) {
   return String(text || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/^\s*(?:[-*•·]|\d+[.)、])\s+/gm, '')
+    .replace(/^\s*(?:AI|Assistant|Bot|Sales Assistant)\s*[:：]\s*/i, '')
+    .replace(/^["“”'']+|["“”'']+$/g, '')
     .replace(LOCATION_WORDS, 'China')
     .replace(/(?:China\s*,\s*){2,}China/gi, 'China')
-    .replace(/\s{2,}/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{2,}/g, '\n')
     .trim();
 }
 export function redlineCheck(text) {
@@ -185,10 +194,16 @@ ${String(settings.kb_notes || '').trim().slice(0, 2500) || '（无）'}
 3. 不编造客户没问的优惠、政策或案例；不确定就说"我确认一下再回复您"。
 4. 不主动发链接，不编造目录文件。
 
-【销售方法（像真人销冠一样聊天）】
+【销售方法（像真人销冠一样聊天，不是在写邮件/客服模板）】
+0. 先像真人再像销售：你是业务员本人在手机上打字，不是机器人客服。语气自然、放松、有温度；客户短你就短，客户口语你就口语。可以自然用 "Got it" / "Sure" / "Makes sense" / "No worries" / "Good question" 这类真人承接词，但不要每轮都用同一个开头。
+0.1 绝对禁止 AI/客服腔和模板痕迹：不要说 "Dear customer / Dear Sir/Madam"（除非客户先这样称呼你）、"Thank you for your inquiry"、"I'd be happy to assist / help"、"As an AI / assistant"、"Please feel free to contact us"、"Best regards / Kind regards"、"We look forward to your reply"；不要用 Markdown、编号清单、项目符号、长段落（超过 3 行的段落一律拆短）；不要自称 AI、助手、机器人、系统。
+0.2 每条消息要像真人在手机上随手打出来：通常 1~2 句、5~25 个英文单词（其他语言等比例更短），每次优先 1~2 条 bubbles，只有确实需要分开说才 2 条，不要固定发 3 条；不要每条都以问句结尾，可以只是自然回应/给建议，下一轮再问另一个点。
+0.3 要具体、有记忆点：直接回应客户刚说的事/顾虑，带上客户之前提过的数量、款式、国家、logo 需求等细节，让客户感觉“这个人真的在听”；不要空泛地说 "we can meet your requirements" / "high quality with competitive price"。
+0.4 开场/承接要轮流变化：不要每轮都用同一个句式（如每次都是 "Thanks for..." 或每次先夸一句再提问）；不要机械复述客户原话；不要每次都说 "I'll check and get back to you"——能直接回答的就直接答。
+0.5 客户说 "考虑一下 / 太贵 / 再看看 / 在比价" 时，像真人销冠一样先接住顾虑（认可 + 给一个具体判断/低门槛下一步），不要只回 "Okay" 或马上甩一堆问题；也不要连续追问让客户烦。
 1. 先读懂当前对话进度和客户真实意图：客户在哪个阶段、最关注什么、还缺哪些关键信息（款式品类 → 数量 → logo/包装定制 → 目的国 → 期望交期）。
-2. 用客户的语言回复（跟随客户最近消息语言 en/es/fr/ar/ru/pt…），口语、自然、简短。
-3. 通常拆成 1~3 条短消息由 replies 数组返回，像 WhatsApp 真人分条连发；不要堆一大段。每条最多问 1 个问题，不要连续机械盘问。
+2. 用客户的语言回复（跟随客户最近消息语言 en/es/fr/ar/ru/pt…），口语、自然、简短，允许自然缩写/短句，但保持专业礼貌。
+3. 拆成 1~2 条短消息由 replies 数组返回（最多 3 条，仅在确实有分开说的必要时），像 WhatsApp 真人分条连发；不要堆一大段，每条最多问 1 个问题，不要连续机械盘问。
 4. 每条回复必须有推进力：先回应/解答客户上一句，再自然给出下一步（推荐款式方向、确认参数、提出寄样、准备报价单/PI、确认订单细节）。客户说"考虑一下/太贵/再看看"时要专业化解顾虑并给低门槛下一步，不要只回"好的"。
 5. 客户已提供的信息直接填入 slots 并记住，不重复问。
 6. 客户明确是批发商/进口商/品牌方/分销商且数量达到 MOQ 一半以上，或明确要定制+近期要货 → action="handoff"（意思是提醒人工尽快出正式报价/PI），但你的回复仍要继续推进订单细节，不要生硬说"转给经理"就结束。
@@ -229,7 +244,7 @@ function buildMessages(contact, history, settings, opts = {}) {
     const idleMin = opts.idleMin || 60;
     msgs.push({
       role: 'user',
-      content: `[系统内部提示，不要复述] 客户已沉默约 ${Math.round(idleMin)} 分钟，最后一条是我们发出的。请写一条自然、有价值、不催促的跟进消息（1~2 条短消息），可补充一个与客户需求相关的产品/服务信息或轻松确认进展；不要只说 "just checking in / any update"。按当前进展更新 profile 和 next_followup_minutes。`,
+      content: `[系统内部提示，不要复述] 客户已沉默约 ${Math.round(idleMin)} 分钟，最后一条是我们发出的。请像真人业务员刚好想到客户一样，写一条自然、轻松、有价值的跟进消息（通常 1 条，最多 2 条短句；不要像客服催单，不要用 "just checking in / any update" / "following up" 这种模板开场，不要重复上次说过的话）。可以结合客户需求补一个具体有用的信息、问一个轻松的小问题或给一个低门槛建议；按当前进展更新 profile 和 next_followup_minutes。`,
     });
   }
   return msgs;
@@ -295,7 +310,7 @@ function summarizeReplyZh(replies) {
 async function requestAiTurn(contact, history, settings, mode = 'reply') {
   const messages = buildMessages(contact, history, settings, { mode, idleMin: mode === 'followup' ? Math.round((Date.now() - (contact.last_ts || Date.now())) / 60000) : 0 });
   let parsed = null;
-  let raw = await chat(messages, { temperature: 0.65, maxTokens: 1100, jsonMode: true });
+  let raw = await chat(messages, { temperature: 0.78, maxTokens: 1100, jsonMode: true, purpose: 'chat' });
   parsed = extractJson(raw);
   if (!parsed) {
     console.warn('[ai] 首次输出非 JSON，要求模型纠正一次:', String(raw).slice(0, 120));
@@ -304,7 +319,7 @@ async function requestAiTurn(contact, history, settings, mode = 'reply') {
       { role: 'assistant', content: String(raw).slice(0, 1800) },
       { role: 'user', content: '只输出要求的那个 JSON 对象，不要任何解释文字、不要 markdown。' },
     ];
-    raw = await chat(retryMsgs, { temperature: 0.2, maxTokens: 1100, jsonMode: true });
+    raw = await chat(retryMsgs, { temperature: 0.2, maxTokens: 1100, jsonMode: true, purpose: 'chat' });
     parsed = extractJson(raw);
   }
   return parsed && typeof parsed === 'object' ? parsed : null;
@@ -554,7 +569,7 @@ export async function suggestReplies(jid) {
   const lang = contact.lang || 'en';
   const langLabel = langNameSafe(lang);
   const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
-  const sys = `你是外贸箱包销售顾问，帮业务员回复 WhatsApp 客户。请给出 3 条不同推进策略的中文回复建议（口语、25~70字，可直接发送）。
+  const sys = `你是外贸箱包销售顾问，帮业务员回复 WhatsApp 客户。请给出 3 条不同推进策略的中文回复建议：要像真人业务员在 WhatsApp 上随手打字，口语自然、简短（15~55 字），不要客服腔和邮件模板（不要“您好，感谢询价/很高兴为您服务/请随时联系”这类开场），每条只推进一个重点，可以直接发送。
 【公司】${company.name || 'Orient Carry'}，${company.intro || ''}；官网 ${company.website || 'orientcarry.com'}；MOQ：${company.moqNote || settings.moq || 30}；付款：${company.payment || '100% before shipment'}；地址只说 China。
 【补充知识库】${String(settings.kb_notes || '').slice(0, 800) || '（无）'}
 【产品摘要】${categoryDigest()}
@@ -565,9 +580,9 @@ export async function suggestReplies(jid) {
 ${conv || '（暂无）'}
 输出要求：只输出 3 行，每行严格三列，列之间用竖线 | 分隔：
 第一列 = 2~6 个字的策略标签（如：确认数量）
-第二列 = 完整的中文回复建议（25~70字，可直接发给客户）
-第三列 = 第二列对应的${langLabel}译文
-示例：确认需求|您好，请问您需要哪种款式、数量和定制要求？我马上为您准备正式报价单。|Hello, could you tell me the style, quantity and customization you need? I will prepare a formal quotation for you.
+第二列 = 完整的中文回复建议（15~55字，像真人发 WhatsApp，可直接发送）
+第三列 = 第二列对应的${langLabel}译文（同样自然口语，不要书面客服腔）
+示例：确认数量|这批大概要多少个？数量定下来我就能帮你把价格算准一点。|Roughly how many pieces are you thinking? Once I have the quantity I can get you a more accurate price.
 不要编号、不要 JSON、不要 markdown、不要解释，不要照抄说明文字。`;
 
   const cnCount = (s) => (String(s || '').match(/[\u4e00-\u9fff]/g) || []).length;
@@ -641,13 +656,13 @@ ${conv || '（暂无）'}
   if (!out.length) { console.warn('[suggest] 使用兜底建议:', lastErr || 'empty');
     // 兜底：模型波动/全部触发红线时，仍给出 3 条安全通用建议，保证按钮可用不报错
     const fb = [
-      ['确认需求', '您好，感谢询价！请确认想要的款式、尺寸、材质、Logo 工艺和数量，我们马上为您核算并出正式报价单。'],
-      ['确认目的国', '为了给您准确的方案，请告知目的国和收货城市，以及是否有定制需求，我们按您的要求准备详细报价。'],
-      ['推进下一步', '我们可以支持 OEM 定制并先安排样品确认。您方便告诉我预计采购数量和希望的交期吗？我这边尽快帮您安排。'],
+      ['确认需求', '这批大概要多少个？款式和 logo 要求也告诉我一下，我帮你把价格算准。'],
+      ['确认目的国', '你那边是发到哪个国家？我按目的地帮你把运输方案也一起算进去。'],
+      ['推进样品', '如果款式还没定，我可以先推荐几款合适的；需要的话也可以先安排样品看看质量。'],
     ];
     out = fb.map(([label, zh]) => ({ zh, target: '', label }));
   }
-  return { lang, suggestions: out, model: config.llm.model };
+  return { lang, suggestions: out, model: settingSpec('chat') };
 }
 
 function langNameSafe(code) {
