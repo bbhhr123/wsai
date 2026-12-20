@@ -120,10 +120,21 @@ function flagEmoji(iso) {
   if (!iso || !/^[A-Za-z]{2}$/.test(iso)) return '🌐';
   return iso.toUpperCase().replace(/./g, (ch) => String.fromCodePoint(127397 + ch.charCodeAt(0)));
 }
+const tzFmtCache = new Map();
+const localTimeCache = new Map();
 function localTimeStr(tz) {
   if (!tz) return '';
+  // 按分钟缓存 + 复用 Intl 格式器（列表几百个联系人时不再每次重绘都新建格式器）
+  const key = `${tz}|${Math.floor(Date.now() / 60000)}`;
+  const hit = localTimeCache.get(key);
+  if (hit !== undefined) return hit;
   try {
-    return new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+    let fmt = tzFmtCache.get(tz);
+    if (!fmt) { fmt = new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }); tzFmtCache.set(tz, fmt); }
+    const v = fmt.format(new Date());
+    if (localTimeCache.size > 600) localTimeCache.clear();
+    localTimeCache.set(key, v);
+    return v;
   } catch { return ''; }
 }
 function countryLabel(c) {
@@ -321,8 +332,8 @@ function startTimers() {
   timers.forEach(clearInterval);
   // 降低请求频率 + 页面隐藏时暂停 + 各自的 in-flight 防重入：省接口、省服务器、不卡顿
   timers = [
-    setInterval(() => { if (!document.hidden) loadContacts(); }, 12000),
-    setInterval(() => { if (!document.hidden && state.currentJid && state.view === 'chats' && $('#chatView') && !$('#chatView').classList.contains('hidden')) loadThread(false); }, 5000),
+    setInterval(() => { if (!document.hidden) loadContacts(); }, 15000),
+    setInterval(() => { if (!document.hidden && state.currentJid && state.view === 'chats' && $('#chatView') && !$('#chatView').classList.contains('hidden')) loadThread(false); }, 8000),
     setInterval(() => { if (!document.hidden) loadWa(); }, 20000),
     setInterval(() => { if (!document.hidden) pollNotify(); }, 12000),
   ];
@@ -490,6 +501,10 @@ function syncActiveContact() {
   list.querySelectorAll('.contact-item').forEach((el) => el.classList.toggle('active', el.dataset.jid === state.currentJid));
 }
 
+const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没变的卡片直接复用 HTML，减少列表重绘开销
+function contactCardSig(c, active, due) {
+  return [active ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+}
 function renderContacts() {
   renderStats();
   const list = $('#contactList');
@@ -504,9 +519,13 @@ function renderContacts() {
   state.contactsSig = csig;
   list.innerHTML = state.contacts.map((c) => {
     const active = c.jid === state.currentJid ? ' active' : '';
+    const due = !!followDue(c);
+    const sig = contactCardSig(c, active, due);
+    const hit = contactCardCache.get(c.jid);
+    if (hit && hit.sig === sig) return hit.html;
     const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
     const tags = [];
-    if (followDue(c)) tags.push('<span class="tag due">⏰待跟进</span>');
+    if (due) tags.push('<span class="tag due">⏰待跟进</span>');
     if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
     if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
     if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
@@ -529,7 +548,7 @@ function renderContacts() {
     else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
     else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
     const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
-    return `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
+    const html = `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
       ${avatarHtml(c, 'clickable')}
       <div class="ci-main">
         <div class="ci-top">
@@ -543,7 +562,13 @@ function renderContacts() {
         </div>
       </div>
     </div>`;
+    contactCardCache.set(c.jid, { sig, html });
+    return html;
   }).join('');
+  if (contactCardCache.size > 2500) {
+    const alive = new Set(state.contacts.map((c) => c.jid));
+    for (const k of contactCardCache.keys()) if (!alive.has(k)) contactCardCache.delete(k);
+  }
   syncActiveContact();
 }
 
@@ -589,8 +614,11 @@ async function openChat(jid) {
   state.suggestError = '';
   state.suggestSig = '';
   state.suggestSeq++;
-  state.infoOpen = false;
-  state.threadBusy = false;
+  // 桌面端默认右侧常驻客户资料栏（记住用户的收起/展开选择）；窄屏仍保持抽屉式
+  let infoPref = '';
+  try { infoPref = localStorage.getItem('wsai_info_open') || ''; } catch {}
+  state.infoOpen = window.innerWidth >= 1280 && infoPref !== '0';
+  if (state.infoOpen && !state.infoTab) state.infoTab = 'info';
   closePops();
   document.body.classList.add('chat-open');
   $('#emptyChat').classList.add('hidden');
@@ -604,6 +632,7 @@ async function openChat(jid) {
     state.events = cached.events || [];
     state.starred = cached.starred || [];
     state.pinned = cached.pinned || [];
+    state.customerDocs = cached.docs || [];
     state.threadEtag = cached.etag || '';
     state.threadMsgSig = cached.threadMsgSig || '';
     state.infoSig = cached.infoSig || '';
@@ -616,6 +645,7 @@ async function openChat(jid) {
     state.events = [];
     state.starred = [];
     state.pinned = [];
+    state.customerDocs = [];
     state.threadEtag = '';
     state.threadMsgSig = '';
     state.infoSig = '';
@@ -627,11 +657,13 @@ async function openChat(jid) {
   syncActiveContact();
   if (window.matchMedia('(max-width: 900px)').matches) pushUi();
   renderChatHeader();
+  renderInfoPanel();
   renderMessages();
   renderReplyBar();
   renderPinBar();
   renderSuggestBar();
-  await loadThread(true, jid, mySeq);
+  // 有缓存时带 ETag 校验（内容没变直接 304，切换会话秒开）；仅在缓存不在时才强制拉取
+  await loadThread(!cached, jid, mySeq);
 }
 
 function closeChat() {
@@ -666,13 +698,14 @@ let stickBottom = true;
 })();
 
 let fastPollTimer = null;
-function fastPollThread(ms = 20000) {
+function fastPollThread(ms = 15000) {
   clearInterval(fastPollTimer);
   const started = Date.now();
   fastPollTimer = setInterval(() => {
     if (Date.now() - started > ms || !state.currentJid) { clearInterval(fastPollTimer); fastPollTimer = null; return; }
+    if (document.hidden) return;
     loadThread(false);
-  }, 1500);
+  }, 1200);
 }
 
 // 历史图片/文件只同步了元数据时，打开该会话自动向手机端按需补拉一次历史（后端 5 分钟节流；同一页面每个会话只尝试一次）
@@ -711,9 +744,11 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     state.events = data.events || [];
     state.starred = data.starred || [];
     state.pinned = data.pinned || [];
+    state.customerDocs = data.docs || [];
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}`;
+    const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -721,7 +756,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     // 同步写入内存缓存（最多 12 个会话，省内存）；再切回来瞬时显示
     state.threadCache.delete(jid);
     state.threadCache.set(jid, {
-      contact: c, messages: state.messages, events: state.events, starred: state.starred, pinned: state.pinned,
+      contact: c, messages: state.messages, events: state.events, starred: state.starred, pinned: state.pinned, docs: state.customerDocs,
       etag: state.threadEtag, threadMsgSig: msig, infoSig: infoChanged ? state.infoSig : psig, ts: Date.now(),
     });
     if (state.threadCache.size > 12) state.threadCache.delete(state.threadCache.keys().next().value);
@@ -969,6 +1004,8 @@ function renderInfoPanel() {
     <div class="info-grid">
       ${kv('客户编号', c.code || '-')}
       ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
+      ${kv('下次跟进', c.follow_up_at ? fmtDateTime(c.follow_up_at) + (c.follow_up_note ? ' · ' + c.follow_up_note : '') : '-')}
+      <span class="kv"><span class="k">标签</span><span class="v">${tagsOf(c).length ? tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join(' ') : '-'}</span></span>
       <span class="kv"><span class="k">等级</span>
         <select id="gradeSelect">
           <option value="">未评</option>
@@ -1043,17 +1080,31 @@ function renderInfoPanel() {
     <div class="muted sm pf-tip">保存后立即生效；把客户「交还 AI」后，AI 会根据对话自动更新阶段、备注、意向金额和标签。</div>
   `;
 
+  const cDocs = state.customerDocs || [];
+  const docsTabHtml = `
+    <div class="info-sec">该客户的报价单 / 形式发票 PI</div>
+    <div class="pf-quick">
+      <button class="btn sm primary" data-newdoc="quotation">＋ 新建报价单</button>
+      <button class="btn sm" data-newdoc="pi">＋ 新建 PI</button>
+    </div>
+    <div class="star-list">
+      ${cDocs.length ? cDocs.map((d) => `<button class="star-item" data-docopen="${d.id}" data-doctype="${esc(d.type || 'quotation')}"><span class="star-txt"><b>${esc(d.doc_no)}</b> · ${d.type === 'pi' ? 'PI' : '报价单'} · ${esc(docMoney(d.total, d.currency || 'USD'))}</span><span class="star-t">${esc((typeof DOC_STATUS !== 'undefined' && DOC_STATUS[d.status]) || d.status || '')} · ${fmtTime(d.updated_ts)}</span></button>`).join('') : '<div class="muted sm">还没有报价单 / PI，点上面按钮可直接用该客户资料创建</div>'}
+    </div>
+    <div class="muted sm pf-tip">报价单 / PI 会归到对应客户名下，金额与状态在「单证中心」统一管理；报价一律不含定金条款，付款默认 100% before shipment。</div>
+  `;
+
   panel.innerHTML = `
     <div class="info-head">
       <div class="info-tabs">
         <button class="info-tab ${state.infoTab === 'info' ? 'active' : ''}" data-itab="info">客户信息</button>
         <button class="info-tab ${state.infoTab === 'profile' ? 'active' : ''}" data-itab="profile">客户资料卡</button>
+        <button class="info-tab ${state.infoTab === 'docs' ? 'active' : ''}" data-itab="docs">报价/订单</button>
       </div>
-      <button id="infoClose" class="icon-btn" title="关闭">✕</button>
+      <button id="infoClose" class="icon-btn" title="收起">✕</button>
     </div>
     <div class="info-scroll">
       ${hero}
-      ${state.infoTab === 'profile' ? profileTabHtml : infoTabHtml}
+      ${state.infoTab === 'profile' ? profileTabHtml : state.infoTab === 'docs' ? docsTabHtml : infoTabHtml}
     </div>
   `;
 
@@ -1063,7 +1114,17 @@ function renderInfoPanel() {
     state.infoSig = ''; // 强制重绘新 tab（保存前输入会丢失，切 tab 前提示）
     renderInfoPanel();
   }));
-  $('#infoClose')?.addEventListener('click', () => { state.infoOpen = false; renderInfoPanel(); });
+  $('#infoClose')?.addEventListener('click', () => { state.infoOpen = false; try { localStorage.setItem('wsai_info_open', '0'); } catch {} renderInfoPanel(); });
+  panel.querySelectorAll('[data-newdoc]').forEach((b) => b.addEventListener('click', () => {
+    state.docsTab = b.dataset.newdoc === 'pi' ? 'pi' : 'quotation';
+    state.pendingDocCustomer = { jid: c.jid, type: state.docsTab };
+    setView('docs');
+  }));
+  panel.querySelectorAll('[data-docopen]').forEach((b) => b.addEventListener('click', () => {
+    state.docsTab = b.dataset.doctype === 'pi' ? 'pi' : 'quotation';
+    state.pendingDocEdit = Number(b.dataset.docopen) || 0;
+    setView('docs');
+  }));
   panel.querySelector('.info-hero .avatar')?.addEventListener('click', () => openProfileModal(c.jid));
   $('#infoAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
   $('#pfAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
@@ -1800,6 +1861,7 @@ $('#btnResume').addEventListener('click', async () => {
 });
 $('#btnInfo').addEventListener('click', () => {
   state.infoOpen = !state.infoOpen;
+  try { localStorage.setItem('wsai_info_open', state.infoOpen ? '1' : '0'); } catch {}
   state.infoSig = '';
   if (state.infoOpen && !state.infoTab) state.infoTab = 'info';
   renderInfoPanel();
@@ -2174,12 +2236,19 @@ async function loadLlmCatalog() {
   return llmCatalog;
 }
 
-function fillModelSelect(sel, value) {
-  const provs = ((llmCatalog && llmCatalog.providers) || []).filter((p) => p.hasKey && p.models && p.models.length);
-  let html = provs.map((p) =>
+function fillModelSelect(sel, value, opts = {}) {
+  if (!sel) return;
+  // 自动获取的全量模型里可能包含向量/语音/画图/审核等非对话模型，下拉框只展示可用于对话的模型
+  const nonChat = /(embed|rerank|tts|asr|speech|audio|image|video|moderation|bge|m3e|charglm|codegeex)/i;
+  const provs = ((llmCatalog && llmCatalog.providers) || [])
+    .filter((p) => p.hasKey && p.models && p.models.length)
+    .map((p) => ({ ...p, models: p.models.filter((m) => !nonChat.test(m.id)) }))
+    .filter((p) => p.models.length);
+  let html = opts.allowEmpty ? `<option value=""${!value ? ' selected' : ''}>${esc(opts.emptyLabel || '不启用（仅主模型，失败不切换）')}</option>` : '';
+  html += provs.map((p) =>
     `<optgroup label="${esc(p.name)}">` + p.models.map((m) => {
       const spec = `${p.id}|${m.id}`;
-      return `<option value="${esc(spec)}"${spec === value ? ' selected' : ''}>${esc(m.label)}</option>`;
+      return `<option value="${esc(spec)}"${spec === value ? ' selected' : ''}>${esc(m.label || m.id)}</option>`;
     }).join('') + '</optgroup>'
   ).join('');
   const exists = provs.some((p) => p.models.some((m) => `${p.id}|${m.id}` === value));
@@ -2197,6 +2266,10 @@ function renderLlmProviders() {
       : '<span class="llm-badge">未配置</span>';
     const warning = p.keyWarning ? `<div class="llm-warn" style="color:#fbbf24;font-size:12.5px;margin:4px 0 2px">⚠️ ${esc(p.keyWarning)}</div>` : '';
     const modelsText = (p.models || []).map((m) => m.id).join(', ');
+    const fetchedAt = p.modelsFetchedAt ? new Date(p.modelsFetchedAt).toLocaleString('zh-CN', { hour12: false }) : '';
+    const modelsInfo = p.modelsSource === 'auto'
+      ? `已自动获取 ${p.models.length} 个${fetchedAt ? ' · ' + fetchedAt : ''}`
+      : `内置 ${p.models.length} 个（点「测试」自动获取全部最新模型）`;
     const customRow = p.id === 'custom'
       ? `<div class="llm-custom">
            <input type="text" id="llmCustomBase" placeholder="接口地址，如 https://api.openai.com/v1（不带 /chat/completions）" value="${esc((p.custom && p.custom.baseUrl) || '')}">
@@ -2204,9 +2277,9 @@ function renderLlmProviders() {
              <input type="text" id="llmCustomModels" placeholder="模型 ID，多个用英文逗号分隔，如 gpt-4o-mini,gemini-2.5-flash" value="${esc((p.custom && p.custom.models) || '')}">
              <button type="button" class="btn ghost" id="llmFetchModels">自动获取模型</button>
            </div>
-           <div class="llm-models" id="llmModelsHint">填好接口地址和 Key，点「自动获取模型」自动拉取模型 ID；点「测试」或「保存设置」后生效。</div>
+           <div class="llm-models" id="llmModelsHint">填好接口地址和 Key，点「测试」会自动获取全部模型并实测连通性；点「保存设置」后生效。</div>
          </div>`
-      : `<div class="llm-models">可选模型：${esc(modelsText)}</div>`;
+      : `<div class="llm-models"><div class="llm-models-head">可选模型：${esc(modelsInfo)}</div><div class="llm-models-list">${esc(modelsText)}</div></div>`;
     return `<div class="llm-row" data-pid="${esc(p.id)}">
       <div class="llm-head"><b>${esc(p.name)}</b>${status}</div>
       ${warning}
@@ -2253,7 +2326,7 @@ function renderLlmProviders() {
     const pid = b.dataset.test;
     const p = ((llmCatalog && llmCatalog.providers) || []).find((x) => x.id === pid);
     if (!p) return;
-    // 先保存本行输入的 Key（若有），再测试该供应商第一个模型
+    // 先保存本行输入的 Key（若有），再自动获取该品牌全部模型 + 实测对话连通性
     const inp = box.querySelector(`[data-llmkey="${pid}"]`);
     const typed = inp ? inp.value.trim() : '';
     try {
@@ -2265,19 +2338,58 @@ function renderLlmProviders() {
         const p2 = (llmCatalog.providers || []).find((x) => x.id === pid);
         if (p2) Object.assign(p, p2);
         if (inp) inp.value = '';
-        renderSettingsModels(); // 新配置 Key 后立刻把该供应商的模型补进下拉框，不用关掉重开设置
       }
     } catch (e) { toast('保存失败：' + e.message); return; }
-    const first = (p.models || [])[0];
     if (!p.hasKey) return toast('请先填写并保存 API Key');
-    if (!first) return toast('请先填写模型 ID');
-    b.disabled = true; const old = b.textContent; b.textContent = '测试中…';
+    b.disabled = true; const oldTxt = b.textContent; b.textContent = '获取模型中…';
+    let fetchedCount = 0; let fetchErr = '';
     try {
-      const r = await api('/api/llm/test', { method: 'POST', body: { spec: `${pid}|${first.id}` } });
-      toast(`✅ ${first.id} 可用（${r.ms}ms）`);
-    } catch (e) {
-      toast(`❌ ${first.id} 失败：${e.message}`);
-    } finally { b.disabled = false; b.textContent = old; }
+      if (pid === 'custom') {
+        const baseUrl = ($('#llmCustomBase')?.value || '').trim();
+        if (!baseUrl) fetchErr = '请先填写接口地址';
+        else {
+          const r = await api('/api/llm/custom/models', { method: 'POST', body: { baseUrl } });
+          const models = r.models || [];
+          const inpM = $('#llmCustomModels'); if (inpM) inpM.value = models.join(', ');
+          if (r.baseUrl) { const bi = $('#llmCustomBase'); if (bi) bi.value = r.baseUrl; }
+          await api('/api/settings', { method: 'POST', body: { llm_custom: { baseUrl: ($('#llmCustomBase')?.value || '').trim(), models: ($('#llmCustomModels')?.value || '').trim() } } });
+          fetchedCount = models.length;
+        }
+      } else {
+        const r = await api('/api/llm/models', { method: 'POST', body: { providerId: pid } });
+        fetchedCount = r.count || (r.ids || []).length || 0;
+      }
+    } catch (e) { fetchErr = e.message || '自动获取模型失败'; }
+    await loadLlmCatalog();
+    const p2 = (llmCatalog.providers || []).find((x) => x.id === pid) || p;
+    const all = (p2.models || []).map((m) => (typeof m === 'string' ? m : m.id)).filter(Boolean);
+    // 从全部模型里挑一个用于对话测试：排除明显非对话模型，优先推荐型号
+    const bad = /(embed|rerank|tts|asr|speech|audio|image|video|moderation|bge|m3e|charglm|codegeex|glm-4v|glm-5v)/i;
+    const preferred = {
+      zhipu: ['glm-5-turbo', 'glm-4.5', 'glm-5.4'],
+      ark: ['doubao-seed-2-2-turbo-261215', 'doubao-seed-2-1-lite-260915'],
+      deepseek: ['deepseek-chat'],
+      qwen: ['qwen-plus', 'qwen-max'],
+    };
+    const pref = (preferred[pid] || []).find((id) => all.includes(id));
+    const chatModels = all.filter((id) => !bad.test(id));
+    const testModel = pref || chatModels[0] || all[0] || '';
+    if (!testModel) {
+      renderSettingsModels();
+      toast(fetchErr ? `模型列表获取失败：${fetchErr}` : '未获取到可用模型，请检查接口地址或 Key', 5200);
+      return;
+    }
+    b.textContent = '测试中…';
+    let testMsg = ''; let ok = false;
+    try {
+      const r = await api('/api/llm/test', { method: 'POST', body: { spec: `${pid}|${testModel}` } });
+      ok = true; testMsg = `${testModel} 对话测试通过（${r.ms}ms）`;
+    } catch (e) { testMsg = `${testModel} 对话测试失败：${e.message}`; }
+    renderSettingsModels();
+    if (ok && !fetchErr) toast(`✅ 已自动获取 ${fetchedCount} 个模型，${testMsg}`, 4500);
+    else if (ok && fetchErr) toast(`✅ ${testMsg}；模型列表获取失败：${fetchErr}`, 5500);
+    else if (!ok && fetchedCount) toast(`⚠️ 已自动获取 ${fetchedCount} 个模型，但${testMsg}`, 5500);
+    else toast(`❌ ${fetchErr || '模型列表获取失败'}；${testMsg}`.trim(), 5500);
   }));
 }
 
@@ -2285,8 +2397,14 @@ function renderSettingsModels() {
   const s = state.settings || {};
   const chatVal = s.llm_model_chat || (llmCatalog && llmCatalog.chat) || '';
   const transVal = s.llm_model_translate || (llmCatalog && llmCatalog.translate) || chatVal;
+  const chatFb = llmCatalog && llmCatalog.chat_fallback !== undefined ? llmCatalog.chat_fallback : (s.llm_model_chat_fallback || '');
+  const transFb = llmCatalog && llmCatalog.translate_fallback !== undefined ? llmCatalog.translate_fallback : (s.llm_model_translate_fallback || '');
   fillModelSelect($('#setModelChat'), chatVal);
+  fillModelSelect($('#setModelChatFb'), chatFb, { allowEmpty: true, emptyLabel: '不启用兜底（主模型失败不切换）' });
   fillModelSelect($('#setModelTrans'), transVal);
+  fillModelSelect($('#setModelTransFb'), transFb, { allowEmpty: true, emptyLabel: '不启用兜底（主模型失败不切换）' });
+  const thinkVal = s.llm_thinking !== undefined ? String(s.llm_thinking) : ((llmCatalog && llmCatalog.thinking) ? '1' : '0');
+  if ($('#setThinking')) $('#setThinking').value = thinkVal === '1' ? '1' : '0';
   renderLlmProviders();
 }
 
@@ -2300,6 +2418,10 @@ async function openSettings() {
   $('#setWebsite').value = co.website || '';
   $('#setAddress').value = co.address || 'China';
   $('#setIntro').value = co.intro || '';
+  $('#setAgentName').value = s.agent_name || '高';
+  $('#setAgentNameEn').value = s.agent_name_en || 'Gao';
+  $('#setWechat').value = s.wechat_id || '';
+  $('#setThinking').value = String(s.llm_thinking || '0') === '1' ? '1' : '0';
   $('#setMoqNote').value = co.moqNote || '';
   $('#setPayment').value = co.payment || '';
   $('#setShipping').value = co.shipping || '';
@@ -2349,6 +2471,12 @@ $('#btnSaveSettings').addEventListener('click', async () => {
     ai_followup_after_min: $('#setFollowAfter').value,
     ai_max_followups: $('#setFollowMax').value,
     llm_model_chat: $('#setModelChat').value, llm_model_translate: $('#setModelTrans').value,
+    llm_model_chat_fallback: $('#setModelChatFb').value,
+    llm_model_translate_fallback: $('#setModelTransFb').value,
+    llm_thinking: $('#setThinking').value,
+    wechat_id: $('#setWechat').value.trim(),
+    agent_name: $('#setAgentName').value.trim() || '高',
+    agent_name_en: $('#setAgentNameEn').value.trim() || 'Gao',
   };
   if (Object.keys(llm_keys).length) body.llm_keys = llm_keys;
   if ($('#llmCustomBase')) body.llm_custom = { baseUrl: $('#llmCustomBase').value.trim(), models: $('#llmCustomModels').value.trim() };
@@ -2523,7 +2651,19 @@ function fillCurSelects() {
 }
 
 async function loadDocs() {
-  try { const d = await api('/api/docs'); state.docs = d.docs || []; state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || []; renderDocs(); fillDocCustomerSelect(); } catch {}
+  try {
+    const d = await api('/api/docs'); state.docs = d.docs || []; state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || []; renderDocs(); fillDocCustomerSelect();
+    // 从右侧客户栏跳转：直接为该客户新建报价单/PI，或打开已有单证编辑
+    if (state.pendingDocCustomer) {
+      const pd = state.pendingDocCustomer; state.pendingDocCustomer = null;
+      newDoc();
+      $('#docCustomer').value = pd.jid;
+      $('#docCustomer').dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (state.pendingDocEdit) {
+      const id = state.pendingDocEdit; state.pendingDocEdit = 0;
+      editDoc(id);
+    }
+  } catch {}
 }
 
 function fillDocCustomerSelect() {

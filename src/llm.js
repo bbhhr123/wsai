@@ -1,7 +1,15 @@
 // LLM 客户端：OpenAI 兼容 /chat/completions，支持多供应商（智谱 / 火山方舟豆包 / DeepSeek / 通义千问 / 自定义）
 // 模型选择在后台“设置”里按用途分开：对话初筛用 llm_model_chat，翻译用 llm_model_translate
 import { config } from './config.js';
-import { settingSpec, resolveSpec, fallbackSpec } from './models.js';
+import * as db from './db.js';
+import { settingSpec, resolveSpec, fallbackSpec, thinkingEnabled } from './models.js';
+
+function companyNameForPrompt() {
+  try {
+    const c = JSON.parse(db.getSetting('company') || '{}');
+    return String(c.name || '').trim().slice(0, 60) || 'Orient Carry';
+  } catch { return 'Orient Carry'; }
+}
 
 const LANG_NAMES = {
   en: 'English', es: 'Spanish', fr: 'French', ar: 'Arabic', ru: 'Russian', pt: 'Portuguese',
@@ -57,8 +65,56 @@ function cacheSet(k, v) {
   trCache.set(k, v);
 }
 
+// —— 深度思考参数适配（每个厂商字段不同，且默认必须主动关闭以省 token）——
+const noThinkingFields = new Set(); // `${provider}|${model}`：接口不接受思考字段时记住，后续不再重复带
+function zhipuThinkingKind(m) {
+  if (!/^glm-/i.test(m)) return 'none';
+  // 强制思考型（传 disabled 会直接报错）：GLM-5.4 / 5.3 / 5.3-Flash / 5.3-FlashX / 4.7 / 4.5V
+  if (/^glm-(5\.4|5\.3|4\.7|4\.5v)/i.test(m)) return 'forced';
+  // 可开关型：GLM-4.5 / 4.6 系列、GLM-5 / 5.1 / 5.2 / 5-Turbo 等
+  if (/^glm-4\.(5|6)(-|$)/i.test(m) || /^glm-5([.-]|$)/i.test(m)) return 'toggle';
+  return 'none';
+}
+function zhipuSupportsEffort(m) {
+  return /^glm-5\.[2-9]/i.test(m); // 仅 GLM-5.2 及以上支持 reasoning_effort（low/high/max）
+}
+function applyThinking(body, ep, wantThinking, skipEffort = false) {
+  const pid = ep.providerId;
+  const m = String(ep.model || '').toLowerCase();
+  const tag = `${pid}|${m}`;
+  if (noThinkingFields.has(tag)) return;
+  if (pid === 'zhipu') {
+    const kind = zhipuThinkingKind(m);
+    if (kind === 'forced') {
+      // 强制思考模型不能传 disabled，只能 enabled + 最低推理力度，尽量省 token
+      body.thinking = { type: 'enabled' };
+      if (!skipEffort && zhipuSupportsEffort(m)) body.reasoning_effort = 'low';
+    } else if (kind === 'toggle') {
+      // 可开关模型若省略 thinking 字段，智谱默认开启思考 → 必须显式传 disabled 才真正关闭
+      body.thinking = { type: wantThinking ? 'enabled' : 'disabled' };
+      if (wantThinking && !skipEffort && zhipuSupportsEffort(m)) body.reasoning_effort = 'high';
+    }
+    return;
+  }
+  if (pid === 'ark') {
+    // 火山方舟豆包 Seed 1.6 / 2.x：Chat API 用 thinking.type 控制，默认开启 → 关闭时必须显式 disabled
+    if (/^doubao-seed-(1[.-]6|2([.-]|$))/i.test(m)) {
+      body.thinking = { type: wantThinking ? 'enabled' : 'disabled' };
+    }
+    return;
+  }
+  if (pid === 'qwen') {
+    // 阿里云百炼 OpenAI 兼容：混合思考模型用 enable_thinking 控制
+    if (/^qwen/i.test(m)) body.enable_thinking = !!wantThinking;
+    return;
+  }
+  // deepseek：deepseek-chat 本身不思考，deepseek-reasoner 思考无法关闭；custom：未知接口不强行加非标准字段
+}
+const THINK_ERR_RE = /thinking|reasoning_effort|enable_thinking|unknown.*(field|param)|unsupported.*(param|field)|invalid.*(param|field)|unrecognized|extraneous|extra.*field|不支持.*(参数|字段)|未知.*(参数|字段)|参数.*(错误|不支持)/i;
+
 async function callOnce(ep, messages, opts = {}) {
-  const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled', priority = false } = opts;
+  const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = false, priority = false } = opts;
+  const wantThinking = thinking === true || thinking === 'enabled' || thinking === '1';
   const timeoutMs = Math.max(3000, Number(opts.timeoutMs) || config.llm.timeoutMs || 45000);
   await acquireSlot(30000, priority);
   try {
@@ -66,47 +122,54 @@ async function callOnce(ep, messages, opts = {}) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
-        if (jsonMode) body.response_format = { type: 'json_object' };
-        // 智谱 GLM-4.5 及以上默认开启深度思考：会先消耗大量 token 再输出（翻译/初筛只要快而稳），默认关闭；需要时可传 thinking:'enabled'
-        if (ep.providerId === 'zhipu' && /^glm-4\.(5|6|7)/i.test(ep.model) && !/v$/i.test(ep.model) && thinking) {
-          body.thinking = { type: thinking };
+        let skipEffort = false;
+        let stripThinking = false;
+        for (let paramTry = 0; ; paramTry++) {
+          const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
+          if (jsonMode) body.response_format = { type: 'json_object' };
+          if (!stripThinking) applyThinking(body, ep, wantThinking, skipEffort);
+          const base = ep.baseUrl.replace(/\/+$/, '');
+          const urls = [`${base}/chat/completions`];
+          // 自定义接口常见两种填法：https://host/v1 或 https://host；根地址先试原路径，返回 HTML/404 时自动兼容 /v1
+          if (ep.providerId === 'custom' && !/\/v\d+$/i.test(base)) urls.push(`${base}/v1/chat/completions`);
+          let resp;
+          let data = null;
+          for (let ui = 0; ui < urls.length; ui++) {
+            resp = await fetch(urls[ui], {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${ep.apiKey}`,
+              },
+              body: JSON.stringify(body),
+              signal: ctrl.signal,
+            });
+            data = await resp.json().catch(() => null);
+            if (ui < urls.length - 1 && (resp.status === 404 || resp.status === 405 || (resp.ok && !data))) continue;
+            break;
+          }
+          data = data || {};
+          if (!resp.ok) {
+            const msg = data?.error?.message || `HTTP ${resp.status}`;
+            // 个别模型/接口不接受思考字段：先去掉 reasoning_effort 重试，再去掉 thinking/enable_thinking 重试，并记住该模型
+            const hasThinkField = 'thinking' in body || 'enable_thinking' in body || 'reasoning_effort' in body;
+            if (resp.status >= 400 && resp.status < 500 && hasThinkField && paramTry < 2 && THINK_ERR_RE.test(String(msg))) {
+              if ('reasoning_effort' in body) { skipEffort = true; continue; }
+              if (!stripThinking) { stripThinking = true; noThinkingFields.add(`${ep.providerId}|${String(ep.model || '').toLowerCase()}`); continue; }
+            }
+            const err = new Error(msg);
+            err.status = resp.status;
+            err.auth = resp.status === 401 || resp.status === 403 || /令牌|token.*(expired|invalid)|invalid.*(api.?key|token)|unauthori[sz]ed|authentication/i.test(String(msg));
+            throw err;
+          }
+          const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
+          if (!content) {
+            const err = new Error('模型返回空内容');
+            err.empty = true;
+            throw err;
+          }
+          return content;
         }
-        const base = ep.baseUrl.replace(/\/+$/, '');
-        const urls = [`${base}/chat/completions`];
-        // 自定义接口常见两种填法：https://host/v1 或 https://host；根地址先试原路径，返回 HTML/404 时自动兼容 /v1
-        if (ep.providerId === 'custom' && !/\/v\d+$/i.test(base)) urls.push(`${base}/v1/chat/completions`);
-        let resp;
-        let data = null;
-        for (let ui = 0; ui < urls.length; ui++) {
-          resp = await fetch(urls[ui], {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${ep.apiKey}`,
-            },
-            body: JSON.stringify(body),
-            signal: ctrl.signal,
-          });
-          data = await resp.json().catch(() => null);
-          if (ui < urls.length - 1 && (resp.status === 404 || resp.status === 405 || (resp.ok && !data))) continue;
-          break;
-        }
-        data = data || {};
-        if (!resp.ok) {
-          const msg = data?.error?.message || `HTTP ${resp.status}`;
-          const err = new Error(msg);
-          err.status = resp.status;
-          err.auth = resp.status === 401 || resp.status === 403 || /令牌|token.*(expired|invalid)|invalid.*(api.?key|token)|unauthori[sz]ed|authentication/i.test(String(msg));
-          throw err;
-        }
-        const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
-        if (!content) {
-          const err = new Error('模型返回空内容');
-          err.empty = true;
-          throw err;
-        }
-        return content;
       } catch (e) {
         // 限流(429)/服务端 5xx 偶发失败：等 0.8 秒自动重试一次
         const retryable = e?.status === 429 || (e?.status >= 500 && e?.status < 600);
@@ -169,8 +232,8 @@ export async function chat(messages, opts = {}) {
     err.fatal = true;
     throw err;
   }
-  // 对话/建议严格走设置里选择的模型：失败时只重试该供应商的其它 Key，不静默切到别的模型（避免用户以为已切换却仍走旧模型）
-  const fb = purpose === 'chat' ? null : fallbackSpec();
+  // 主模型失败时按设置里选择的备用模型切换（未设置备用模型则只重试同供应商其它 Key）；翻译始终关闭深度思考
+  const fb = fallbackSpec(purpose);
   const attempts = buildAttempts(primary, fb);
   if (!attempts.length) {
     const err = new Error('模型服务认证失败，请检查设置中的 API Key');
@@ -178,7 +241,9 @@ export async function chat(messages, opts = {}) {
     throw err;
   }
   const isTranslate = purpose === 'translate';
-  const callOpts = isTranslate ? { timeoutMs: 16000, ...rest } : rest;
+  const callOpts = isTranslate
+    ? { timeoutMs: 16000, ...rest, thinking: false }
+    : { ...rest, thinking: thinkingEnabled() };
   let lastErr = null;
   let authFailed = false;
   for (let i = 0; i < attempts.length; i++) {
@@ -303,7 +368,7 @@ export async function translateToLang(text, langCode, opts = {}) {
   if (hit !== undefined) return hit;
   const out = await chat(
     [
-      { role: 'system', content: `你是 Orient Carry 的资深外贸业务翻译（箱包/皮具 OEM/ODM 出口），把销售消息翻译成 ${target}，用于 WhatsApp 商务沟通。
+      { role: 'system', content: `你是 ${companyNameForPrompt()} 的资深外贸业务翻译（箱包/皮具 OEM/ODM 出口），把销售消息翻译成 ${target}，用于 WhatsApp 商务沟通。
 要求：
 1. 准确传达原意、数字、价格、MOQ、数量、尺寸、材质、型号、交期、付款方式、贸易术语（FOB/CIF/DDP/DAP/EXW）、公司名、人名、链接、@提及、emoji，不增译、不漏译、不擅自添加承诺或营销话术。
 2. 使用 ${target} 中地道、礼貌、自然的商务 WhatsApp 语气；中文口语按母语习惯意译，不逐字硬译；篇幅与原文基本一致。

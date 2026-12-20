@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { compress } from 'hono/compress';
 import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
@@ -16,7 +17,7 @@ import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
-import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerKey } from './models.js';
+import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
@@ -42,6 +43,10 @@ app.onError((err, c) => {
   console.error('[http] 未捕获异常:', err?.message || err);
   return c.json({ error: '服务器内部错误，请稍后重试' }, 500);
 });
+// 开启 gzip/deflate 压缩（JSON 体积可缩小约 70~85%，显著加快列表/会话切换和轮询；SSE 自动跳过）
+app.use('*', compress({ threshold: 1024 }));
+// 兼容压缩后浏览器回传的弱 ETag（W/"..."）
+const normEtag = (v) => String(v || '').replace(/^W\//, '').trim();
 
 // 基础安全响应头 + 请求体大小限制（防止超大 JSON 打爆内存）
 app.use('*', async (c, next) => {
@@ -124,6 +129,12 @@ app.get('/api/bootstrap', (c) => {
       ai_max_followups: settings.ai_max_followups,
       llm_model_chat: settings.llm_model_chat,
       llm_model_translate: settings.llm_model_translate,
+      llm_model_chat_fallback: settings.llm_model_chat_fallback || '',
+      llm_model_translate_fallback: settings.llm_model_translate_fallback || '',
+      llm_thinking: settings.llm_thinking || '0',
+      wechat_id: settings.wechat_id || '',
+      agent_name: settings.agent_name || '高',
+      agent_name_en: settings.agent_name_en || 'Gao',
     },
     outToday: db.getOutCountToday(),
     maxOutPerDay: config.ai.maxOutPerDay,
@@ -183,7 +194,7 @@ app.get('/api/contacts', (c) => {
   const q = c.req.query('q') || '';
   const limit = Number(c.req.query('limit') || 500);
   const etag = `"${sha1(`${filter}|${q}|${limit}|${db.contactsVersion()}`)}"`;
-  if (c.req.header('if-none-match') === etag) {
+  if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
   }
   const payload = { contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats(), etag };
@@ -224,7 +235,7 @@ app.get('/api/contacts/:jid', (c) => {
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
   const etag = `"${sha1(db.threadVersion(jid))}"`;
-  if (c.req.header('if-none-match') === etag) {
+  if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
   }
   // 翻译策略：历史对话默认不自动翻译，气泡里点「立即翻译」按条翻译；新来的实时消息由 pipeline 自动翻译（受客户级自动翻译开关控制）
@@ -234,6 +245,7 @@ app.get('/api/contacts/:jid', (c) => {
     events: db.listEvents(jid, 80),
     starred: db.listStarred(jid),
     pinned: db.listPinned(jid),
+    docs: db.listDocsByCustomer(jid),
     etag,
   };
   return new Response(JSON.stringify(payload), {
@@ -638,19 +650,47 @@ app.post('/api/settings', async (c) => {
       return c.json({ error: `${label}未配置可用 API Key 或模型不存在：${spec || '(空)'}，设置未保存` }, 400);
     }
   }
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate'];
+  // 兜底备用模型：允许留空（=不启用备用），填写了则必须是当前可用模型
+  for (const [k, label] of [['llm_model_chat_fallback', '对话兜底备用模型'], ['llm_model_translate_fallback', '翻译兜底备用模型']]) {
+    if (body[k] === undefined) continue;
+    const spec = String(body[k] || '').trim();
+    if (spec && !canUseModel(spec)) {
+      db.setSetting('llm_keys', oldKeysRaw || '{}');
+      db.setSetting('llm_custom', oldCustomRaw || '{}');
+      return c.json({ error: `${label}不可用或模型不存在：${spec}，设置未保存` }, 400);
+    }
+  }
+  if (body.wechat_id !== undefined) {
+    const wx = String(body.wechat_id || '').trim();
+    if (wx.length > 64 || /\s/.test(wx)) {
+      db.setSetting('llm_keys', oldKeysRaw || '{}');
+      db.setSetting('llm_custom', oldCustomRaw || '{}');
+      return c.json({ error: '微信号格式不正确（不能包含空格，最长 64 个字符）' }, 400);
+    }
+  }
+  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
   for (const k of allow) {
-    if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
+    if (body[k] === undefined) continue;
+    let v = typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]);
+    if (k === 'llm_thinking') v = v === '1' ? '1' : '0';
+    if (k === 'wechat_id') v = String(body[k] || '').trim();
+    if (k === 'agent_name' || k === 'agent_name_en') v = String(body[k] || '').trim().slice(0, 30);
+    if (k === 'llm_model_chat_fallback' || k === 'llm_model_translate_fallback') v = String(body[k] || '').trim();
+    db.setSetting(k, v);
   }
   return c.json({ ok: true, settings: publicSettings() });
 });
 
 // ---------- 模型服务：目录 / 测试 ----------
 app.get('/api/llm/catalog', (c) => {
+  const s = db.allSettings();
   return c.json({
     providers: catalog(),
     chat: settingSpec('chat'),
     translate: settingSpec('translate'),
+    chat_fallback: fallbackSpec('chat')?.spec || '',
+    translate_fallback: fallbackSpec('translate')?.spec || '',
+    thinking: String(s.llm_thinking || '0') === '1',
   });
 });
 
@@ -664,11 +704,57 @@ app.post('/api/llm/test', async (c) => {
     const reply = await chatDirect(ep, [
       { role: 'system', content: '你是一个连通性测试助手。' },
       { role: 'user', content: '请只回复：OK' },
-    ], { temperature: 0, maxTokens: 512 });
+    ], { temperature: 0, maxTokens: 800, thinking: false });
     return c.json({ ok: true, ms: Date.now() - t0, provider: ep.providerName, model: ep.model, reply: String(reply).slice(0, 60) });
   } catch (e) {
     return c.json({ error: String(e.message || e).slice(0, 200), ms: Date.now() - t0, provider: ep.providerName, model: ep.model });
   }
+});
+
+// 自动获取任意供应商的模型列表（GET {base}/models，Bearer Key）；成功后缓存，设置页模型展示与下拉框立即使用新列表
+app.post('/api/llm/models', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const pid = String(body.providerId || '').trim();
+  const p = getProvider(pid);
+  if (!p) return c.json({ error: '未知的模型供应商' }, 400);
+  let base = pid === 'custom' ? String(body.baseUrl ?? getCustom().baseUrl ?? '').trim() : providerBase(p);
+  if (!/^https?:\/\//i.test(base)) return c.json({ error: '请先填写接口地址（以 http:// 或 https:// 开头）' }, 400);
+  base = base.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+  const key = String(body.key || '').trim() || providerKey(p);
+  if (!key) return c.json({ error: '请先填写并保存 API Key' }, 400);
+  const candidates = /\/v\d+$/i.test(base)
+    ? [`${base}/models`, `${base.replace(/\/v\d+$/i, '')}/models`]
+    : [`${base}/v1/models`, `${base}/models`];
+  const attempts = [];
+  for (const url of candidates) {
+    let resp;
+    try {
+      resp = await fetch(url, {
+        headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch (e) {
+      attempts.push(`${url}(${e.name === 'TimeoutError' ? '超时' : '网络错误'})`);
+      continue;
+    }
+    const text = await resp.text().catch(() => '');
+    if (!resp.ok) { attempts.push(`${url}(HTTP ${resp.status})`); continue; }
+    let j = null;
+    try { j = JSON.parse(text); } catch {}
+    if (!j) { attempts.push(`${url}(返回非 JSON，可能不是 OpenAI 兼容接口)`); continue; }
+    const arr = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : Array.isArray(j) ? j : [];
+    const ids = [...new Set(arr.map((x) => (typeof x === 'string' ? x : x?.id || x?.name || '')).map((s) => String(s).trim()).filter(Boolean))];
+    if (!ids.length) { attempts.push(`${url}(返回 ${resp.status} 但没有模型列表)`); continue; }
+    const sliced = ids.slice(0, 300);
+    if (pid !== 'custom') setProviderModels(pid, sliced, 'auto');
+    return c.json({
+      ok: true, providerId: pid, ids: sliced,
+      models: sliced.map((id) => ({ id, label: modelLabel(pid, id) })),
+      count: sliced.length, endpoint: url, baseUrl: url.replace(/\/models\/?$/i, ''), fetchedAt: Date.now(),
+    });
+  }
+  return c.json({ error: `未获取到模型列表，请检查接口地址或 Key（${attempts.join('；')}）` }, 400);
 });
 
 // 自动获取自定义 OpenAI 兼容接口的模型列表（GET {base}/v1/models 或 {base}/models，Bearer Key）

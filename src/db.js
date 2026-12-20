@@ -502,7 +502,8 @@ export function threadVersion(jid) {
       COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp FROM messages WHERE jid = ?`).get(jid);
     const e = db.prepare('SELECT COUNT(*) n, COALESCE(MAX(id),0) mid FROM customer_events WHERE jid = ?').get(jid);
     const s = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(length(COALESCE(text,''))),0) sl FROM messages WHERE jid = ? AND deleted = 0 AND (starred = 1 OR pinned = 1)`).get(jid);
-    return JSON.stringify([c || {}, m || {}, e || {}, s || {}]);
+    const d = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(updated_ts),0) mt, COALESCE(SUM(COALESCE(total,0)),0) t FROM docs WHERE customer_jid = ?`).get(jid);
+    return JSON.stringify([c || {}, m || {}, e || {}, s || {}, d || {}]);
   } catch { return String(Date.now()); }
 }
 
@@ -760,7 +761,12 @@ function nextDocNo(type) {
 }
 
 export function listDocs() {
-  return db.prepare('SELECT id, type, doc_no, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
+  return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
+}
+export function listDocsByCustomer(jid, limit = 50) {
+  try {
+    return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs WHERE customer_jid = ? ORDER BY updated_ts DESC LIMIT ?').all(String(jid || ''), limit);
+  } catch { return []; }
 }
 
 export function getDoc(id) {

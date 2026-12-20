@@ -5,7 +5,7 @@ import { downloadMediaMessage } from 'baileys';
 import { config } from './config.js';
 import * as db from './db.js';
 import { translateToZh, translateToLang, translateInbound } from './llm.js';
-import { aiRespond, setSendFn } from './screen.js';
+import { aiRespond, setSendFn, setMediaSendFn } from './screen.js';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -303,6 +303,30 @@ export async function saveContactToWa(jid, nameOverride, opts = {}) {
   const task = prev.catch(() => {}).then(run);
   contactSaveQueues.set(targetJid, task);
   try { return await task; } finally { if (contactSaveQueues.get(targetJid) === task) contactSaveQueues.delete(targetJid); }
+}
+
+const autoAddNewTimers = new Map();
+/** 新客户第一次来信：自动加入 WhatsApp 联系人（避免后续丢失客户）；去重+延迟，异步执行不阻塞消息处理 */
+export function autoAddNewContactToWa(jid, pushName) {
+  if (!jid || autoAddNewTimers.has(jid)) return;
+  const t = setTimeout(async () => {
+    autoAddNewTimers.delete(jid);
+    try {
+      if (!waReady()) return;
+      const c = db.getContact(jid);
+      if (!c || c.wa_saved) return;
+      const prefer = pushName && !db.isNumericName(pushName) ? pushName : ((c.name && !db.isNumericName(c.name)) ? c.name : '');
+      const r = await saveContactToWa(jid, prefer, { syncPhone: false });
+      if (r.ok) {
+        log(`[new] 新客户 ${jid} 已自动加入 WhatsApp 联系人 (${r.name})`);
+        try { db.addEvent(jid, 'contact', `新客户已自动添加到 WhatsApp 联系人：${r.name}`); } catch {}
+      } else {
+        console.warn(`[new] 新客户自动加入 WhatsApp 联系人失败 ${jid}: ${r.error || '-'}`);
+      }
+    } catch (e) { console.warn('[new] 自动加入 WhatsApp 联系人异常:', String(e?.message || e).slice(0, 120)); }
+  }, 1500);
+  if (typeof t.unref === 'function') t.unref();
+  autoAddNewTimers.set(jid, t);
 }
 
 /** 只查一次 WhatsApp 用户名（USync），快速补昵称，不请求历史同步 */
@@ -629,6 +653,41 @@ export async function sendPaced(jid, text) {
 }
 setSendFn(sendPaced);
 
+/** AI 自动发送产品图（按知识库匹配到的官网产品图）：下载图片→发送→落盘回显；不改变会话接管状态，不触发翻译 */
+export async function sendAiImage(jid, url, caption = '', meta = {}) {
+  if (!waReady()) throw new Error('WhatsApp 未连接');
+  if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('图片地址不合法');
+  if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
+  const resp = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0' } });
+  if (!resp.ok) throw new Error(`图片下载失败 HTTP ${resp.status}`);
+  const mime = String(resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!/^image\//.test(mime)) throw new Error(`不是图片类型：${mime || '未知'}`);
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (!buf.length || buf.length > 8 * 1024 * 1024) throw new Error('图片大小异常');
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'image/gif' ? 'gif' : 'jpg';
+  const now = Date.now();
+  const mid = `aiimg-${now}-${Math.random().toString(36).slice(2, 8)}`;
+  const storedName = `${mid}.${ext}`;
+  fs.mkdirSync(config.mediaDir, { recursive: true });
+  const fp = path.join(config.mediaDir, storedName);
+  fs.writeFileSync(fp, buf);
+  const cap = String(caption || '').trim().slice(0, 1024);
+  let sent;
+  try {
+    sent = await sockRef.sendMessage(jid, { image: buf, mimetype: mime, caption: cap });
+  } catch (e) { try { fs.unlinkSync(fp); } catch {} throw e; }
+  const sentId = sent?.key?.id || mid;
+  if (sent?.key?.id) sentIds.add(sent.key.id);
+  db.bumpOutCount();
+  db.addMessage({
+    id: sentId, jid, dir: 'out', sender: 'ai', type: 'image', text: cap, translated: '', media: storedName,
+    ts: now, wa_ts: now, meta: JSON.stringify({ ...(meta || {}), ai: 1, productImage: 1 }),
+  });
+  db.bumpLastTs(jid, now);
+  return { ok: true, id: sentId, media: storedName };
+}
+setMediaSendFn(sendAiImage);
+
 /** 人工即时发送：不等待模拟打字延迟（翻译完立刻发），保证你网页发消息给客户是秒发 */
 export async function sendNow(jid, text, opts = {}) {
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
@@ -728,7 +787,10 @@ async function handleOne(sock, m) {
     db.updateContact(jid, { status: 'ai', bot_turns: 0 });
     log(`[reopen] 已关闭客户再次来信，重新启用 AI: ${jid}`);
   }
-  if (isNew) log(`[new] 新客户 ${jid} (${pushName || '-'})，已自动添加到联系人`);
+  if (isNew) {
+    log(`[new] 新客户 ${jid} (${pushName || '-'})，已自动添加到联系人`);
+    autoAddNewContactToWa(jid, pushName);
+  }
 
   // 先把客户原话翻成中文（气泡即时可见），不等待 AI；AI 回复走 6.5 秒防抖，客户连发多条只回一轮，更像真人
   enqueue(jid, async () => {

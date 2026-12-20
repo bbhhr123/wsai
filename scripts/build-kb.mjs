@@ -1,14 +1,15 @@
-// 从外贸站产品数据构建轻量知识库 data/kb/kb.json
-// 用法：node scripts/build-kb.mjs [products.json] [faqs.json]
+// 从官网当前产品数据构建轻量知识库 data/kb/kb.json（供 wsai 本地 RAG 检索：分类链接 / 产品链接 / 产品图 / FAQ）
+// 用法：node scripts/build-kb.mjs [products.json] [faqs.json] [settings.json]
+// 默认读取官网小应用数据 H:/外贸站/app/data/products.json（1479 款 live 产品，带 slug/封面图）；不含任何价格字段
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const SRC_PRODUCTS = process.argv[2] || 'H:/外贸站/data/products.json';
-const SRC_FAQ = process.argv[3] || 'H:/外贸站/data/oc_faqs_export_20261216.json';
-const SRC_SETTINGS = process.argv[4] || 'H:/外贸站/data/settings.json';
+const SRC_PRODUCTS = process.argv[2] || process.env.KB_SRC_PRODUCTS || 'H:/外贸站/app/data/products.json';
+const SRC_FAQ = process.argv[3] || process.env.KB_SRC_FAQ || 'H:/外贸站/data/oc_faqs_export_20261216.json';
+const SRC_SETTINGS = process.argv[4] || process.env.KB_SRC_SETTINGS || 'H:/外贸站/data/settings.json';
 const OUT = path.join(ROOT, 'data', 'kb', 'kb.json');
 
 // 对外话术地址只写 China，不出现省份/城市/产业带地名
@@ -30,47 +31,82 @@ function sanitize(s) {
   return t.replace(/\s{2,}/g, ' ').trim();
 }
 
-const products = JSON.parse(fs.readFileSync(SRC_PRODUCTS, 'utf8'));
+const CAT_LABELS = {
+  backpacks: 'Backpacks', 'womens-bags': 'Womens Bags', crossbody: 'Crossbody Bags', totes: 'Tote Bags',
+  clutches: 'Clutches', travel: 'Travel Bags', chest: 'Chest Bags', mens: 'Mens Bags', laptop: 'Laptop Bags',
+  school: 'School Bags', kids: 'Kids Bags', mummy: 'Mummy Bags', 'other-bags': 'Other Bags',
+};
+const catLabel = (slug, fallback) => fallback || CAT_LABELS[slug] || String(slug || 'Other').replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+const rawProducts = JSON.parse(fs.readFileSync(SRC_PRODUCTS, 'utf8'));
+const products = (Array.isArray(rawProducts) ? rawProducts : []).filter((p) => p && (!p.status || p.status === 'live' || p.status === 'published'));
 const faqs = fs.existsSync(SRC_FAQ) ? JSON.parse(fs.readFileSync(SRC_FAQ, 'utf8')) : [];
 const siteSettings = fs.existsSync(SRC_SETTINGS) ? JSON.parse(fs.readFileSync(SRC_SETTINGS, 'utf8')) : {};
 
 const cats = new Map();
 for (const p of products) {
-  const c = p.category || 'Other';
-  if (!cats.has(c)) cats.set(c, { name: c, count: 0, colors: new Map(), sizes: new Set(), titles: [] });
-  const g = cats.get(c);
+  const slug = String(p.category || p.cat || (Array.isArray(p.cats) && p.cats[0] && p.cats[0].slug) || 'other-bags').trim().toLowerCase();
+  if (!cats.has(slug)) cats.set(slug, { slug, name: '', count: 0, colors: new Map(), sizes: new Set(), items: [] });
+  const g = cats.get(slug);
+  if (!g.name) g.name = catLabel(slug, p.categoryLabel || (Array.isArray(p.cats) && p.cats[0] && p.cats[0].name) || '');
   g.count++;
-  for (const col of p.colors || []) g.colors.set(col, (g.colors.get(col) || 0) + 1);
-  for (const sz of p.sizes || []) g.sizes.add(sz);
+  for (const col of Array.isArray(p.colors) ? p.colors : []) g.colors.set(col, (g.colors.get(col) || 0) + 1);
+  for (const sz of Array.isArray(p.sizes) ? p.sizes : []) g.sizes.add(sz);
+  const img = String(p.cover || (Array.isArray(p.images) && p.images[0]) || p.img || '').trim();
   const title = sanitize(String(p.title || '').replace(/\s*[–-]\s*[A-Za-z0-9-]+\s*$/, '')).trim();
-  g.titles.push({ sku: String(p.sku || p.id || ''), t: title });
+  if (!title) continue;
+  const summary = sanitize(String(p.summary || p.desc || p.seoDesc || '').replace(/<[^>]+>/g, ' ')).slice(0, 220);
+  const materials = (Array.isArray(p.materials) ? p.materials : []).map((x) => String(x || '').trim().toLowerCase()).filter(Boolean).slice(0, 8);
+  const sizes = (Array.isArray(p.sizes) ? p.sizes : []).map((x) => String(x || '').trim()).filter(Boolean).slice(0, 10);
+  const moq = String(p.moq ?? '').trim().slice(0, 40);
+  const extraImgs = [...new Set([
+    ...(Array.isArray(p.detailImages) ? p.detailImages : []),
+    ...(Array.isArray(p.images) ? p.images : []),
+  ].map((u) => String(u || '').trim()).filter((u) => /^https?:\/\//i.test(u) && u !== img))].slice(0, 2);
+  g.items.push({
+    sku: String(p.sku || p.id || ''),
+    t: title.slice(0, 140),
+    slug: String(p.slug || '').trim(),
+    img,
+    ...(extraImgs.length ? { gallery: extraImgs } : {}),
+    colors: (Array.isArray(p.colors) ? p.colors : []).slice(0, 16),
+    ...(materials.length ? { materials } : {}),
+    ...(sizes.length ? { sizes } : {}),
+    ...(moq ? { moq } : {}),
+    ...(summary ? { summary } : {}),
+  });
 }
 
 const categories = [...cats.values()]
   .sort((a, b) => b.count - a.count)
   .map((g) => ({
+    slug: g.slug,
     name: g.name,
     count: g.count,
     topColors: [...g.colors.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map((e) => e[0]),
     sizes: [...g.sizes].slice(0, 10),
-    samples: g.titles.slice(0, 6),
-    titles: g.titles,
+    samples: g.items.filter((x) => x.img).slice(0, 6),
+    products: g.items,
   }));
 
-const cleanFaq = faqs
+const cleanFaq = (Array.isArray(faqs) ? faqs : [])
   .map((f) => ({ q: sanitize(f.q), a: sanitize(f.a) }))
   .filter((f) => f.q && f.a && !/baigou|hebei|gaobeidian/i.test(f.q + f.a))
-  .slice(0, 80);
+  .slice(0, 300);
 
+const domain = siteSettings.domain || 'orientcarry.com';
 const kb = {
   builtAt: new Date().toISOString(),
   total: products.length,
-  source: 'orientcarry.com product catalog',
+  source: `${domain} product catalog`,
   categories,
   faq: cleanFaq,
   siteInfo: {
     brand: siteSettings.brand || 'Orient Carry',
-    domain: siteSettings.domain || 'orientcarry.com',
+    domain,
+    baseUrl: `https://${domain}`,
+    langs: ['en', 'es', 'fr', 'ar', 'ru'],
+    paths: { catalog: '/{lang}/products', categories: '/{lang}/categories', custom: '/{lang}/custom', quote: '/{lang}/quote', howItWorks: '/{lang}/how-it-works', faq: '/{lang}/faq', shipping: '/{lang}/shipping', contact: '/{lang}/contact', category: '/{lang}/c/{slug}', product: '/{lang}/p/{slug}' },
     hours: siteSettings.hours || '',
     intro: sanitize(siteSettings.intro || ''),
   },
@@ -79,4 +115,4 @@ const kb = {
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 fs.writeFileSync(OUT, JSON.stringify(kb));
 console.log(`kb.json 写入完成：${products.length} 款产品，${categories.length} 个品类，${cleanFaq.length} 条 FAQ，${(fs.statSync(OUT).size / 1024).toFixed(1)} KB`);
-for (const c of categories) console.log(' -', c.name, c.count);
+for (const c of categories) console.log(' -', c.slug, c.name, c.count, 'withImg', c.samples.length);

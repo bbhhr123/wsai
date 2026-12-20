@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=19">
+  <link rel="stylesheet" href="/style.css?v=21">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -303,6 +303,12 @@
         </div>
         <label>公司简介（英文一句）<input id="setIntro" type="text"></label>
         <div class="grid2">
+          <label>业务员姓名（AI 对外身份，中文）<input id="setAgentName" type="text" maxlength="30" placeholder="高"></label>
+          <label>英文称呼（客户看到的英文名）<input id="setAgentNameEn" type="text" maxlength="30" placeholder="Gao"></label>
+        </div>
+        <label>微信号（客户索要微信时 AI 自动发给客户）<input id="setWechat" type="text" maxlength="64" placeholder="填写你的微信号，例如 orientcarry88；留空则 AI 不主动提供微信"></label>
+        <p class="muted" style="font-size:12px;margin:-2px 0 0">换人或转卖时：在这里修改业务员姓名、公司资料、微信号、官网、API Key 和模型即可，AI 身份和话术会自动跟随新资料。</p>
+        <div class="grid2">
           <label>起订量说明<input id="setMoqNote" type="text"></label>
           <label>付款方式<input id="setPayment" type="text"></label>
         </div>
@@ -322,11 +328,20 @@
         <div class="llm-box">
           <div class="llm-title">AI 模型服务</div>
           <div class="grid2">
-            <label>对话/成交模型<select id="setModelChat"></select></label>
-            <label>翻译模型<select id="setModelTrans"></select></label>
+            <label>对话/成交模型（主）<select id="setModelChat"></select></label>
+            <label>对话/成交兜底备用模型<select id="setModelChatFb"></select></label>
+            <label>翻译模型（主）<select id="setModelTrans"></select></label>
+            <label>翻译兜底备用模型<select id="setModelTransFb"></select></label>
+          </div>
+          <div class="grid2">
+            <label>深度思考（AI 对话与建议）<select id="setThinking">
+              <option value="0">关闭（默认 · 更快更省 token）</option>
+              <option value="1">开启（更慢 · 消耗更多 token）</option>
+            </select></label>
+            <div class="llm-thinking-note muted">翻译始终关闭深度思考；GLM-5.4 / GLM-5.3-Flash 等强制思考型号会自动用 enabled + reasoning_effort=low，其余可开关模型关闭时会显式传关闭字段。</div>
           </div>
           <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
-          <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。填好 Key 点“保存设置”后，对应模型会出现在上面的下拉框里。</p>
+          <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。点供应商的「测试」会先自动获取该品牌全部模型（并刷新下拉框），再实测对话连通性。主模型失败时自动切到上面选择的兜底备用模型（未选则不切换）。</p>
         </div>
         <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="3"></textarea></label>
         <div class="modal-foot">
@@ -338,6 +353,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=19"></script>
+  <script src="/app.js?v=21"></script>
 </body>
 </html>

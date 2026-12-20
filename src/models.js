@@ -11,7 +11,14 @@ export const PROVIDERS = [
     envKey: 'LLM_API_KEY',
     keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
     models: [
-      { id: 'glm-4.7', label: 'GLM-4.7（最新旗舰）' },
+      { id: 'glm-5.4', label: 'GLM-5.4（旗舰·效果最好·强制思考）' },
+      { id: 'glm-5-turbo', label: 'GLM-5-Turbo（快·推荐）' },
+      { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash（低价·强制思考）' },
+      { id: 'glm-5.3', label: 'GLM-5.3（旗舰·强制思考）' },
+      { id: 'glm-5.2', label: 'GLM-5.2' },
+      { id: 'glm-5.1', label: 'GLM-5.1' },
+      { id: 'glm-5', label: 'GLM-5' },
+      { id: 'glm-4.7', label: 'GLM-4.7（旗舰·强制思考）' },
       { id: 'glm-4.6', label: 'GLM-4.6（旗舰）' },
       { id: 'glm-4.5', label: 'GLM-4.5（均衡·推荐）' },
       { id: 'glm-4.5-air', label: 'GLM-4.5-Air（轻量·快）' },
@@ -151,10 +158,89 @@ export function providerBase(p) {
   return p.baseUrl;
 }
 
+// 常见模型的中文标注（自动获取到的模型 ID 命中就显示标注，未命中直接显示 ID）
+const MODEL_LABELS = {
+  zhipu: {
+    'glm-5.4': 'GLM-5.4（旗舰·效果最好·强制思考）',
+    'glm-5-turbo': 'GLM-5-Turbo（快·推荐）',
+    'glm-5.3-flash': 'GLM-5.3-Flash（低价·强制思考）',
+    'glm-5.3-flashx': 'GLM-5.3-FlashX（强制思考）',
+    'glm-5.3': 'GLM-5.3（旗舰·强制思考）',
+    'glm-5.2': 'GLM-5.2',
+    'glm-5.1': 'GLM-5.1',
+    'glm-5': 'GLM-5',
+    'glm-4.7': 'GLM-4.7（旗舰·强制思考）',
+    'glm-4.6': 'GLM-4.6（旗舰）',
+    'glm-4.5': 'GLM-4.5（均衡·推荐）',
+    'glm-4.5-air': 'GLM-4.5-Air（轻量·快）',
+    'glm-4.5-flash': 'GLM-4.5-Flash（快速·省钱）',
+    'glm-4.5-x': 'GLM-4.5-X（高性能）',
+    'glm-4-plus': 'GLM-4-Plus',
+    'glm-4-flash': 'GLM-4-Flash（免费）',
+    'glm-4-flash-250414': 'GLM-4-Flash-250414（免费兜底）',
+  },
+  ark: {
+    'doubao-seed-2-2-turbo-261215': 'Doubao-Seed-2.2-turbo（最新）',
+    'doubao-seed-2-1-pro-260628': 'Doubao-Seed-2.1-pro（旗舰）',
+    'doubao-seed-2-1-turbo-260628': 'Doubao-Seed-2.1-turbo',
+    'doubao-seed-2-1-lite-260915': 'Doubao-Seed-2.1-lite（推荐·均衡）',
+    'doubao-seed-2-0-lite-260428': 'Doubao-Seed-2.0-lite',
+    'doubao-seed-2-0-mini-260428': 'Doubao-Seed-2.0-mini（LTS·性价比）',
+  },
+  deepseek: {
+    'deepseek-chat': 'DeepSeek-Chat（通用对话）',
+    'deepseek-reasoner': 'DeepSeek-Reasoner（推理）',
+  },
+  qwen: {
+    'qwen-plus': 'Qwen-Plus（均衡）',
+    'qwen-max': 'Qwen-Max（旗舰）',
+    'qwen-turbo': 'Qwen-Turbo（快）',
+    'qwen-flash': 'Qwen-Flash（最省）',
+  },
+};
+
+export function modelLabel(pid, id) {
+  return MODEL_LABELS[pid]?.[id] || id;
+}
+
+export function getModelsCache() {
+  return parseJsonSetting('llm_models_cache', {});
+}
+
+/** 保存某供应商自动获取到的模型列表（只存 ID，体积小） */
+export function setProviderModels(pid, ids, source = 'auto') {
+  try {
+    const clean = [];
+    const seen = new Set();
+    for (const x of Array.isArray(ids) ? ids : []) {
+      const s = String(x || '').trim();
+      if (!s || s.length > 120 || seen.has(s)) continue;
+      seen.add(s); clean.push(s);
+      if (clean.length >= 300) break;
+    }
+    if (!clean.length || !getProvider(pid)) return false;
+    const cache = getModelsCache();
+    cache[pid] = { ids: clean, at: Date.now(), source };
+    // 只保留已知供应商，防脏数据堆积
+    for (const k of Object.keys(cache)) if (!getProvider(k)) delete cache[k];
+    db.setSetting('llm_models_cache', JSON.stringify(cache));
+    return true;
+  } catch { return false; }
+}
+
+/** 深度思考总开关（默认关闭；只影响 AI 对话/建议，翻译始终关闭） */
+export function thinkingEnabled() {
+  return String(db.getSetting('llm_thinking') || '0') === '1';
+}
+
 export function providerModels(p) {
   if (!p) return [];
   if (p.id === 'custom') {
     return getCustom().models.map((id) => ({ id, label: id }));
+  }
+  const c = getModelsCache()[p.id];
+  if (c && Array.isArray(c.ids) && c.ids.length) {
+    return c.ids.map((id) => ({ id, label: modelLabel(p.id, id) }));
   }
   return p.models;
 }
@@ -167,12 +253,14 @@ function mask(k) {
 /** 给前端用的目录（绝不含明文 Key） */
 export function catalog() {
   const keys = getKeys();
+  const mcache = getModelsCache();
   return PROVIDERS.map((p) => {
     const key = providerKey(p);
     const custom = p.id === 'custom' ? getCustom() : null;
     const dbRaw = keys[p.id];
     const dbInvalid = !!dbRaw && !isSaneKey(p.id, dbRaw);
     const envManaged = !dbRaw || dbInvalid;
+    const cacheEntry = p.id !== 'custom' ? mcache[p.id] : null;
     return {
       id: p.id,
       name: p.name,
@@ -183,6 +271,8 @@ export function catalog() {
       keyWarning: dbInvalid ? '已忽略自定义 Key（格式异常或误填了后台密码），当前使用服务器 .env 中的 Key' : '',
       keyUrl: p.keyUrl || '',
       models: providerModels(p),
+      modelsSource: cacheEntry?.source === 'auto' ? 'auto' : 'builtin',
+      modelsFetchedAt: cacheEntry?.at || 0,
       custom: custom ? { baseUrl: custom.baseUrl, models: custom.models.join(', ') } : undefined,
     };
   });
@@ -216,11 +306,19 @@ export function resolveSpec(spec) {
   return { spec: `${pid}|${model}`, providerId: pid, providerName: p.name, model, baseUrl, apiKey: keys[0], apiKeys: keys };
 }
 
-/** 主模型失败时的兜底：智谱备用模型（Key/地址与智谱供应商一致，后台填的 Key 也能兜底） */
-export function fallbackSpec() {
-  const fb = config.llm.fallbackModel;
-  const p = getProvider('zhipu');
-  const keys = keyCandidates(p);
-  if (!fb || !keys.length) return null;
-  return { spec: `zhipu|${fb}`, providerId: 'zhipu', providerName: p.name, model: fb, baseUrl: config.llm.baseUrl || p.baseUrl, apiKey: keys[0], apiKeys: keys };
+/** 主模型失败时的兜底：优先用后台设置里选择的备用模型；未设置过则沿用 .env 的翻译兜底（仅翻译） */
+export function fallbackSpec(purpose = 'translate') {
+  const key = purpose === 'chat' ? 'llm_model_chat_fallback' : 'llm_model_translate_fallback';
+  const raw = db.getSetting(key);
+  let spec = '';
+  if (raw !== undefined && raw !== null) {
+    spec = String(raw).trim();
+  } else if (purpose !== 'chat' && config.llm.fallbackModel) {
+    const k = keyCandidates(getProvider('zhipu'));
+    if (k.length) spec = `zhipu|${config.llm.fallbackModel}`;
+  }
+  if (!spec) return null;
+  const r = resolveSpec(spec);
+  if (!r) return null;
+  return r;
 }
