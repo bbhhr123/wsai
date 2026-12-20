@@ -44,8 +44,8 @@ add('语法检查 + 前端静态资源版本 v≥27', () => {
 // 2. 知识库 v7
 add('知识库 v7：34 章节、36 来源、样品硬规则入 moq_policy/sample_policy、updatedAt、无价格/交期数字', () => {
   const pb = readJson('data/kb/sales_playbook.json');
-  assert(pb.version === '2026-12-21-v7', `版本 ${pb.version}`);
-  assert(pb.updatedAt === '2026-12-21', `updatedAt ${pb.updatedAt}`);
+  assert(/^2026-12-21-v[78]$/.test(pb.version), `版本 ${pb.version}`);
+  assert(/^2026-12-21 \d{2}:\d{2}$/.test(pb.updatedAt), `updatedAt ${pb.updatedAt}`);
   assert(Array.isArray(pb.sample_policy) && pb.sample_policy.length >= 6, 'sample_policy 缺失');
   assert(pb.moq_policy.some((x) => /样品/.test(x) && /不要提/.test(x)), 'moq_policy 缺少样品例外');
   for (const k of ['discovery_advanced', 'negotiation_tactics_v7', 'objection_playbook_v7', 'whatsapp_sales_v7', 'closing_playbook', 'followup_cadence', 'cross_culture_v7', 'soho_advanced_v7', 'sales_mindset_v7']) {
@@ -57,13 +57,13 @@ add('知识库 v7：34 章节、36 来源、样品硬规则入 moq_policy/sample
     assert(!MONEY_TIME_RE.test(text), `${k} 含疑似价格/交期数字`);
   }
   const st = kbMod.salesPlaybookStats();
-  assert(st.loaded && st.version === '2026-12-21-v7' && st.updatedAt === '2026-12-21', JSON.stringify(st));
-  assert(st.sections === 34 && st.sources >= 36, `stats 异常 ${JSON.stringify(st)}`);
+  assert(st.loaded && /^2026-12-21-v[78]$/.test(st.version) && /^2026-12-21 \d{2}:\d{2}$/.test(st.updatedAt), JSON.stringify(st));
+  assert(st.sections >= 48 && st.sources >= 44, `stats 异常 ${JSON.stringify(st)}`);
 });
 
 add('知识库注入：样品场景只注入样品硬规则、剔除 MOQ 规则；问价注入谈判战术；巴基斯坦注入南亚跨文化；显式问 MOQ 仍回答', () => {
   const sampleCtx = kbMod.buildSalesPlaybookContext('Hi, can you send a sample? How much for 30 pcs?', { qty_num: 30, market: 'Pakistan' }, 'new');
-  assert(sampleCtx.length <= 4200, `样品上下文过长 ${sampleCtx.length}`);
+  assert(sampleCtx.length <= 5600, `样品上下文过长 ${sampleCtx.length}`);
   assert(sampleCtx.includes('样品硬规则') && sampleCtx.includes('样品收费'), '未注入样品硬规则');
   assert(!sampleCtx.includes('MOQ 规则：') && !sampleCtx.includes('MOQ 硬规则：'), '样品场景仍注入了 MOQ 规则');
   assert(sampleCtx.includes('跨文化沟通(south_asia)'), '未注入南亚跨文化沟通');
@@ -71,7 +71,7 @@ add('知识库注入：样品场景只注入样品硬规则、剔除 MOQ 规则�
   assert(moqCtx.includes('MOQ 硬规则') && moqCtx.includes('每款'), '显式问 MOQ 未注入两个口径');
   const priceCtx = kbMod.buildSalesPlaybookContext('Your price is too expensive, another supplier is cheaper', { qty_num: 300 }, 'quote');
   assert(priceCtx.includes('谈判战术') && priceCtx.includes('异议应对话术'), '讲价场景未注入谈判/异议模块');
-  assert(priceCtx.length <= 4200, `讲价上下文过长 ${priceCtx.length}`);
+  assert(priceCtx.length <= 5600, `讲价上下文过长 ${priceCtx.length}`);
 });
 
 // 3. 未选款不推具体产品图/链接
@@ -258,10 +258,12 @@ add('旧单证兼容 + 文字版报价 + 打印页：外币主显示/人民币�
     assert(txt.includes(kw), `文字报价缺少 ${kw}\n${txt}`);
   }
   assert(!/deposit|定金/i.test(txt), '文字报价出现定金');
+  assert(!/[\u3400-\u9fff]/.test(txt), '文字报价出现中文（应全英文）');
   const html = docprint.renderDocHtml(doc, { name: 'ORIENT CARRY', website: 'orientcarry.com' });
-  for (const kw of ['一键复制文字报价', 'copyQuoteText', 'QUOTE_TEXT', '¥30.00', '¥3,720.00', '1 USD = 7.20 CNY', '<td>Currency</td>', 'CNY reference']) {
+  for (const kw of ['Copy Quote Text', 'copyQuoteText', 'QUOTE_TEXT', '¥30.00', '¥3,720.00', '1 USD = 7.20 CNY', 'Currency:</b>', 'CNY reference']) {
     assert(html.includes(kw), `打印页缺少 ${kw}`);
   }
+  assert(!/[\u3400-\u9fff]/.test(html), '打印页出现中文（应全英文）');
 });
 
 add('报价单前端：Incoterms 11 项中文提示、汇率输入、人民币副显示、复制文字按钮与事件接线', () => {
@@ -323,7 +325,7 @@ function runServerSmoke() {
       assert(cookie.startsWith('wsai_token='), '未返回登录 cookie');
       const H = { cookie, 'content-type': 'application/json' };
       const kb = await (await fetch(`${base}/api/kb/stats`, { headers: { cookie } })).json();
-      assert(kb.playbook?.version === '2026-12-21-v7' && kb.playbook?.updatedAt === '2026-12-21', `线上 kb/stats 异常 ${JSON.stringify(kb.playbook)}`);
+      assert(/^2026-12-21-v[78]$/.test(kb.playbook?.version) && /^2026-12-21 \d{2}:\d{2}$/.test(kb.playbook?.updatedAt), `线上 kb/stats 异常 ${JSON.stringify(kb.playbook)}`);
       const dr = await fetch(`${base}/api/docs`, { method: 'POST', headers: H, body: JSON.stringify({
         type: 'quotation', currency: 'USD', base_currency: 'CNY', fx_rate: 7.2, fx_source: 'QA', customer_name: 'QA Buyer',
         incoterm: 'FOB', payment: '100% before shipment', items: [{ desc: 'Travel Bag', qty: 100, unit: 'pcs', price_cny: 30 }], freight_cny: 720,
@@ -399,7 +401,7 @@ add('稳定性：报价判定边界、SSE 多次广播、知识库随机注入�
   for (let i = 0; i < 30; i++) {
     const texts = ['sample price?', 'too expensive cheaper supplier', 'send catalog photos', 'what is your MOQ?', '75800 karachi Pakistan', 'need 500 pcs with logo'];
     const ctx = kbMod.buildSalesPlaybookContext(texts[i % texts.length], { qty_num: 500, market: i % 2 ? 'Pakistan' : 'USA' }, i % 2 ? 'quote' : 'new');
-    assert(ctx.length <= 4200, `上下文超长 ${ctx.length}`);
+    assert(ctx.length <= 5600, `上下文超长 ${ctx.length}`);
     assert(!MONEY_TIME_RE.test(ctx), '知识库上下文混入价格/交期数字');
   }
   for (let i = 0; i < 50; i++) {

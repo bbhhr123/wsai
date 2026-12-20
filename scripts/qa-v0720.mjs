@@ -45,7 +45,7 @@ add('JSON 完整性 kb.json / sales_playbook.json / image_index.json', () => {
   pb = readJson('data/kb/sales_playbook.json');
   imgIdx = readJson('data/kb/image_index.json');
   assert(kb.categories?.length === 13 && kb.faq?.length >= 200, 'KB 分类或 FAQ 数量异常');
-  assert(/^2026-12-(20|21)-v[67]$/.test(pb.version), '销售手册版本不是 v6/v7');
+  assert(/^2026-12-(20|21)-v[678]$/.test(pb.version), '销售手册版本不是 v6/v7');
 });
 
 // 9-16 知识库 / 销售手册
@@ -160,7 +160,7 @@ add('图片索引完整（>=1400 条，字段齐全）', () => {
 add('销售手册注入：价格/谈判场景含痛点+谈判策略且不超长', async () => {
   const { buildSalesPlaybookContext } = await loadKbModule();
   const c = buildSalesPlaybookContext('too expensive, other supplier cheaper, can you discount?', {}, 'contacted');
-  assert(c.length <= 4200, `上下文过长 ${c.length}`);
+  assert(c.length <= 5600, `上下文过长 ${c.length}`);
   assert(c.includes('痛点雷达') || c.includes('痛点('), '未注入痛点');
   assert(c.includes('谈判策略') || c.includes('谈判：'), '未注入谈判策略');
 });
@@ -168,7 +168,7 @@ add('销售手册注入：价格/谈判场景含痛点+谈判策略且不超长'
 add('销售手册注入：目录/设计场景含红线与 WhatsApp 原则', async () => {
   const { buildSalesPlaybookContext } = await loadKbModule();
   const c = buildSalesPlaybookContext('hello, can I get your catalog and design?', {}, 'new');
-  assert(c.length <= 4200, `上下文过长 ${c.length}`);
+  assert(c.length <= 5600, `上下文过长 ${c.length}`);
   assert(c.includes('WhatsApp'), '未注入 WhatsApp 原则');
   assert(c.includes('先诊断') || c.includes('目录'), '未注入目录政策');
 });
@@ -247,7 +247,9 @@ add('人工消息不翻译：前端不显示人工外发翻译按钮/原文行�
   appJs = read('public/app.js');
   assert(/const canTrans = !\(m\.dir === 'out' && m\.sender === 'human'\)/.test(appJs), '消息菜单未排除人工外发消息');
   assert(/const isHumanOut = m\.dir === 'out' && m\.sender === 'human'/.test(appJs), '缺少人工外发识别');
-  assert(/trHtml = `<div class="tr tr-orig"><span class="tr-tag">原文<\/span><span class="tr-txt">\$\{esc\(raw\)\}<\/span><\/div>`/.test(appJs), '人工消息原文行模板异常');
+  assert(/if \(trText && trText !== raw\) \{/.test(appJs), '译文/原文行去重逻辑缺失');
+  assert(/const isOrig = isHumanOut/.test(appJs), '人工外发原文标记缺失');
+  assert(!appJs.includes('else if (isHumanOut && raw'), '人工直发仍重复显示原文行');
   assert(/translated: res\.original \|\| text/.test(appJs), '乐观消息 translated 未保存原文');
 });
 

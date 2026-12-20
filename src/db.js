@@ -1,7 +1,7 @@
 // SQLite 存储层（独立库文件 data/wsai.db，不与其他项目共用）
 import Database from 'better-sqlite3';
 import { config, ensureDirs } from './config.js';
-import { geoFromPhone, regionName } from './geo.js';
+import { geoFromPhone, regionName, countryToEnglish } from './geo.js';
 
 ensureDirs();
 
@@ -477,6 +477,13 @@ export function mergeContactJid(fromJid, toJid) {
           auto_translate: b.auto_translate === 0 || a.auto_translate === 0 ? 0 : 1,
           stage: (b.stage && b.stage !== 'new') ? b.stage : (a.stage || b.stage || 'new'),
           deal_value: Math.max(Number(b.deal_value) || 0, Number(a.deal_value) || 0),
+          note_manual: b.note_manual || a.note_manual || '',
+          ai_followups: Math.max(Number(b.ai_followups) || 0, Number(a.ai_followups) || 0),
+          ai_last_followup_at: Math.max(Number(b.ai_last_followup_at) || 0, Number(a.ai_last_followup_at) || 0),
+          ai_next_followup_at: (() => {
+            const x = Number(b.ai_next_followup_at) || 0, y = Number(a.ai_next_followup_at) || 0;
+            if (!x) return y; if (!y) return x; return Math.min(x, y);
+          })(),
         };
         const cols = Object.keys(merged);
         db.prepare(`UPDATE contacts SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE jid = ?`).run(...cols.map((k) => merged[k]), toJid);
@@ -756,14 +763,22 @@ export function deleteQuickReply(id) {
   return db.prepare('DELETE FROM quick_replies WHERE id = ?').run(Number(id) || 0).changes > 0;
 }
 
-/** AI 自动跟进调度：找出「AI 接管且轮到跟进」的客户 */
-export function listAiFollowupCandidates(now = Date.now(), limit = 30) {
+/** AI 自动跟进调度：只取「AI 托管 + 未达最大次数 + 已到点/首次可跟进 + 最后消息已静默足够久」的客户，避免非到期客户挤占 LIMIT 导致到期客户饿死 */
+export function listAiFollowupCandidates(now = Date.now(), limit = 30, maxFollowups = 3, minIdleMs = 45 * 60000) {
   try {
+    const cutoff = now - Math.max(0, Number(minIdleMs) || 0);
     return db.prepare(
       `SELECT jid, ai_followups, ai_next_followup_at, last_ts FROM contacts
-       WHERE status = 'ai' AND ai_followups >= 0
-       ORDER BY last_ts DESC LIMIT ?`
-    ).all(limit);
+       WHERE status = 'ai'
+         AND COALESCE(ai_followups, 0) < ?
+         AND COALESCE(last_ts, 0) > 0 AND last_ts <= ?
+         AND (
+           (COALESCE(ai_next_followup_at, 0) > 0 AND ai_next_followup_at <= ?)
+           OR (COALESCE(ai_next_followup_at, 0) = 0 AND COALESCE(ai_followups, 0) = 0)
+         )
+       ORDER BY CASE WHEN COALESCE(ai_next_followup_at, 0) > 0 THEN ai_next_followup_at ELSE last_ts END ASC
+       LIMIT ?`
+    ).all(maxFollowups, cutoff, now, limit);
   } catch { return []; }
 }
 
@@ -847,7 +862,7 @@ export function sanitizeDocItems(items, opts = {}) {
     if (baseCny) {
       // 新版报价单：老板录入人民币单价，报价币种单价 = 人民币单价 / 汇率（1 报价币 = rate 人民币）
       let cny = Number(it?.price_cny);
-      if (!(cny >= 0) && rate > 0) cny = (Number(it?.price) || 0) * rate;
+      if ((it?.price_cny === undefined || it?.price_cny === null || it?.price_cny === '' || !(cny >= 0)) && rate > 0) cny = (Number(it?.price) || 0) * rate;
       cny = Math.max(0, round2(cny));
       const price = rate > 0 ? round4(cny / rate) : 0;
       return { desc, spec, qty, unit, price, price_cny: cny };
@@ -893,6 +908,23 @@ export function listDocsByCustomer(jid, limit = 50) {
   } catch { return []; }
 }
 
+/** 启动迁移：把历史单证里的中文国家名（如“巴基斯坦”）统一改为英文，打印/文字报价不再出现中文国家 */
+export function migrateDocCountries() {
+  try {
+    const rows = db.prepare('SELECT id, customer_country FROM docs').all();
+    const upd = db.prepare('UPDATE docs SET customer_country = ?, updated_ts = ? WHERE id = ?');
+    let n = 0;
+    const now = Date.now();
+    for (const r of rows) {
+      const raw = String(r.customer_country || '');
+      if (!/[\u3400-\u9fff]/.test(raw)) continue;
+      const en = countryToEnglish(raw);
+      if (en && en !== raw && !/[\u3400-\u9fff]/.test(en)) { upd.run(en, now, r.id); n++; }
+    }
+    return n;
+  } catch (e) { console.warn('[db] migrateDocCountries:', e.message); return 0; }
+}
+
 export function getDoc(id) {
   const row = db.prepare('SELECT * FROM docs WHERE id = ?').get(Number(id) || 0);
   if (!row) return null;
@@ -935,7 +967,7 @@ export function saveDoc(input = {}) {
     customer_name: String(input.customer_name || '').trim().slice(0, 120),
     customer_company: String(input.customer_company || '').trim().slice(0, 160),
     customer_phone: String(input.customer_phone || '').trim().slice(0, 40),
-    customer_country: String(input.customer_country || '').trim().slice(0, 80),
+    customer_country: countryToEnglish(String(input.customer_country || '').trim().slice(0, 80)),
     customer_email: String(input.customer_email || '').trim().slice(0, 120),
     currency,
     incoterm: String(input.incoterm || 'FOB').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'FOB',

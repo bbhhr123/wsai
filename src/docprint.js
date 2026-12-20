@@ -1,186 +1,196 @@
-// 单证打印页：报价单（QUOTATION）/ 形式发票（PROFORMA INVOICE），A4 打印样式，浏览器可直接「打印 → 另存为 PDF」
+// 打印版报价单 / 形式发票：全英文页面（含工具栏提示），绝不输出中文；支持一键复制全英文文字报价。
 import { docItemCny, docFreightCny } from './db.js';
 import { buildQuoteText } from './quotetext.js';
+import { sanitizeDocEnglish } from './docenglish.js';
 
-const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$', AED: 'AED ', SAR: 'SAR ' };
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-function fmtNum(n, min = 2, max = 2) {
+const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$' };
+function num(n, min = 2, max = 2) {
   return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
 }
-function money(n, cur) {
+function money(n, cur, unit = false) {
   const sym = SYMBOL[cur] || '';
-  const v = fmtNum(n, 2, 2);
+  const v = num(n, 2, unit ? 4 : 2);
   return sym ? `${sym}${v}` : `${cur} ${v}`;
 }
-function unitMoney(n, cur) {
-  const sym = SYMBOL[cur] || '';
-  const v = fmtNum(n, 2, 4);
-  return sym ? `${sym}${v}` : `${cur} ${v}`;
+function cnyMoney(n) {
+  return `¥${num(n, 2, 2)}`;
 }
-function cnyMoney(n) { return `¥${fmtNum(n, 2, 2)}`; }
 function fmtDate(ts) {
-  if (!ts) return '-';
-  const d = new Date(ts); const p = (n) => String(n).padStart(2, '0');
+  if (!ts) return '';
+  const d = new Date(ts); const p = (x) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
 
-export function renderDocHtml(doc, company = {}) {
+export function renderDocHtml(rawDoc, rawCompany = {}) {
+  if (!rawDoc) return '';
+  // 同步兜底清洗：直接调用本函数也不会输出任何中文（服务端路由会先做异步英文翻译再传进来）
+  const { doc, company } = sanitizeDocEnglish(rawDoc, rawCompany);
   const isPI = doc.type === 'pi';
-  const title = isPI ? 'PROFORMA INVOICE' : 'QUOTATION';
+  const cur = String(doc.currency || 'USD').toUpperCase();
   const seller = company.name || 'ORIENT CARRY';
   const website = String(company.website || 'orientcarry.com').replace(/^https?:\/\//i, '');
-  const cur = doc.currency || 'USD';
   const items = Array.isArray(doc.items) ? doc.items : [];
-  const fxRate = Number(doc.fx_rate) || 0;
-  const showCny = doc.base_currency === 'CNY' && cur !== 'CNY' && fxRate > 0;
+  const rate = Number(doc.fx_rate) > 0 ? Number(doc.fx_rate) : 0;
+  const baseCny = doc.base_currency === 'CNY' || items.some((it) => Number(it.price_cny) > 0);
+  const showCny = baseCny && cur !== 'CNY' && rate > 0;
+  const quoteText = buildQuoteText(doc, company);
+  const safeQuoteJson = JSON.stringify(quoteText).replace(/</g, '\\u003c');
+
+  let subtotalCny = 0;
   const rows = items.map((it, i) => {
-    const cny = showCny ? docItemCny(it, doc) : null;
     const qty = Number(it.qty) || 0;
-    const amount = qty * (Number(it.price) || 0);
-    return `
-    <tr>
-      <td class="c">${i + 1}</td>
-      <td><b>${esc(it.desc)}</b>${it.spec ? `<div class="spec">${esc(it.spec)}</div>` : ''}</td>
-      <td class="r">${qty}</td>
-      <td class="c">${esc(it.unit || 'pcs')}</td>
-      <td class="r">${unitMoney(it.price, cur)}${cny !== null ? `<div class="cny">(${cnyMoney(cny)})</div>` : ''}</td>
-      <td class="r">${money(amount, cur)}${cny !== null ? `<div class="cny">(${cnyMoney(cny * qty)})</div>` : ''}</td>
+    const price = Number(it.price) || 0;
+    const amount = qty * price;
+    const cnyUnit = showCny ? docItemCny(it, doc) : null;
+    const cnyLine = cnyUnit !== null ? cnyUnit * qty : null;
+    if (cnyUnit !== null) subtotalCny += cnyLine;
+    return `<tr>
+      <td class="num">${i + 1}</td>
+      <td><strong>${esc(it.desc || `Item ${i + 1}`)}</strong>${it.spec ? `<div class="sub">${esc(it.spec)}</div>` : ''}</td>
+      <td class="num">${qty} ${esc(it.unit || 'pcs')}</td>
+      <td class="num">${esc(money(price, cur, true))}${cnyUnit !== null ? `<div class="sub">${esc(cnyMoney(cnyUnit))}</div>` : ''}</td>
+      <td class="num">${esc(money(amount, cur))}${cnyLine !== null ? `<div class="sub">${esc(cnyMoney(cnyLine))}</div>` : ''}</td>
     </tr>`;
   }).join('');
-  const emptyRows = items.length ? '' : `<tr><td colspan="6" class="empty">No items</td></tr>`;
-  const validLabel = isPI ? 'Payment Terms' : 'Valid Until';
-  const validValue = doc.valid_until || (isPI ? doc.payment : '-');
-  const freightCny = showCny ? docFreightCny(doc) : null;
-  const subtotalCny = showCny ? items.reduce((s, it) => s + (Number(docItemCny(it, doc)) || 0) * (Number(it.qty) || 0), 0) : null;
-  const totalCny = showCny ? (Number(subtotalCny) || 0) + (Number(freightCny) || 0) : null;
-  const quoteTextJson = JSON.stringify(buildQuoteText(doc, company)).replace(/</g, '\\u003c');
 
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>${title} ${esc(doc.doc_no)}</title>
+  const subtotal = Number(doc.subtotal) || 0;
+  const freight = Number(doc.freight) || 0;
+  const total = Number(doc.total) || 0;
+  let freightCny = showCny ? docFreightCny(doc) : null;
+  if (freightCny === null && showCny) freightCny = freight * rate;
+  const totalCny = showCny ? subtotalCny + (Number(freightCny) || 0) : null;
+
+  const toName = [doc.customer_company, doc.customer_name].filter(Boolean).join(' / ');
+  const title = isPI ? 'PROFORMA INVOICE' : 'QUOTATION';
+  const validLabel = isPI && doc.valid_until === doc.payment ? 'Payment Terms' : 'Valid Until';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} · ${esc(doc.doc_no || '')}</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: "Segoe UI", Arial, "Helvetica Neue", sans-serif; color: #182025; margin: 0; background: #eef1f3; }
-  .toolbar { text-align: center; padding: 14px; }
-  .toolbar button { background: #1f8f5b; color: #fff; border: 0; border-radius: 8px; padding: 9px 22px; font-size: 14px; cursor: pointer; }
-  .toolbar button + button { margin-left: 8px; background: #2d6cdf; }
-  .toolbar span { color: #667; font-size: 12.5px; margin-left: 10px; }
-  .page { width: 210mm; min-height: 297mm; margin: 0 auto 24px; background: #fff; padding: 16mm 14mm 12mm; box-shadow: 0 2px 14px rgba(0,0,0,.14); }
-  .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1f8f5b; padding-bottom: 10px; }
-  .brand { font-size: 24px; font-weight: 800; letter-spacing: .6px; color: #143d2b; }
-  .brand small { display: block; font-size: 11px; font-weight: 500; color: #5a6b63; letter-spacing: 0; margin-top: 3px; }
-  .doctitle { text-align: right; }
-  .doctitle h1 { margin: 0; font-size: 25px; letter-spacing: 2px; color: #143d2b; }
-  .doctitle div { color: #667; font-size: 12px; margin-top: 4px; }
-  .parties { display: flex; justify-content: space-between; gap: 20px; margin: 16px 0 10px; }
-  .box { flex: 1; font-size: 12.5px; line-height: 1.55; }
-  .box .lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: #7b8a84; margin-bottom: 3px; }
-  .box b { font-size: 13.5px; }
-  table.meta { border-collapse: collapse; font-size: 12px; min-width: 240px; }
-  table.meta td { border: 1px solid #cfd8d4; padding: 4px 8px; }
-  table.meta td:first-child { background: #f3f7f5; color: #4a5b54; white-space: nowrap; }
-  table.items { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px; }
-  table.items th { background: #1f8f5b; color: #fff; padding: 7px 7px; text-align: left; font-weight: 600; font-size: 11.5px; letter-spacing: .3px; }
-  table.items td { border-bottom: 1px solid #dde5e1; padding: 7px; vertical-align: top; }
-  table.items tr:nth-child(even) td { background: #fafcfb; }
-  .r { text-align: right; white-space: nowrap; } .c { text-align: center; white-space: nowrap; }
-  .spec { color: #6a7a73; font-size: 11px; margin-top: 2px; }
-  .cny { color: #5a6b63; font-size: 10.5px; margin-top: 2px; }
-  .empty { text-align: center; color: #8a9a93; padding: 18px; }
-  .totals { display: flex; justify-content: flex-end; margin-top: 12px; }
-  table.tot { border-collapse: collapse; font-size: 12.5px; min-width: 250px; }
-  table.tot td { padding: 5px 10px; border-bottom: 1px solid #e3eae6; }
-  table.tot td:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  table.tot tr.grand td { font-size: 15px; font-weight: 800; color: #143d2b; border-top: 2px solid #1f8f5b; border-bottom: 2px solid #1f8f5b; padding: 8px 10px; }
-  .terms { margin-top: 16px; font-size: 12px; line-height: 1.65; }
-  .terms h3 { font-size: 12px; letter-spacing: 1px; color: #143d2b; margin: 0 0 4px; text-transform: uppercase; }
-  .terms p { margin: 2px 0; }
-  .sign { display: flex; justify-content: space-between; gap: 40px; margin-top: 34px; font-size: 12px; }
-  .sign div { flex: 1; border-top: 1px solid #9fb0a8; padding-top: 5px; color: #4a5b54; }
-  .foot { margin-top: 26px; text-align: center; color: #8a9a93; font-size: 10.5px; border-top: 1px solid #e3eae6; padding-top: 8px; }
-  @page { size: A4; margin: 0; }
+  body { margin: 0; background: #eef1f5; color: #1f2937; font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  .toolbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; padding: 12px 16px; background: #111827; color: #e5e7eb; }
+  .toolbar button { cursor: pointer; border: 0; border-radius: 8px; padding: 9px 18px; font-size: 14px; font-weight: 600; background: #2563eb; color: #fff; }
+  .toolbar button.ghost { background: #374151; }
+  .toolbar button:hover { filter: brightness(1.08); }
+  .hint { width: 100%; text-align: center; font-size: 12px; color: #9ca3af; }
+  .sheet { max-width: 860px; margin: 22px auto 40px; background: #fff; border-radius: 12px; box-shadow: 0 10px 35px rgba(15, 23, 42, .12); padding: 38px 42px; }
+  .head { display: flex; justify-content: space-between; gap: 20px; border-bottom: 3px solid #111827; padding-bottom: 18px; }
+  .brand { font-size: 23px; font-weight: 800; letter-spacing: .4px; }
+  .brand small { display: block; margin-top: 5px; font-size: 12px; font-weight: 500; color: #6b7280; letter-spacing: 0; }
+  .doc-title { text-align: right; }
+  .doc-title h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: 1px; }
+  .doc-title div { color: #4b5563; font-size: 13px; }
+  .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 22px 0; }
+  .box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 14px; }
+  .box h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: #6b7280; }
+  .box div { margin: 2px 0; }
+  .terms { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 18px; font-size: 13px; }
+  .terms span b { margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  th { text-align: left; background: #111827; color: #fff; padding: 10px 9px; font-size: 12px; letter-spacing: .4px; }
+  th.num, td.num { text-align: right; white-space: nowrap; }
+  td { border-bottom: 1px solid #e5e7eb; padding: 10px 9px; vertical-align: top; }
+  .sub { color: #6b7280; font-size: 12px; margin-top: 2px; }
+  .totals { width: 340px; max-width: 100%; margin: 16px 0 0 auto; }
+  .totals .row { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+  .totals .grand { margin-top: 6px; padding: 11px 12px; background: #111827; color: #fff; border-radius: 8px; font-weight: 800; font-size: 16px; }
+  .totals .cny { color: #6b7280; font-size: 12px; }
+  .totals .grand .cny { color: #d1d5db; }
+  .notes { margin-top: 20px; padding: 12px 14px; background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; white-space: pre-wrap; }
+  .foot { margin-top: 26px; padding-top: 14px; border-top: 1px solid #e5e7eb; color: #6b7280; font-size: 12px; text-align: center; }
   @media print {
     body { background: #fff; }
-    .toolbar { display: none; }
-    .page { width: auto; min-height: auto; margin: 0; box-shadow: none; padding: 14mm 13mm; }
-    table.items th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    table.items tr:nth-child(even) td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .toolbar { display: none !important; }
+    .sheet { margin: 0; max-width: none; box-shadow: none; border-radius: 0; padding: 18px 22px; }
   }
-</style></head>
+  @media (max-width: 640px) {
+    .sheet { margin: 10px; padding: 20px 16px; }
+    .head, .meta { grid-template-columns: 1fr; display: block; }
+    .doc-title { text-align: left; margin-top: 12px; }
+    .box { margin-bottom: 10px; }
+  }
+</style>
+</head>
 <body>
-<div class="toolbar"><button onclick="window.print()">打印 / 另存为 PDF</button><button id="copyQuoteBtn" onclick="copyQuoteText()">一键复制文字报价</button><span id="copyHint">在打印窗口里把「目标打印机」选为「另存为 PDF」即可保存文件；复制后可发 WhatsApp</span></div>
-<div class="page">
-  <div class="top">
-    <div class="brand">${esc(seller)}<small>Bags &amp; Luggage Manufacturer · OEM / ODM · China</small></div>
-    <div class="doctitle"><h1>${title}</h1><div>Doc No.: ${esc(doc.doc_no)}</div></div>
+<div class="toolbar">
+  <button type="button" id="btnPrint">Print / Save as PDF</button>
+  <button type="button" class="ghost" id="copyQuoteText">Copy Quote Text</button>
+  <div class="hint">Tip: choose "Save as PDF" in the print dialog to save a file. Or click "Copy Quote Text" to paste into WhatsApp / email.</div>
+</div>
+<div class="sheet">
+  <div class="head">
+    <div class="brand">${esc(seller)}<small>${esc(website)} · China</small></div>
+    <div class="doc-title">
+      <h1>${esc(title)}</h1>
+      <div>No: ${esc(doc.doc_no || '-')}</div>
+      <div>Date: ${esc(fmtDate(doc.created_ts) || '-')}</div>
+    </div>
   </div>
 
-  <div class="parties">
+  <div class="meta">
     <div class="box">
-      <div class="lbl">Seller</div>
-      <b>${esc(seller)}</b><br>
-      Address: China<br>
-      Website: ${esc(website)}
+      <h3>Bill To</h3>
+      ${toName ? `<div><strong>${esc(toName)}</strong></div>` : ''}
+      ${doc.customer_country ? `<div>${esc(doc.customer_country)}</div>` : ''}
+      ${doc.customer_phone ? `<div>Tel: ${esc(doc.customer_phone)}</div>` : ''}
+      ${doc.customer_email ? `<div>Email: ${esc(doc.customer_email)}</div>` : ''}
     </div>
     <div class="box">
-      <div class="lbl">Bill To</div>
-      ${doc.customer_company ? `<b>${esc(doc.customer_company)}</b><br>` : ''}
-      ${doc.customer_name ? `Attn: ${esc(doc.customer_name)}<br>` : (!doc.customer_company ? '<b>-</b><br>' : '')}
-      ${doc.customer_phone ? `Tel: ${esc(doc.customer_phone)}<br>` : ''}
-      ${doc.customer_email ? `Email: ${esc(doc.customer_email)}<br>` : ''}
-      ${doc.customer_country ? `${esc(doc.customer_country)}` : ''}
+      <h3>Trade Terms</h3>
+      <div><b>Incoterm:</b> ${esc(doc.incoterm || 'FOB')}${doc.port ? ' · ' + esc(doc.port) : ''}</div>
+      ${doc.payment ? `<div><b>Payment:</b> ${esc(doc.payment)}</div>` : ''}
+      ${doc.lead_time ? `<div><b>Lead Time:</b> ${esc(doc.lead_time)}</div>` : ''}
+      ${doc.valid_until ? `<div><b>${esc(validLabel)}:</b> ${esc(doc.valid_until)}</div>` : ''}
+      <div><b>Currency:</b> ${esc(cur)}</div>
     </div>
-    <table class="meta">
-      <tr><td>Date</td><td>${fmtDate(doc.created_ts)}</td></tr>
-      <tr><td>${validLabel}</td><td>${esc(validValue || '-')}</td></tr>
-      <tr><td>Incoterm</td><td>${esc(doc.incoterm || '-')}${doc.port ? ' · ' + esc(doc.port) : ''}</td></tr>
-      <tr><td>Currency</td><td>${esc(cur)}${showCny ? ` · 1 ${esc(cur)} = ${fmtNum(fxRate, 2, 4)} CNY` : ''}</td></tr>
-    </table>
   </div>
 
-  <table class="items">
-    <thead><tr><th class="c" style="width:28px">#</th><th>Description</th><th class="r" style="width:62px">Qty</th><th class="c" style="width:46px">Unit</th><th class="r" style="width:88px">Unit Price</th><th class="r" style="width:96px">Amount</th></tr></thead>
-    <tbody>${rows}${emptyRows}</tbody>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Description</th><th class="num">Qty</th><th class="num">Unit Price</th><th class="num">Amount</th></tr>
+    </thead>
+    <tbody>${rows || '<tr><td colspan="5">No items</td></tr>'}</tbody>
   </table>
 
-  <div class="totals"><table class="tot">
-    <tr><td>Subtotal</td><td>${money(doc.subtotal, cur)}${showCny ? `<div class="cny">(${cnyMoney(subtotalCny)})</div>` : ''}</td></tr>
-    <tr><td>Freight</td><td>${money(doc.freight, cur)}${showCny && freightCny !== null ? `<div class="cny">(${cnyMoney(freightCny)})</div>` : ''}</td></tr>
-    <tr class="grand"><td>Total (${esc(cur)})</td><td>${money(doc.total, cur)}${showCny ? `<div class="cny">(${cnyMoney(totalCny)})</div>` : ''}</td></tr>
-  </table></div>
-
-  <div class="terms">
-    <h3>Terms &amp; Conditions</h3>
-    <p><b>Payment:</b> ${esc(doc.payment || '100% before shipment')}</p>
-    <p><b>Lead Time:</b> ${esc(doc.lead_time || 'To be confirmed')}</p>
-    <p><b>Incoterm:</b> ${esc(doc.incoterm || 'FOB')}${doc.port ? ` ${esc(doc.port)}` : ''}</p>
-    ${doc.notes ? `<p><b>Remarks:</b> ${esc(doc.notes).replace(/\n/g, '<br>')}</p>` : ''}
+  <div class="totals">
+    <div class="row"><span>Subtotal</span><span>${esc(money(subtotal, cur))}${showCny ? `<div class="cny">${esc(cnyMoney(subtotalCny))}</div>` : ''}</span></div>
+    ${freight > 0 ? `<div class="row"><span>Freight</span><span>${esc(money(freight, cur))}${freightCny !== null ? `<div class="cny">${esc(cnyMoney(freightCny))}</div>` : ''}</span></div>` : ''}
+    <div class="row grand"><span>TOTAL (${esc(cur)})</span><span>${esc(money(total, cur))}${totalCny !== null ? `<div class="cny">${esc(cnyMoney(totalCny))}</div>` : ''}</span></div>
+    ${showCny ? `<div class="row cny"><span>CNY reference · 1 ${esc(cur)} = ${esc(num(rate, 2, 4))} CNY</span><span></span></div>` : ''}
   </div>
 
-  <div class="sign">
-    <div>Seller: ${esc(seller)}<br><br>Authorized Signature</div>
-    <div>Buyer: ${esc(doc.customer_company || doc.customer_name || '')}<br><br>Confirmed &amp; Accepted Signature</div>
-  </div>
-  <div class="foot">${esc(seller)} · Address: China · ${esc(website)} · All prices in ${esc(cur)}${showCny ? ` · CNY reference at 1 ${esc(cur)} = ${fmtNum(fxRate, 2, 4)} CNY` : ''}</div>
+  ${doc.notes ? `<div class="notes"><b>Remarks:</b> ${esc(doc.notes)}</div>` : ''}
+  <div class="foot">Thank you for your business.</div>
 </div>
 <script>
-const QUOTE_TEXT = ${quoteTextJson};
-async function copyQuoteText() {
-  const hint = document.getElementById('copyHint');
-  const done = () => { if (hint) hint.textContent = '已复制文字报价，可直接粘贴到 WhatsApp 发送'; };
+const QUOTE_TEXT = ${safeQuoteJson};
+document.getElementById('btnPrint').addEventListener('click', () => window.print());
+document.getElementById('copyQuoteText').addEventListener('click', async () => {
+  const btn = document.getElementById('copyQuoteText');
+  const old = btn.textContent;
   try {
-    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(QUOTE_TEXT); done(); return; }
-  } catch (e) {}
-  const ta = document.createElement('textarea');
-  ta.value = QUOTE_TEXT; ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta); ta.focus(); ta.select();
-  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-  ta.remove();
-  if (ok) done(); else if (hint) hint.textContent = '复制失败，请手动选择文字复制';
-}
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(QUOTE_TEXT);
+    else {
+      const ta = document.createElement('textarea');
+      ta.value = QUOTE_TEXT; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    btn.textContent = 'Copied';
+    setTimeout(() => { btn.textContent = old; }, 1500);
+  } catch (e) {
+    btn.textContent = 'Copy failed - select manually';
+    setTimeout(() => { btn.textContent = old; }, 2200);
+  }
+});
 </script>
-</body></html>`;
+</body>
+</html>`;
 }

@@ -232,6 +232,10 @@ function resetUiSigs() {
 }
 function showLogin() {
   timers.forEach(clearInterval); timers = [];
+  try { if (sseConn) sseConn.close(); } catch {}
+  sseConn = null;
+  if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
+  sseRetry = 0;
   resetUiSigs();
   $('#bootView')?.classList.add('hidden');
   $('#appView').classList.add('hidden');
@@ -264,12 +268,18 @@ $('#loginForm').addEventListener('submit', async (e) => {
 
 // ---------- 启动 ----------
 const CACHE_KEY = 'wsai_cache_v1';
+let saveCacheTimer = null;
 function saveContactsCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       contacts: state.contacts, stats: state.stats, settings: state.settings, wa: state.wa, ts: Date.now(),
     }));
   } catch {}
+}
+// 高频 SSE 场景下合并写缓存，避免每条消息都同步序列化全部联系人阻塞主线程
+function scheduleSaveContactsCache() {
+  if (saveCacheTimer) return;
+  saveCacheTimer = setTimeout(() => { saveCacheTimer = null; try { saveContactsCache(); } catch {} }, 800);
 }
 function readContactsCache() {
   try { const o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return o && Array.isArray(o.contacts) ? o : null; } catch { return null; }
@@ -399,7 +409,15 @@ function setView(v, fromPop = false) {
   document.body.classList.toggle('view-docs', v === 'docs');
   if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
   if (v === 'customers') loadCustomers();
-  if (v === 'docs') { renderDocs(); if (state.docsTab === 'fx') { if (!state.fx) loadFx(); else renderFx(); } else loadDocs(); if (!state.fx) loadFx(true).catch(() => {}); }
+  if (v === 'docs') {
+    renderDocs();
+    if (state.docsTab === 'fx') {
+      if (!state.fx) loadFx(true); else renderFx();
+    } else {
+      loadDocs();
+      if (!state.fx) loadFx(true).catch(() => {});
+    }
+  }
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
 $('#tabCustomers').addEventListener('click', () => setView('customers'));
@@ -885,7 +903,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
       if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.wa_saved !== c.wa_saved || old.wa_confirmed !== c.wa_confirmed || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
         state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, wa_saved: c.wa_saved, wa_confirmed: c.wa_confirmed, tags: c.tags, auto_translate: c.auto_translate };
         renderContacts();
-        saveContactsCache();
+        scheduleSaveContactsCache();
       }
     }
   } catch (e) {
@@ -983,7 +1001,7 @@ function mergeContactUpdate(jid, contact, events) {
   renderContacts();
   state.customersSig = '';
   if (state.view === 'customers') renderCustomers();
-  saveContactsCache();
+  scheduleSaveContactsCache();
   return c;
 }
 
@@ -1059,7 +1077,7 @@ function renderInfoPanel() {
   const ad = parseAd(c, state.messages);
   const adTitle = ad ? (ad.title || 'Facebook 广告') : '';
   const lt = localTimeStr(c.tz);
-  const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', stage: '阶段', ai: 'AI 判定', system: '系统' };
+  const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', stage: '阶段', ai: 'AI 判定', handoff: '转人工', system: '系统' };
   const eventsHtml = (state.events || []).length
     ? state.events.map((ev) => `<div class="ev"><span class="ev-ic ev-${esc(ev.type)}">${EV_LABEL[ev.type] || '记录'}</span><span class="ev-t">${fmtDateTime(ev.ts)}</span><span class="ev-c">${esc(ev.content)}</span></div>`).join('')
     : '<div class="muted sm">暂无跟进记录</div>';
@@ -1260,7 +1278,8 @@ function renderInfoPanel() {
   });
 
   // 星标消息点击跳转
-  panel.querySelectorAll('.star-item').forEach((b) => b.addEventListener('click', () => {
+  panel.querySelectorAll('.star-item[data-jump]').forEach((b) => b.addEventListener('click', () => {
+    if (!b.dataset.jump) return;
     const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(b.dataset.jump)}"]`);
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
     else toast('这条消息在更早的历史记录里，先向上加载或搜索');
@@ -1414,19 +1433,19 @@ function renderMessages() {
     let trHtml = '';
     const raw = String(m.text || '').trim();
     const isHumanOut = m.dir === 'out' && m.sender === 'human';
-    if (m.translated) {
+    const trText = String(m.translated || '').trim();
+    if (trText && trText !== raw) {
+      // 只有译文与气泡正文不同才显示第二行；人工直发（原文=正文）不再重复显示一条“原文”
       const mj = parseJsonSafe(m.meta);
       const isOrig = isHumanOut || (m.dir === 'out' && m.meta === 'orig') || (mj && mj.orig);
-      trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(m.translated)}</span></div>`;
-    } else if (isHumanOut && raw && !raw.startsWith('[')) {
-      trHtml = `<div class="tr tr-orig"><span class="tr-tag">原文</span><span class="tr-txt">${esc(raw)}</span></div>`;
-    } else if (raw.length >= 2 && !raw.startsWith('[')) {
+      trHtml = `<div class="tr${isOrig ? ' tr-orig' : ''}"><span class="tr-tag">${isOrig ? '原文' : '译'}</span><span class="tr-txt">${esc(trText)}</span></div>`;
+    } else if (!m.translated && !isHumanOut && raw.length >= 2 && !raw.startsWith('[')) {
       const busy = state.translating.has(m.id);
       trHtml = `<button class="tr-btn" data-tr="${esc(m.id)}"${busy ? ' disabled' : ''}>${busy ? '翻译中…' : '立即翻译'}</button>`;
     }
     const who = m.sender === 'ai' ? 'AI 销售' : m.sender === 'human' ? '我' : '';
     const isMediaType = m.type && m.type !== 'text';
-    const isPlaceholderText = isMediaType && (!raw || raw.startsWith('['));
+    const isPlaceholderText = isMediaType && (!raw || PLACEHOLDER_TEXTS.has(raw));
     let bodyText = '';
     if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     else if (!mediaHtml && isMediaType) {
@@ -1532,29 +1551,37 @@ $('#messages').addEventListener('click', async (e) => {
 async function sendMessage(direct = false) {
   const input = $('#msgInput');
   const text = input.value.trim();
-  if (!text || !state.currentJid || state.sending) return;
+  const jid = state.currentJid;
+  if (!text || !jid || state.sending) return;
   state.sending = true;
   $('#btnSend').disabled = true;
   $('#btnSendDirect').disabled = true;
   $('#btnSend').textContent = direct ? '发送中…' : '翻译发送中…';
   const replyMsg = state.replyTo;
   try {
-    const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text, replyTo: replyMsg?.id || '', direct: !!direct } });
-    input.value = '';
-    input.style.height = 'auto';
-    state.replyTo = null;
-    renderReplyBar();
+    const res = await api('/api/send', { method: 'POST', body: { jid, text, replyTo: replyMsg?.id || '', direct: !!direct } });
+    // 发送期间用户可能已切到别的会话：只更新原会话缓存，绝不把消息/清空动作打到新会话里
+    if (state.currentJid !== jid) {
+      state.threadCache.delete(jid);
+      return;
+    }
+    if (input.value.trim() === text) { input.value = ''; input.style.height = 'auto'; }
+    if (state.replyTo === replyMsg) { state.replyTo = null; renderReplyBar(); }
     closePops();
     // 立即把刚发的消息补到界面（不等下一轮刷新），体感更快
     const nowTs = Date.now();
     stickBottom = true;
     state.scrollUnread = 0;
-    state.messages.push({
-      id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
+    const optMsg = {
+      id: res.id || `tmp-${nowTs}`, jid, dir: 'out', sender: 'human', type: 'text',
       text: res.sent || text, translated: res.original || text, media: '', ts: nowTs, wa_ts: nowTs,
       ack: 1, ack_ts: nowTs, reply_to: res.reply_to || '',
       meta: res.translated ? JSON.stringify({ human: 1, translated: 1, tgtLang: res.tgtLang || '' }) : 'orig',
-    });
+    };
+    // SSE 推送可能比 HTTP 响应先到：按 id 去重，已存在就原地更新，避免同一条消息渲染两遍
+    const existing = res.id ? state.messages.find((x) => x.id === res.id) : null;
+    if (existing) Object.assign(existing, optMsg);
+    else state.messages.push(optMsg);
     renderMessages();
     state.threadSig = '';
     loadThread(true);
@@ -1912,9 +1939,13 @@ function openUploadModal(file, kind) {
       fd.append('direct', $('#upDirect')?.checked ? '1' : '0');
       fd.append('replyTo', state.replyTo?.id || '');
       const r = await api('/api/send-media', { method: 'POST', body: fd });
-      if (state.replyTo) { state.replyTo = null; renderReplyBar(); }
+      if (state.currentJid === targetJid && state.replyTo) { state.replyTo = null; renderReplyBar(); }
       hideModal('uploadModal');
       toast(`已发送${label}`);
+      if (state.currentJid !== targetJid) {
+        state.threadCache.delete(targetJid);
+        return;
+      }
       state.threadSig = '';
       await loadThread(true);
       if (r?.id) jumpToMessage(r.id);
@@ -2604,14 +2635,19 @@ async function openSettings() {
     api('/api/kb/stats').then((k) => {
       const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
       const pb = k.playbook || {};
-      const pu = pb.updatedAt ? `${pb.updatedAt}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
-      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 知识库最后更新时间：${pu} · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
+      const rawU = String(pb.updatedAt || '').trim();
+      const mU = rawU.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+      const showU = rawU ? (mU ? `${mU[1]} ${mU[2]}` : rawU) : '';
+      const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
+      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
     }).catch(() => { kbEl.textContent = '知识库状态读取失败'; });
   }
   await loadLlmCatalog();
   renderSettingsModels();
 }
 $('#btnSaveSettings').addEventListener('click', async () => {
+  const saveBtn = $('#btnSaveSettings');
+  if (saveBtn.disabled) return;
   const company = {
     name: $('#setName').value.trim(), website: $('#setWebsite').value.trim(), address: $('#setAddress').value.trim() || 'China',
     intro: $('#setIntro').value.trim(), moqNote: $('#setMoqNote').value.trim(), payment: $('#setPayment').value.trim(), shipping: $('#setShipping').value.trim(),
@@ -2650,6 +2686,8 @@ $('#btnSaveSettings').addEventListener('click', async () => {
   };
   if (Object.keys(llm_keys).length) body.llm_keys = llm_keys;
   if ($('#llmCustomBase')) body.llm_custom = { baseUrl: $('#llmCustomBase').value.trim(), models: $('#llmCustomModels').value.trim() };
+  const oldSaveTxt = saveBtn.textContent;
+  saveBtn.disabled = true; saveBtn.textContent = '保存中…';
   try {
     const res = await api('/api/settings', {
       method: 'POST',
@@ -2659,12 +2697,25 @@ $('#btnSaveSettings').addEventListener('click', async () => {
     toast('设置已保存（下一条回复生效）');
     $('#settingsModal').classList.add('hidden');
   } catch (e) { $('#setMsg').textContent = e.message; }
+  finally { saveBtn.disabled = false; saveBtn.textContent = oldSaveTxt; }
 });
 
 // ---------- 桌面提醒（电脑浏览器系统通知 + 提示音 + 标题闪烁） ----------
 let notifySound = localStorage.getItem('wsai_sound') !== '0';
 let audioCtx = null;
 let titleBlinkTimer = null;
+let titleResetTimer = null;
+function startTitleBlink(label, ms) {
+  let on = false;
+  clearInterval(titleBlinkTimer);
+  clearTimeout(titleResetTimer);
+  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? label : 'wsai · WhatsApp 接待台'; }, 900);
+  titleResetTimer = setTimeout(() => {
+    clearInterval(titleBlinkTimer);
+    titleBlinkTimer = null;
+    document.title = 'wsai · WhatsApp 接待台';
+  }, ms);
+}
 let lastNotifiedTs = 0;
 let lastFollowupTs = 0;
 let lastHandoffTs = 0;
@@ -2754,10 +2805,7 @@ function showNotify(item) {
   }
   if (!shown) toast(`🔔 ${title}：${String(zh).slice(0, 60)}`);
   beep();
-  let on = false;
-  clearInterval(titleBlinkTimer);
-  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `🔔 新消息 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
-  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
+  startTitleBlink(`🔔 新消息 · ${name}`, 15000);
 }
 
 function showFollowupNotify(f) {
@@ -2774,10 +2822,7 @@ function showFollowupNotify(f) {
   }
   if (!shown) toast(`${title}：${f.follow_up_note || ''}`);
   beep();
-  let on = false;
-  clearInterval(titleBlinkTimer);
-  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `⏰ 待跟进 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
-  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
+  startTitleBlink(`⏰ 待跟进 · ${name}`, 15000);
 }
 
 function showHandoffNotify(h) {
@@ -2790,8 +2835,9 @@ function showHandoffNotify(h) {
   if (state.shownHandoffs.size > 300) state.shownHandoffs.delete(state.shownHandoffs.keys().next().value);
   const c = state.contacts.find((x) => x.jid === h.jid) || state.customers.find((x) => x.jid === h.jid);
   const name = h.name || (c && c.name) || h.phone || '客户';
-  const title = `🔥 报价信息齐全 · 请人工接手：${name}`;
-  const body = h.content || '客户款式+数量+地址+邮编已齐全，AI 已停止托管，等待你制作报价单';
+  const isQuote = h.quoteReady === true || /报价信息已齐|报价信息齐全/.test(String(h.content || '')) || (!h.content && h.quoteReady !== false);
+  const title = isQuote ? `🔥 报价信息齐全 · 请人工接手：${name}` : `👤 客户需要人工接管：${name}`;
+  const body = h.content || (isQuote ? '客户款式+数量+地址+邮编已齐全，AI 已停止托管，等待你制作报价单' : 'AI 已停止托管，等待你人工接手跟进');
   let shown = false;
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
@@ -2801,12 +2847,9 @@ function showHandoffNotify(h) {
     } catch {}
   }
   if (!shown) toast(`${title}：${body}`);
-  else toast(`${title}（已停止 AI，等待报价）`, 6000);
+  else toast(`${title}（已停止 AI，等待处理）`, 6000);
   beep();
-  let on = false;
-  clearInterval(titleBlinkTimer);
-  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `🔥 待报价 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
-  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 20000);
+  startTitleBlink(`🔥 待报价 · ${name}`, 20000);
 }
 
 async function pollNotify() {
@@ -2819,7 +2862,10 @@ async function pollNotify() {
       if (m.ts <= lastNotifiedTs) continue;
       lastNotifiedTs = Math.max(lastNotifiedTs, m.ts);
       if (Date.now() - m.ts > 5 * 60000) continue; // 超过 5 分钟的旧消息不弹
-      if (state.shownMsgIds && state.shownMsgIds.has(m.id)) continue;
+      if (!state.shownMsgIds) state.shownMsgIds = new Set();
+      if (state.shownMsgIds.has(m.id)) continue;
+      state.shownMsgIds.add(m.id);
+      if (state.shownMsgIds.size > 600) state.shownMsgIds.delete(state.shownMsgIds.values().next().value);
       if (document.hidden || state.currentJid !== m.jid) showNotify(m); // 正在看这个会话时不打扰
     }
     for (const f of data.followups || []) {
@@ -2848,15 +2894,17 @@ function scheduleRenderMessages() {
 function mergeSseContact(contact, opts = {}) {
   if (!contact || !contact.jid) return;
   const jid = contact.jid;
-  const mergeArr = (arr) => {
+  const mergeArr = (arr, allowPush = true) => {
     if (!Array.isArray(arr)) return false;
     const i = arr.findIndex((x) => x.jid === jid);
     if (i >= 0) arr[i] = { ...arr[i], ...contact };
-    else arr.push(contact);
+    else if (allowPush) arr.push(contact);
     return true;
   };
-  mergeArr(state.contacts);
-  if (state.customers && state.customers.length) mergeArr(state.customers);
+  // 左侧列表有筛选/搜索时，不把不符合当前筛选的新联系人硬塞进去；后续 loadContacts 会按服务端筛选结果刷新
+  const listUnfiltered = state.filter === 'all' && !state.q;
+  mergeArr(state.contacts, listUnfiltered);
+  if (state.customers && state.customers.length) mergeArr(state.customers, true);
   state.contacts.sort((a, b) => (Number(b.last_ts) || 0) - (Number(a.last_ts) || 0));
   if (state.currentJid === jid) {
     const ae = document.activeElement;
@@ -2868,7 +2916,7 @@ function mergeSseContact(contact, opts = {}) {
     if (!busyInfo) renderInfoPanel();
   }
   renderContacts();
-  saveContactsCache();
+  scheduleSaveContactsCache();
   if (state.view === 'customers' && state.customers && state.customers.length) renderCustomers();
   if (opts.after) opts.after();
 }
@@ -2894,6 +2942,7 @@ function connectEvents() {
   try { if (sseConn) sseConn.close(); } catch {}
   if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
   try { sseConn = new EventSource('/api/events'); } catch { return; }
+  const es = sseConn;
   sseConn.addEventListener('hello', () => { sseRetry = 0; });
   sseConn.addEventListener('contact', (e) => {
     const d = handleSsePayload(e); if (!d || !d.contact) return;
@@ -2907,8 +2956,8 @@ function connectEvents() {
     if (isCurrent && m.id) {
       mergeSseMessage(m, d.jid);
       scheduleRenderMessages();
-      // 当前正在看这个会话：立即清未读并同步最新线程状态（轻量，不阻塞渲染）
-      setTimeout(() => { if (state.currentJid === d.jid && !state.threadBusy) loadThread(false); }, 60);
+      // 客户来信：清未读并同步最新线程状态；自家外发消息已实时带全量 contact/message，不再每条都整段回拉
+      if (m.dir === 'in') setTimeout(() => { if (state.currentJid === d.jid && !state.threadBusy) loadThread(false); }, 60);
     }
     if (m.dir === 'in' && (document.hidden || !isCurrent)) {
       if (!state.shownMsgIds) state.shownMsgIds = new Set();
@@ -2954,8 +3003,9 @@ function connectEvents() {
       const tc = state.threadCache.get(d.jid); if (tc) tc.etag = '';
     }
   });
-  sseConn.onerror = () => {
-    try { sseConn.close(); } catch {}
+  es.onerror = () => {
+    if (sseConn !== es) return; // 旧连接已废弃后的迟到错误，不能关掉新连接
+    try { es.close(); } catch {}
     sseConn = null;
     sseRetry = Math.min(6, sseRetry + 1);
     sseRetryTimer = setTimeout(connectEvents, 500 * Math.pow(2, sseRetry - 1));
@@ -3014,6 +3064,8 @@ async function copyPlainText(text) {
 state.docs = [];
 state.docsTab = 'quotation';
 state.editingDocId = 0;
+state.editingDocType = '';
+state.savingDoc = false;
 state.docCustomers = [];
 
 function docMoney(n, cur) {
@@ -3028,9 +3080,11 @@ function fillCurSelects() {
   const ft = $('#fxTo'); if (ft) { ft.innerHTML = opts; ft.value = 'CNY'; }
 }
 
-async function loadDocs() {
+async function loadDocs(skipCustomers = false) {
   try {
-    const d = await api('/api/docs'); state.docs = d.docs || []; state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || []; renderDocs(); fillDocCustomerSelect();
+    const d = await api('/api/docs'); state.docs = d.docs || [];
+    if (!skipCustomers || !state.docCustomers.length) state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || [];
+    renderDocs(); fillDocCustomerSelect();
     // 从右侧客户栏跳转：直接为该客户新建报价单/PI，或打开已有单证编辑
     if (state.pendingDocCustomer) {
       const pd = state.pendingDocCustomer; state.pendingDocCustomer = null;
@@ -3114,15 +3168,15 @@ $('#docsBody').addEventListener('click', async (e) => {
   }
   else if (b.dataset.dact === 'del') {
     if (!confirm('确定删除这张单证吗？删除后不可恢复。')) return;
-    try { await api(`/api/docs/${id}`, { method: 'DELETE' }); toast('已删除'); loadDocs(); } catch (err) { toast(err.message); }
+    try { await api(`/api/docs/${id}`, { method: 'DELETE' }); toast('已删除'); loadDocs(true); } catch (err) { toast(err.message); }
   }
 });
 $('#docsBody').addEventListener('change', async (e) => {
   const sel = e.target.closest('.doc-status-sel'); if (!sel) return;
   try {
     await api(`/api/docs/${sel.dataset.id}/status`, { method: 'POST', body: { status: sel.value } });
-    toast('状态已更新'); loadDocs();
-  } catch (err) { toast(err.message); loadDocs(); }
+    toast('状态已更新'); loadDocs(true);
+  } catch (err) { toast(err.message); loadDocs(true); }
 });
 
 // ----- 单证编辑器 -----
@@ -3168,6 +3222,8 @@ async function applyDocFx(cur, savedRate = 0, savedSource = '', savedTs = 0) {
 
 async function newDoc() {
   const isPI = state.docsTab === 'pi';
+  state.editingDocId = 0;
+  state.editingDocType = isPI ? 'pi' : 'quotation';
   openDocEditorShell(isPI ? '新建形式发票 PROFORMA INVOICE' : '新建报价单 QUOTATION');
   $('#docCustomer').value = '';
   $('#docCompany').value = ''; $('#docContact').value = ''; $('#docPhone').value = ''; $('#docCountry').value = ''; $('#docEmail').value = '';
@@ -3192,6 +3248,7 @@ async function editDoc(id) {
     if (!state.fx || !state.fx.rates) { try { await loadFx(); } catch {} }
     openDocEditorShell(doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION');
     state.editingDocId = doc.id;
+    state.editingDocType = doc.type === 'pi' ? 'pi' : 'quotation';
     $('#docEditTitle').textContent = doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION';
     $('#docNoLabel').textContent = `单号 ${doc.doc_no}`;
     fillDocCustomerSelect();
@@ -3346,6 +3403,9 @@ function recalcDocTotals() {
 }
 
 async function saveDoc(printAfter) {
+  if (state.savingDoc) return null;
+  state.savingDoc = true;
+  try {
   const items = readDocItems();
   if (!items.length) { toast('请至少填写一行商品（品名、数量、单价）'); return null; }
   const cur = $('#docCurrency').value || 'USD';
@@ -3354,7 +3414,7 @@ async function saveDoc(printAfter) {
   if (cur !== 'CNY' && !(rate > 0)) { toast('汇率未获取成功，请手动填写汇率后再保存'); return null; }
   const payload = {
     id: state.editingDocId || undefined,
-    type: state.docsTab === 'pi' ? 'pi' : 'quotation',
+    type: state.editingDocType || (state.docsTab === 'pi' ? 'pi' : 'quotation'),
     customer_jid: $('#docCustomer').value || '',
     customer_company: $('#docCompany').value.trim(),
     customer_name: $('#docContact').value.trim(),
@@ -3379,15 +3439,17 @@ async function saveDoc(printAfter) {
     const r = await api('/api/docs', { method: 'POST', body: payload });
     const doc = r.doc;
     state.editingDocId = doc.id;
+    state.editingDocType = doc.type === 'pi' ? 'pi' : 'quotation';
     $('#docNoLabel').textContent = `单号 ${doc.doc_no}`;
     toast(`已保存：${doc.doc_no}`);
-    await loadDocs();
+    await loadDocs(true);
     // 保持编辑器打开
     $('#docEditor').classList.remove('hidden'); $('#docsListPane').classList.add('hidden'); $('#btnNewDoc').classList.add('hidden');
     recalcDocTotals();
     if (printAfter) window.open(`/api/docs/${doc.id}/print`, '_blank');
     return doc;
   } catch (e) { toast(e.message || '保存失败'); return null; }
+  } finally { state.savingDoc = false; }
 }
 $('#docSave').addEventListener('click', () => saveDoc(false));
 $('#docSavePrint').addEventListener('click', () => saveDoc(true));
@@ -3405,7 +3467,7 @@ $('#docCopy').addEventListener('click', async () => {
 
 // ----- 汇率换算 -----
 async function loadFx(force = false) {
-  if (state.fxLoading) return;
+  if (state.fxLoading) return null;
   state.fxLoading = true;
   try {
     state.fx = await api('/api/fx' + (force ? '?force=1' : ''));
@@ -3421,7 +3483,8 @@ async function loadFx(force = false) {
     renderFx();
     const ed2 = $('#docEditor');
     if (ed2 && !ed2.classList.contains('hidden')) recalcDocTotals();
-  } catch (e) { toast(e.message || '汇率加载失败'); }
+    return true;
+  } catch (e) { toast(e.message || '汇率加载失败'); return false; }
   finally { state.fxLoading = false; }
 }
 function fxConvert() {
@@ -3437,7 +3500,6 @@ function fxConvert() {
 }
 function renderFx() {
   const fx = state.fx; if (!fx) return;
-  if (!state.fx.rates.CNY) { /* 无 */ }
   const meta = $('#fxMeta');
   const t = new Date(fx.ts || Date.now());
   const src = fx.source === 'fallback' ? '内置备用汇率（接口暂不可用）' : fx.source;
@@ -3452,7 +3514,7 @@ function renderFx() {
 ['fxAmount'].forEach((id) => $('#' + id)?.addEventListener('input', fxConvert));
 ['fxFrom', 'fxTo'].forEach((id) => $('#' + id)?.addEventListener('change', fxConvert));
 $('#fxSwap')?.addEventListener('click', () => { const a = $('#fxFrom'), b = $('#fxTo'); const t = a.value; a.value = b.value; b.value = t; fxConvert(); });
-$('#fxRefresh')?.addEventListener('click', async () => { toast('正在刷新汇率…'); await loadFx(true); toast('汇率已刷新'); });
+$('#fxRefresh')?.addEventListener('click', async () => { toast('正在刷新汇率…'); const ok = await loadFx(true); if (ok !== false) toast('汇率已刷新'); });
 
 // 进入工作台时初始化下拉与汇率（后续 setView 会再刷新数据）
 fillCurSelects();

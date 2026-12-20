@@ -40,14 +40,20 @@ export async function syncContactsNow(verbose = false) {
 export function getQr() { return st.qr; }
 export function getSocket() { return sock; }
 
+// 带超时的 Promise：完成后清除定时器，避免频繁查号/读签名堆积残留 timer
+function withTimeout(promise, ms, message = 'timeout') {
+  let timer = null;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+  ]).finally(() => { if (timer) clearTimeout(timer); });
+}
+
 /** 读取客户 WhatsApp 个性签名（About），用于头像资料卡；失败/不支持时返回空串 */
 export async function fetchWaAbout(jid) {
   if (!sock || st.state !== 'connected') return '';
   try {
-    const r = await Promise.race([
-      sock.fetchStatus(jid),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000)),
-    ]);
+    const r = await withTimeout(sock.fetchStatus(jid), 5000);
     return String(r?.status || '').slice(0, 200);
   } catch { return ''; }
 }
@@ -58,10 +64,7 @@ export async function checkWaNumber(phoneRaw) {
   const digits = String(phoneRaw || '').replace(/\D/g, '');
   if (digits.length < 7 || digits.length > 15) return { ok: false, error: '号码格式不正确（需带国家区号）' };
   try {
-    const r = await Promise.race([
-      sock.onWhatsApp(`${digits}@s.whatsapp.net`),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000)),
-    ]);
+    const r = await withTimeout(sock.onWhatsApp(`${digits}@s.whatsapp.net`), 8000);
     const hit = Array.isArray(r) ? r.find((x) => x && x.exists) : null;
     return { ok: true, exists: !!hit, jid: hit?.jid || `${digits}@s.whatsapp.net` };
   } catch (e) {
@@ -256,7 +259,7 @@ export async function requestPairing(phoneRaw) {
 export async function resetAuth() {
   sockGen++; // 旧 socket 事件全部失效
   try { sock?.ev?.removeAllListeners?.(); } catch {}
-  try { if (sock) await Promise.race([sock.logout().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); } catch {}
+  try { if (sock) await withTimeout(sock.logout().catch(() => {}), 3000); } catch {}
   try { sock?.end?.(new Error('reset')); } catch {}
   sock = null;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }

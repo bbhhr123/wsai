@@ -14,15 +14,28 @@ import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow } from './wa.js';
 import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
-import { primeTranslateCache, chatDirect } from './llm.js';
+import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
 import { buildQuoteText } from './quotetext.js';
+import { translateDocEnglish } from './docenglish.js';
 import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
+
+// 单证输出前准备：把用户填写的中文商品名/公司名/备注/国家等翻成英文（带缓存），并兜底清洗残留中文
+async function englishDocContext(doc) {
+  let company = {};
+  try { company = JSON.parse(db.getSetting('company') || '{}'); } catch {}
+  try {
+    return await translateDocEnglish(doc, company, (text, lang) => translateToLang(text, lang || 'en', { priority: true }));
+  } catch (e) {
+    console.warn('[doc-english] 翻译失败，使用兜底清洗:', e.message);
+    return translateDocEnglish(doc, company, null);
+  }
+}
 
 // 去掉敏感字段后的设置（Key 永不下发前端）
 function publicSettings() {
@@ -103,7 +116,10 @@ app.post('/api/login', async (c) => {
 app.post('/api/logout', (c) => {
   const t = getCookie(c, 'wsai_token');
   if (t) tokens.delete(t);
-  deleteCookie(c, 'wsai_token', { path: '/' });
+  deleteCookie(c, 'wsai_token', {
+    path: '/', httpOnly: true, sameSite: 'Lax',
+    secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
+  });
   return c.json({ ok: true });
 });
 
@@ -899,6 +915,9 @@ app.post('/api/docs', async (c) => {
           }
         } catch {}
       }
+      if (cur !== 'CNY' && !(Number(body.fx_rate) > 0 && Number.isFinite(Number(body.fx_rate)))) {
+        return c.json({ error: '汇率无效，无法把人民币单价折算为报价币种，请刷新汇率或手动填写后再保存' }, 400);
+      }
     }
     const doc = db.saveDoc(body || {});
     return c.json({ ok: true, doc });
@@ -907,13 +926,13 @@ app.post('/api/docs', async (c) => {
   }
 });
 
-// 一键复制用：返回排版好的文字版报价单（WhatsApp/微信/邮件可直接粘贴）
-app.get('/api/docs/:id/text', (c) => {
+// 一键复制用：返回排版好的全英文文字版报价单（WhatsApp/微信/邮件可直接粘贴）
+app.get('/api/docs/:id/text', async (c) => {
   const doc = db.getDoc(c.req.param('id'));
   if (!doc) return c.json({ error: '单证不存在' }, 404);
-  let company = {};
-  try { company = JSON.parse(db.getSetting('company') || '{}'); } catch {}
-  return c.json({ text: buildQuoteText(doc, company) });
+  c.header('Cache-Control', 'no-store');
+  const en = await englishDocContext(doc);
+  return c.json({ text: buildQuoteText(en.doc, en.company) });
 });
 
 app.post('/api/docs/:id/status', async (c) => {
@@ -928,12 +947,12 @@ app.delete('/api/docs/:id', (c) => {
   return db.deleteDoc(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '单证不存在' }, 404);
 });
 
-app.get('/api/docs/:id/print', (c) => {
+app.get('/api/docs/:id/print', async (c) => {
   const doc = db.getDoc(c.req.param('id'));
   if (!doc) return c.text('Doc not found', 404);
-  let company = {};
-  try { company = JSON.parse(db.getSetting('company') || '{}'); } catch {}
-  return c.html(renderDocHtml(doc, company));
+  c.header('Cache-Control', 'no-store');
+  const en = await englishDocContext(doc);
+  return c.html(renderDocHtml(en.doc, en.company));
 });
 
 // ---------- 客户头像（需登录；按需从 WhatsApp 取预览头像并本地缓存） ----------
@@ -945,11 +964,13 @@ app.get('/api/avatar/:jid', async (c) => {
   if (!/^[A-Za-z0-9@._:-]{5,80}$/.test(jid)) return c.json({ error: 'bad jid' }, 400);
   let fp = null;
   try { fp = await getAvatar(jid); } catch {}
-  if (!fp || !fp.startsWith(config.avatarsDir + path.sep) || !fs.existsSync(fp)) {
+  if (!fp || !fp.startsWith(config.avatarsDir + path.sep)) {
     return new Response(BLANK_GIF, { status: 200, headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'private, max-age=180' } });
   }
   const ext = fp.split('.').pop().toLowerCase();
-  const buf = fs.readFileSync(fp);
+  let buf = null;
+  try { buf = await fs.promises.readFile(fp); } catch {}
+  if (!buf || !buf.length) return new Response(BLANK_GIF, { status: 200, headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'private, max-age=180' } });
   return new Response(buf, { headers: { 'Content-Type': AV_MIME[ext] || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' } });
 });
 
@@ -963,12 +984,13 @@ const MIME = {
   ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', zip: 'application/zip', rar: 'application/vnd.rar',
 };
-app.get('/api/media/:name', (c) => {
+app.get('/api/media/:name', async (c) => {
   const name = c.req.param('name');
   if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..') || name.startsWith('.')) return c.json({ error: 'bad name' }, 400);
   const fp = path.join(config.mediaDir, name);
-  if (!fp.startsWith(config.mediaDir + path.sep) || !fs.existsSync(fp)) return c.json({ error: 'not found' }, 404);
-  const buf = fs.readFileSync(fp);
+  if (!fp.startsWith(config.mediaDir + path.sep)) return c.json({ error: 'not found' }, 404);
+  let buf = null;
+  try { buf = await fs.promises.readFile(fp); } catch { return c.json({ error: 'not found' }, 404); }
   const ext = name.split('.').pop().toLowerCase();
   return new Response(buf, { headers: { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' } });
 });
@@ -985,6 +1007,7 @@ app.use('/*', async (c, next) => {
 app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
+try { const n = db.migrateDocCountries(); if (n > 0) console.log(`[db] 已把 ${n} 张历史单证的中文国家名改为英文`); } catch {}
 startWa();
 try { sanitizeStoredKeys(); } catch (e) { console.warn('[models] 自愈清理失败:', e.message); }
 try { const n = fixFakeLidContacts(); if (n) console.log(new Date().toISOString(), `[lid] 清理 ${n} 条被误当成手机号的匿名号记录`); } catch {}

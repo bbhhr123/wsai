@@ -469,8 +469,8 @@ export function moqClearlySatisfied(text, slots = {}, settings = {}) {
   if (maxQty <= 0) return false;
   if (maxQty >= orderMoq) return true;
   let styles = 0;
-  const reStyles = /(\d{1,3})\s*(?:designs?|de[gs]ins?|styles?|models?|款式|款)\b/i;
-  const ms = s.match(reStyles) || s.match(/(?:designs?|de[gs]ins?|styles?|models?|款式|款)[^\d]{0,8}(\d{1,3})/i);
+  const reStyles = /(\d{1,3})\s*(?:designs?|de[gs]ins?|styles?|models?|款式|款)(?![a-z])/i;
+  const ms = s.match(reStyles) || s.match(/(?:designs?|de[gs]ins?|styles?|models?|款式|款)(?![a-z])[^\d]{0,8}(\d{1,3})/i);
   if (ms) styles = Number(ms[1]) || 0;
   if (maxQty >= styleMoq && styles >= 2 && maxQty * styles >= orderMoq) return true;
   if (maxQty >= styleMoq && /per\s+(?:style|design|unit)|each\s+(?:style|design)|每款|每个/i.test(s) && styles >= 1 && maxQty * styles >= orderMoq) return true;
@@ -490,8 +490,17 @@ export function stripMoqPitch(text) {
 // 判断客户是不是在“问我们的 MOQ”，而不是在陈述自己的起订量/采购量（如 minimum order 200 pcs）
 export function isAskingMoqQuestion(text) {
   const s = String(text || '');
-  if (/起订量|最低起订|最少起订|最小起订/.test(s)) return /多少|什么|请问|吗|？|\?|怎么|能否|可以|要求|政策|你们|你的|贵司/i.test(s);
-  if (/\bmoq\b/i.test(s)) return /\?|？|\bwhat\b|\bhow many\b|\byour\b|\bminimum order quantity\b|\bdo you\b|\bcan i\b|\bis it\b|\btell me\b/i.test(s);
+  if (/起订量|最低起订|最少起订|最小起订/.test(s)) {
+    const ownCn = /(?:我们|我司|我方|我们的|自己)[^。！？\n]{0,12}(?:起订量|最低起订)|(?:起订量|最低起订)[^。！？\n]{0,8}(?:是|为|\d)/.test(s);
+    const askCn = /多少|什么|请问|吗|？|\?|怎么|能否|可以|要求|政策|你们|你的|贵司/i.test(s);
+    if (ownCn && !askCn) return false;
+    return askCn;
+  }
+  // 客户陈述自己的 MOQ（如 "Our MOQ is 200 pcs, can you match?"）不是问我们的起订量，不应触发保留 MOQ 说教
+  const ownMoq = /\b(?:our|my)\b[^.!?\n]{0,30}\bmoq\b|\bwe\s+(?:have|need|require)\b[^.!?\n]{0,30}\bmoq\b|\bmoq\s*(?:is|of|=|:)\s*\d+/i.test(s);
+  const askOurMoq = /\b(?:your|ur)\s+moq\b|\bwhat(?:'s|\s+is)\s+(?:your|the)\s+moq\b|\bmoq\s*[?？]|\bdo you have\s+(?:a\s+|an\s+)?moq\b|\bcan\s+i\s+(?:order|get)\b[^.!?\n]{0,30}\bmoq\b|\b(?:your|ur)\s+(?:minimum|moq)\b/i.test(s);
+  if (ownMoq && !askOurMoq) return false;
+  if (/\bmoq\b/i.test(s)) return askOurMoq || /[?？]/.test(s) || /\bwhat\b|\bhow many\b|\bdo you\b|\bcan i\b|\bis it\b|\btell me\b/i.test(s);
   return /(?:your|ur)\s+(?:minimum|moq)|what(?:'s|\s+is)\s+(?:your|the)\s+minimum|how\s+many\s+(?:pcs|pieces)\s+(?:is\s+)?(?:your\s+)?minimum|can\s+i\s+order\s+(?:less|fewer|a small|smaller)/i.test(s);
 }
 
@@ -1149,7 +1158,13 @@ export async function aiRespond(jid, sendWithPacing) {
   if (!contact || contact.status !== 'ai') return { skipped: 'not_ai' };
   if ((contact.bot_turns || 0) >= config.ai.maxBotTurns) {
     db.updateContact(jid, { status: 'human', needs_human: 1, ai_next_followup_at: 0 });
-    try { db.addEvent(jid, 'ai', `AI 已自动对话 ${contact.bot_turns} 轮，达到上限，转人工接管`); } catch {}
+    try { db.addEvent(jid, 'handoff', `AI 已自动对话 ${contact.bot_turns} 轮，达到上限，已停止 AI 托管并转人工接管`); } catch {}
+    try {
+      const fc = db.getContact(jid);
+      if (fc) ssePublish('contact', { jid, contact: fc });
+      const lastEv = (db.listEvents(jid, 1) || [])[0];
+      ssePublish('handoff', { jid, contact: fc, content: lastEv?.content || `AI 已自动对话 ${contact.bot_turns} 轮，达到上限，已转人工接管`, ts: lastEv?.ts || Date.now(), id: lastEv?.id || 0, quoteReady: false });
+    } catch {}
     return { skipped: 'max_turns' };
   }
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) {
@@ -1168,16 +1183,22 @@ export async function aiRespond(jid, sendWithPacing) {
     return { error: 'llm' };
   }
   if (!parsed) return { skipped: 'bad_json' };
+  // LLM 调用可能持续数秒：期间老板可能已手动接管/发消息，或关闭全局 AI；
+  // 必须放弃本轮，避免抢话发旧回复，或把已被人工接管的状态改回 AI。
+  const cFresh = db.getContact(jid);
+  if (!cFresh || cFresh.status !== 'ai') return { skipped: 'raced_takeover' };
+  if (String(db.getSetting('ai_global') || '1') !== '1') return { skipped: 'global_off' };
+  let replies = normReplies(parsed).slice(0, 2);
 
-  const lang = customerOutLang(contact, parsed.lang, history);
-  const lead = scoreLead({ ...(contact.slots || {}), ...(parsed.slots || {}) }, settings);
+  const lang = customerOutLang(cFresh, parsed.lang, history);
+  const lead = scoreLead({ ...(cFresh.slots || {}), ...(parsed.slots || {}) }, settings);
   const slots = lead.slots;
   const { grade, score, allCore } = lead;
 
   let action = ['continue', 'handoff', 'finish', 'close'].includes(parsed.action) ? parsed.action : 'continue';
   const modelAction = action;
-  let status = contact.status;
-  let needsHuman = contact.needs_human || 0;
+  let status = cFresh.status;
+  let needsHuman = cFresh.needs_human || 0;
 
   // 本轮客户意图 + 图片识别 + 销售资格 + 报价状态（先算好，后续状态机/红线/链接与发图共用）
   const links = siteLinks(lang);
@@ -1229,7 +1250,7 @@ export async function aiRespond(jid, sendWithPacing) {
       }
       if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认').replace(/\bdeposit\b/gi, '全款');
       // 样品硬性规定：客户没有明确索要样品时，自动删掉模型擅自提到的寄样/做样/样品句子
-      if (!SAMPLE_ASK_RE.test(inboundRecent)) {
+      if (!SAMPLE_ASK_RE.test(recentInboundWindow || inboundRecent)) {
         if (SAMPLE_MENTION_RE.test(r.t)) {
           const cleaned = stripSampleSentences(r.t);
           if (cleaned) r.t = cleaned;
@@ -1329,8 +1350,14 @@ export async function aiRespond(jid, sendWithPacing) {
 
   // 发送（每条按真人节奏：正在输入 → 随机延迟 → 发出）
   const sentList = [];
+  let racedOut = false;
+  const stillAi = () => {
+    const live = db.getContact(jid);
+    return !!(live && live.status === 'ai' && String(db.getSetting('ai_global') || '1') === '1');
+  };
   try {
     for (const r of replies) {
+      if (!stillAi()) { racedOut = true; break; }
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       let sentId = null;
       sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
@@ -1349,11 +1376,13 @@ export async function aiRespond(jid, sendWithPacing) {
     console.error('[ai] 发送失败:', e.message);
     if (!sentList.length) return { error: 'send' };
   }
+  if (racedOut) return { skipped: 'raced_takeover', partial: sentList.length };
   if (!sentList.length) return { error: 'send' };
   // 自动补发匹配的产品图（说明=产品名+产品页链接；失败不影响文字已送达）
   const sentImages = [];
   if (mediaSendFn && mediaToSend.length) {
     for (const p of mediaToSend) {
+      if (!stillAi()) { racedOut = true; break; }
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       try {
         const caption = `${p.title}${p.url ? '\n' + p.url : ''}`.slice(0, 900);
@@ -1372,29 +1401,33 @@ export async function aiRespond(jid, sendWithPacing) {
     }
   }
 
+  if (racedOut) return { skipped: 'raced_takeover', partial: sentList.length, images: sentImages.length };
+  // 发送/发图期间也可能被人工接管：落库前再确认一次，绝不能把人工状态覆盖回 AI
+  const cAfter = db.getContact(jid);
+  if (!cAfter || cAfter.status !== 'ai') return { skipped: 'raced_takeover', partial: sentList.length, images: sentImages.length };
   const now = Date.now();
-  const quoteHandoff = quoteReady && (contact.status !== 'human' || !contact.needs_human);
-  const handoffNow = status === 'human' && (contact.status !== 'human' || !contact.needs_human);
-  const patch = applyAiProfile(jid, contact, parsed, lead);
+  const quoteHandoff = quoteReady && (cFresh.status !== 'human' || !cFresh.needs_human);
+  const handoffNow = status === 'human' && (cFresh.status !== 'human' || !cFresh.needs_human);
+  const patch = applyAiProfile(jid, cFresh, parsed, lead);
   const followupMin = Math.max(0, Math.min(4320, Number(parsed.next_followup_minutes) || 0));
   const nextAt = (status === 'ai' && followupMin >= 5) ? now + followupMin * 60000 : 0;
   db.updateContact(jid, {
     ...patch,
     slots, grade, score,
-    summary: String(parsed.summary || contact.summary || '').slice(0, 300),
+    summary: String(parsed.summary || cFresh.summary || '').slice(0, 300),
     lang, status, needs_human: needsHuman,
-    bot_turns: (contact.bot_turns || 0) + 1,
+    bot_turns: (cFresh.bot_turns || 0) + 1,
     last_ts: now,
     ai_next_followup_at: nextAt,
   });
   try {
-    const gradeChanged = (contact.grade || '') !== (grade || '');
-    const statusChanged = (contact.status || '') !== status;
+    const gradeChanged = (cFresh.grade || '') !== (grade || '');
+    const statusChanged = (cFresh.status || '') !== status;
     if (quoteHandoff) db.addEvent(jid, 'handoff', `报价信息已齐（款式+数量+真实地址+邮编），已停止 AI 托管并转人工，等待制作报价单`);
     else if (handoffNow) db.addEvent(jid, 'handoff', `AI 请求人工接管${action === 'handoff' ? '' : '（客户需要人工跟进）'}`);
     else if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类，已礼貌收尾`);
     else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）${grade === 'A' ? '，标记待人工报价/PI，AI 继续跟进' : ''}`);
-    else if (grade === 'A' && action === 'handoff' && !contact.needs_human) db.addEvent(jid, 'ai', `AI 判定 A 类高意向（${score} 分），待人工出报价/PI，AI 继续跟进`);
+    else if (grade === 'A' && action === 'handoff' && !cFresh.needs_human) db.addEvent(jid, 'ai', `AI 判定 A 类高意向（${score} 分），待人工出报价/PI，AI 继续跟进`);
   } catch {}
   // 毫秒级推送：AI 回复/送达回执/转人工状态立刻同步到网页
   try {
@@ -1451,10 +1484,11 @@ export async function aiFollowup(jid, sendWithPacing) {
   const cNow = db.getContact(jid);
   if (!cNow || cNow.status !== 'ai' || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
 
+  const fuRecentIn = history.filter((m) => m && m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
   const lang = customerOutLang(contact, parsed.lang, history);
   let replies = normReplies(parsed).slice(0, 2);
   if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
-  const fuAskedSample = SAMPLE_ASK_RE.test(latestIntentText(history));
+  const fuAskedSample = SAMPLE_ASK_RE.test(`${latestIntentText(history)}\n${fuRecentIn}`);
   for (const r of replies) {
     const rl = redlineCheck(r.t);
     if (!rl.ok) { r.t = pickT('price_safe', lang); r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？'; }
@@ -1464,7 +1498,6 @@ export async function aiFollowup(jid, sendWithPacing) {
       if (SAMPLE_MENTION_RE.test(r.zh || '')) r.zh = stripSampleSentences(r.zh);
     }
   }
-  const fuRecentIn = history.filter((m) => m && m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
   replies = filterMoqPitchReplies(replies, lang, { history, slots: cNow.slots || {}, settings, inboundRecent: fuRecentIn });
   replies = filterDuplicateReplies(replies, history, lang, { inboundRecent: fuRecentIn });
   // 出站语言硬守卫（跟进）：客户不是中文客户时，发出的每条消息绝不能含中文；模型跑偏则强制翻译或丢弃
@@ -1484,8 +1517,11 @@ export async function aiFollowup(jid, sendWithPacing) {
     replies = fixed.length ? fixed : [{ t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') }];
   }
   const sent = [];
+  let fuRaced = false;
   try {
     for (const r of replies) {
+      const live = db.getContact(jid);
+      if (!live || live.status !== 'ai' || String(db.getSetting('ai_global') || '1') !== '1') { fuRaced = true; break; }
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       const sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
       const ts = Date.now();
@@ -1498,6 +1534,11 @@ export async function aiFollowup(jid, sendWithPacing) {
     console.warn('[ai-fu] 发送失败:', e.message);
     if (!sent.length) { followupBackoff(jid, 'send'); return { error: 'send' }; }
   }
+  if (fuRaced) return { skipped: 'raced', bubbles: sent.length };
+  if (!sent.length) return { skipped: 'daily_cap' };
+  // 发送期间若老板手动接管/回复，不能继续把 AI 跟进计数与状态写回
+  const cAfter = db.getContact(jid);
+  if (!cAfter || cAfter.status !== 'ai') return { skipped: 'raced', bubbles: sent.length };
   fuFailCount.delete(jid);
   const now = Date.now();
   const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
@@ -1531,7 +1572,7 @@ export async function runAiFollowups(sendWithPacing) {
     const now = Date.now();
     // LLM 刚批量失败时先冷却 2 分钟，避免每 60 秒继续打模型接口
     if (lastLlmFailAt && now - lastLlmFailAt < 2 * 60000) return { done: 0, cooldown: true };
-    const rows = db.listAiFollowupCandidates(now, 30);
+    const rows = db.listAiFollowupCandidates(now, 30, maxF, minIdle);
     let done = 0;
     for (const r of rows) {
       const c = db.getContact(r.jid);
@@ -1562,8 +1603,9 @@ export async function suggestReplies(jid) {
   const settings = db.allSettings();
   const company = companyFacts(settings);
   const id = agentIdentity(settings);
-  const links = siteLinks(contact.lang || 'en');
   const history = db.getRecentMessages(jid, 12);
+  const lang = customerOutLang(contact, '', history);
+  const links = siteLinks(lang);
   const inbound = history.filter((m) => m.dir === 'in').slice(-2).map((m) => m.text).join(' ').slice(0, 300);
   const intentText = latestIntentText(history).slice(0, 300);
   const recentInSug = history.filter((m) => m && m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
@@ -1572,9 +1614,8 @@ export async function suggestReplies(jid) {
   const sampleSug = SAMPLE_ASK_RE.test(`${intentText}\n${recentInSug}`);
   const imgHitSug = latestImageRecognition(history);
   const imgBriefSug = imageRecognitionBrief(imgHitSug);
-  const recViewsSug = imgHitSug ? recognizedProductViews(imgHitSug.rec, contact.lang || 'en') : [];
-  const kbCtx = String(buildKbContext(`${intentText} ${imgBriefSug.text} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, contact.lang || 'en') || '').slice(0, 1900);
-  const lang = customerOutLang(contact, '', history);
+  const recViewsSug = imgHitSug ? recognizedProductViews(imgHitSug.rec, lang) : [];
+  const kbCtx = String(buildKbContext(`${intentText} ${imgBriefSug.text} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, lang) || '').slice(0, 1900);
   const wantsCatSug = wantsCatalogOrDesign(intentText);
   const matchedSug = mergeProductLists(recViewsSug.slice(0, 1), findMatchingProducts(`${intentText} ${imgBriefSug.text} ${contact.slots?.product || ''}`, contact.slots || {}, lang, 2), 3);
   const slotsForPolicySug = { ...(contact.slots || {}), product: contact.slots?.product || imgBriefSug.productTitle || '' };
@@ -1703,7 +1744,7 @@ ${conv || '（暂无）'}
     out = [{ label: '提供微信', zh: `加我微信 ${wx}，方便给你发目录和细节。`, target: wechatMsgText(lang, wx) }, ...out].slice(0, 3);
   }
   // 样品硬性规定：客户没主动要样品时，过滤掉模型建议里擅自提寄样/做样的选项
-  if (!SAMPLE_ASK_RE.test(intentText)) {
+  if (!sampleSug) {
     out = out.filter((s) => !SAMPLE_MENTION_RE.test(s.zh || '') && !SAMPLE_MENTION_RE.test(s.target || ''));
     if (!out.length) out = [{ label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) }];
   }

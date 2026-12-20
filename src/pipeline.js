@@ -31,7 +31,14 @@ function withTimeout(promise, ms, message) {
 }
 
 // 本进程发出的消息 id（AI + 网页人工），用于区分“手机手动发的 fromMe”
+// 上限 5000 条（插入顺序淘汰最旧），长期运行不会无限吃内存；DB 消息本身仍可用 db.hasMessage 判定
 const sentIds = new Set();
+const SENT_IDS_MAX = 5000;
+function trackSentId(id) {
+  if (!id) return;
+  sentIds.add(String(id));
+  while (sentIds.size > SENT_IDS_MAX) sentIds.delete(sentIds.values().next().value);
+}
 // 每个联系人一条串行队列，避免并发抢话
 const queues = new Map();
 function enqueue(jid, fn) {
@@ -720,7 +727,7 @@ export async function sendPaced(jid, text) {
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const sent = await sockRef.sendMessage(jid, { text });
   const id = sent?.key?.id || '';
-  if (id) sentIds.add(id);
+  if (id) trackSentId(id);
   db.bumpOutCount();
   return id;
 }
@@ -745,15 +752,23 @@ export async function sendAiImage(jid, url, caption = '', meta = {}) {
   const fp = path.join(config.mediaDir, storedName);
   fs.writeFileSync(fp, buf);
   const cap = String(caption || '').trim().slice(0, 1024);
+  // 产品标题若来自知识库且含中文，发送前强制翻译成客户语言；译文失败/仍含中文则不发送该图
+  let outCap = cap;
+  if (HAN_RE.test(cap)) {
+    const tgt = outgoingTargetLang(db.getContact(jid));
+    const translated = await translateToLang(cap, tgt, { priority: false }).catch(() => '');
+    if (!translated || HAN_RE.test(translated)) throw new Error('产品图说明翻译失败，已跳过发送');
+    outCap = String(translated).trim();
+  }
   let sent;
   try {
-    sent = await sockRef.sendMessage(jid, { image: buf, mimetype: mime, caption: cap });
+    sent = await sockRef.sendMessage(jid, { image: buf, mimetype: mime, caption: outCap });
   } catch (e) { try { fs.unlinkSync(fp); } catch {} throw e; }
   const sentId = sent?.key?.id || mid;
-  if (sent?.key?.id) sentIds.add(sent.key.id);
+  if (sent?.key?.id) trackSentId(sent.key.id);
   db.bumpOutCount();
   db.addMessage({
-    id: sentId, jid, dir: 'out', sender: 'ai', type: 'image', text: cap, translated: '', media: storedName,
+    id: sentId, jid, dir: 'out', sender: 'ai', type: 'image', text: outCap, translated: '', media: storedName,
     ts: now, wa_ts: now, ack: 1, ack_ts: now, meta: JSON.stringify({ ...(meta || {}), ai: 1, productImage: 1 }),
   });
   db.bumpLastTs(jid, now);
@@ -763,13 +778,17 @@ export async function sendAiImage(jid, url, caption = '', meta = {}) {
 setMediaSendFn(sendAiImage);
 
 /** 人工即时发送：不等待模拟打字延迟（翻译完立刻发），保证你网页发消息给客户是秒发 */
+function protoQuoted(jid, info) {
+  if (!info || !info.id) return undefined;
+  return {
+    key: { remoteJid: jid, fromMe: info.dir === 'out', id: info.id },
+    message: { conversation: String(info.text || ' ').slice(0, 500) },
+  };
+}
 export async function sendNow(jid, text, opts = {}) {
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
-  const quoted = opts.quoted && opts.quoted.id ? {
-    key: { remoteJid: jid, fromMe: opts.quoted.dir === 'out', id: opts.quoted.id },
-    message: { conversation: String(opts.quoted.text || ' ').slice(0, 500) },
-  } : undefined;
+  const quoted = protoQuoted(jid, opts.quoted);
   let sent;
   try {
     sent = await sockRef.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
@@ -780,7 +799,7 @@ export async function sendNow(jid, text, opts = {}) {
     sent = await sockRef.sendMessage(jid, { text });
   }
   const id = sent?.key?.id || '';
-  if (id) sentIds.add(id);
+  if (id) trackSentId(id);
   db.bumpOutCount();
   return id;
 }
@@ -806,8 +825,12 @@ async function handleOne(sock, m) {
   if (raw?.reactionMessage) {
     const r = raw.reactionMessage;
     const targetId = r.key?.id;
-    if (targetId && db.hasMessage(targetId)) {
-      try { db.setReaction(targetId, String(r.text || '').trim()); } catch {}
+    const target = targetId ? db.getMessage(targetId) : null;
+    if (target) {
+      try {
+        db.setReaction(targetId, String(r.text || '').trim());
+        ssePublish('msg', { jid: target.jid, message: db.getMessage(targetId), contact: db.getContact(target.jid) });
+      } catch {}
     }
     return;
   }
@@ -827,10 +850,11 @@ async function handleOne(sock, m) {
     if (media && !mediaName) queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
     db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
-    if (c && c.status === 'ai') {
+    if (c && (c.status === 'ai' || c.needs_human)) {
       cancelScheduledAi(jid);
-      db.updateContact(jid, { status: 'human', needs_human: 0 });
-      log(`[takeover] 检测到手机手动回复，AI 已暂停: ${jid}`);
+      db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+      if (c.status === 'ai') log(`[takeover] 检测到手机手动回复，AI 已暂停: ${jid}`);
+      else if (c.needs_human) log(`[takeover] 检测到手机手动回复，已清除待人工提醒: ${jid}`);
     }
     pushMsgEvent(jid, id, { contactChanged: true });
     return;
@@ -1197,7 +1221,7 @@ async function runTranslateJob(jid, limit) {
     try {
       const text = r.text.length > TR.maxTextLen ? r.text.slice(0, TR.maxTextLen) : r.text;
       const { zh, lang } = await translateInbound(text);
-      if (zh) db.setTranslated(r.id, zh); // 译文入库（messages.translated），下次直接读库不再调模型
+      if (zh) { db.setTranslated(r.id, zh); try { ssePublish('translate', { jid, id: r.id, translated: zh }); } catch {} } // 译文入库并实时推送
       if (lang && lang !== 'zh' && c && (c.bot_turns || 0) === 0 && c.lang !== lang) {
         db.updateContact(jid, { lang });
         c = { ...c, lang };
@@ -1239,7 +1263,7 @@ export function cleanupMedia({
 
 const HAN_RE = /[\u3400-\u9fff]/;
 const OUT_LANG_OK = new Set(['en', 'es', 'fr', 'ar', 'ru', 'pt', 'de', 'it', 'tr', 'id', 'vi', 'th', 'fa', 'ur', 'nl', 'pl', 'ja', 'ko']);
-function outgoingTargetLang(c) {
+export function outgoingTargetLang(c) {
   let l = String(c?.lang || '').toLowerCase().trim().slice(0, 2);
   if (OUT_LANG_OK.has(l)) return l;
   // 联系人语言缺失/被误记为 zh 时按最近客户来信字符集推断，默认英语；出站永远不以中文为目标语言
@@ -1252,7 +1276,7 @@ function outgoingTargetLang(c) {
       if (/\p{Script=Arabic}/u.test(t)) return 'ar';
       if (/[ñ¿¡]|\b(el|la|los|las|precio|cuánto|necesito|hola)\b/i.test(t)) return 'es';
       if (/[ãõç]|\b(você|nao|não|preço|olá)\b/i.test(t)) return 'pt';
-      break;
+      // 最新来信可能只是 "ok"/数字，继续翻看更早来信直到识别出语言，不能只看第一条就放弃
     }
   } catch {}
   return 'en';
@@ -1338,7 +1362,8 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const rawCap = String(caption || '').trim().slice(0, 1024);
   const now = Date.now();
   const mid = `om-${now}-${Math.random().toString(36).slice(2, 8)}`;
-  const ext = (String(fileName || '').split('.').pop() || mimeExt(mime, k)).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
+  const dot = String(fileName || '').match(/\.([A-Za-z0-9]{1,6})$/);
+  const ext = ((dot && dot[1]) || mimeExt(mime, k) || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6) || 'bin';
   const storedName = `${mid}.${ext}`;
   fs.mkdirSync(config.mediaDir, { recursive: true });
   const filePath = path.join(config.mediaDir, storedName);
@@ -1361,17 +1386,25 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
     : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap }
     : k === 'audio' ? { audio: buffer, mimetype: mime }
     : { document: buffer, mimetype: mime, fileName: safeFileName, caption: outCap };
-  const { stored, quoted } = buildReplyTo(jid, replyTo);
+  const { stored, quoted: quotedInfo } = buildReplyTo(jid, replyTo);
+  const quoted = protoQuoted(jid, quotedInfo);
   let sent;
   try {
     if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
-    sent = await sockRef.sendMessage(jid, content, quoted ? { quoted } : undefined);
+    try {
+      sent = await sockRef.sendMessage(jid, content, quoted ? { quoted } : undefined);
+    } catch (e) {
+      // 被引用的旧消息不在对方服务器时退化为普通媒体发送，避免引用失败导致文件发不出去
+      if (!quoted) throw e;
+      console.warn('[send-media] 引用回复失败，改为普通发送:', e.message);
+      sent = await sockRef.sendMessage(jid, content);
+    }
   } catch (e) {
     try { fs.unlinkSync(filePath); } catch {}
     throw e;
   }
   const sentId = sent?.key?.id || mid;
-  if (sent?.key?.id) sentIds.add(sent.key.id);
+  if (sent?.key?.id) trackSentId(sent.key.id);
   db.bumpOutCount();
   const metaOut = JSON.stringify({ ...(k === 'document' ? { fileName: safeFileName } : {}), human: 1, orig: !capTranslated, translated: capTranslated ? 1 : 0 });
   db.addMessage({
@@ -1414,16 +1447,20 @@ export async function forwardMessage(messageId, targetJid) {
   if (target.jid === src.jid) throw new Error('不能转发给同一客户');
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   const now = Date.now();
-  if (MEDIA_KINDS.includes(src.type) && src.media) {
+  if (MEDIA_KINDS.includes(src.type)) {
+    // 媒体消息（图片/视频/语音/文件）禁止降级成 "[图片]" 等占位文本发出去
+    if (!src.media) throw new Error('该媒体消息没有可转发的原文件');
     const fp = path.join(config.mediaDir, src.media);
-    if (fs.existsSync(fp)) {
-      const buffer = fs.readFileSync(fp);
-      const res = await humanSendMedia(target.jid, {
-        buffer, mimetype: mimeFromFile(src.media), fileName: `${src.type}.${src.media.split('.').pop() || 'bin'}`,
-        kind: src.type, caption: src.text || '', replyTo: '',
-      });
-      return { ok: true, to: target.jid, type: src.type, id: res.id };
-    }
+    let buffer = null;
+    try { buffer = await fs.promises.readFile(fp); } catch {}
+    if (!buffer || !buffer.length) throw new Error('原媒体文件已过期或不存在，无法转发');
+    const rawSrcText = String(src.text || '').trim();
+    const srcCaption = /^\[[^\]]{1,20}\]$/.test(rawSrcText) ? '' : rawSrcText; // 去掉 [图片]/[文件] 等媒体占位符
+    const res = await humanSendMedia(target.jid, {
+      buffer, mimetype: mimeFromFile(src.media), fileName: `${src.type}.${src.media.split('.').pop() || 'bin'}`,
+      kind: src.type, caption: srcCaption, replyTo: '',
+    });
+    return { ok: true, to: target.jid, type: src.type, id: res.id };
   }
   const text = String(src.text || '').trim();
   if (!text) throw new Error('该消息没有可转发的内容');
@@ -1433,8 +1470,9 @@ export async function forwardMessage(messageId, targetJid) {
   const sentId = await sendNow(target.jid, outText);
   const fwId = sentId || `fw-${now}-${Math.random().toString(36).slice(2, 8)}`;
   db.addMessage({ id: fwId, jid: target.jid, dir: 'out', sender: 'human', type: 'text', text: outText, translated: tr.translated ? text : '', ts: now, wa_ts: now, ack: 1, ack_ts: now, meta: tr.translated ? JSON.stringify({ human: 1, translated: 1, fwd: 1, tgtLang: tr.tgtLang }) : 'orig' });
-  db.updateContact(target.jid, { status: 'human', needs_human: 0 });
+  db.updateContact(target.jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
   db.bumpLastTs(target.jid, now);
+  db.clearUnread(target.jid);
   pushMsgEvent(target.jid, fwId, { contactChanged: true });
   return { ok: true, to: target.jid, type: 'text', id: fwId };
 }

@@ -36,9 +36,10 @@ add('HTML：回到底部按钮位于 chat-body 内、带未读计数与无障碍
 });
 
 // 3. 静态资源版本
-add('静态资源版本升到 v=28 且无旧版引用', () => {
+add('静态资源版本已升级且无旧版引用', () => {
   const html = htmlSrc();
-  assert(html.includes('/app.js?v=28') && html.includes('/style.css?v=28'), '静态资源版本未升到 v=28');
+  const m = html.match(/\/app\.js\?v=(\d+)/);
+  assert(m && Number(m[1]) >= 28 && html.includes(`/style.css?v=${m[1]}`), '静态资源版本未升级或 JS/CSS 版本不一致');
   assert(!/\?v=27/.test(html), '仍有 v=27 引用');
 });
 

@@ -1,6 +1,8 @@
 // 文字版报价单（可直接复制到 WhatsApp / 微信 / 邮件发送）
-// 主显示所选报价币种，人民币作为参考副显示；排版使用 WhatsApp 友好的 *加粗* 与对齐符号。
+// 硬性要求：全英文、绝不出现中文；主显示所选报价币种，人民币作为参考副显示；
+// 排版简洁美观（WhatsApp *加粗*），只保留关键信息：单号日期、客户、贸易条款/付款、明细、合计、汇率、备注。
 import { docItemCny, docFreightCny } from './db.js';
+import { sanitizeDocEnglish } from './docenglish.js';
 
 const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$' };
 
@@ -21,8 +23,10 @@ function fmtDate(ts) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-export function buildQuoteText(doc, company = {}) {
-  if (!doc) return '';
+export function buildQuoteText(rawDoc, rawCompany = {}) {
+  if (!rawDoc) return '';
+  // 同步兜底清洗：即使调用方直接传入中文描述/国家/备注，也绝不输出中文
+  const { doc, company } = sanitizeDocEnglish(rawDoc, rawCompany);
   const isPI = doc.type === 'pi';
   const cur = String(doc.currency || 'USD').toUpperCase();
   const seller = company.name || 'ORIENT CARRY';
@@ -36,24 +40,27 @@ export function buildQuoteText(doc, company = {}) {
   lines.push(`*${isPI ? 'PROFORMA INVOICE' : 'QUOTATION'}*`);
   lines.push(`*${seller}*`);
   lines.push('');
-  lines.push(`Doc No: ${doc.doc_no || '-'}`);
-  lines.push(`Date: ${fmtDate(doc.created_ts) || '-'}`);
-  if (doc.valid_until) lines.push(`${isPI ? 'Payment Terms' : 'Valid Until'}: ${doc.valid_until}`);
-  lines.push('');
-  const toName = [doc.customer_company, doc.customer_name].filter(Boolean).join(' / ');
-  if (toName) lines.push(`*To:* ${toName}`);
-  if (doc.customer_phone) lines.push(`Tel: ${doc.customer_phone}`);
-  if (doc.customer_email) lines.push(`Email: ${doc.customer_email}`);
-  if (doc.customer_country) lines.push(`Country: ${doc.customer_country}`);
-  lines.push('');
-  lines.push(`*Incoterm:* ${doc.incoterm || 'FOB'}${doc.port ? ' ' + doc.port : ''}`);
-  if (doc.payment) lines.push(`*Payment:* ${doc.payment}`);
-  if (doc.lead_time) lines.push(`*Lead Time:* ${doc.lead_time}`);
-  lines.push('');
-  lines.push('────────────────────');
-  lines.push('*ITEMS*');
-  lines.push('────────────────────');
 
+  const meta = [];
+  if (doc.doc_no) meta.push(`Doc: ${doc.doc_no}`);
+  if (fmtDate(doc.created_ts)) meta.push(`Date: ${fmtDate(doc.created_ts)}`);
+  if (meta.length) lines.push(meta.join(' · '));
+  if (doc.valid_until) lines.push(`${isPI && doc.valid_until === doc.payment ? 'Payment Terms' : 'Valid Until'}: ${doc.valid_until}`);
+
+  const toName = [doc.customer_company, doc.customer_name].filter(Boolean).join(' / ');
+  const toLines = [];
+  if (toName) toLines.push(`*To:* ${toName}`);
+  if (doc.customer_country) toLines.push(`Country: ${doc.customer_country}`);
+  if (toLines.length) { lines.push(''); lines.push(...toLines); }
+
+  const trade = [];
+  trade.push(`Incoterm: ${doc.incoterm || 'FOB'}${doc.port ? ' ' + doc.port : ''}`);
+  if (doc.payment) trade.push(`Payment: ${doc.payment}`);
+  if (doc.lead_time) trade.push(`Lead Time: ${doc.lead_time}`);
+  if (trade.length) { lines.push(''); lines.push(...trade); }
+
+  lines.push('');
+  lines.push('*ITEMS*');
   let subtotalCny = 0;
   items.forEach((it, i) => {
     const qty = Number(it.qty) || 0;
@@ -62,36 +69,26 @@ export function buildQuoteText(doc, company = {}) {
     const cnyUnit = showCny ? docItemCny(it, doc) : null;
     const cnyLine = cnyUnit !== null ? cnyUnit * qty : null;
     if (cnyUnit !== null) subtotalCny += cnyLine;
-    lines.push('');
-    lines.push(`*${i + 1}. ${it.desc || 'Item'}*`);
-    if (it.spec) lines.push(`   ${it.spec}`);
-    lines.push(`   Qty: ${qty} ${it.unit || 'pcs'}`);
-    lines.push(`   Unit Price: ${money(price, cur, true)}${cnyUnit !== null ? `  (${cnyMoney(cnyUnit)})` : ''}`);
-    lines.push(`   Amount: ${money(amount, cur)}${cnyLine !== null ? `  (${cnyMoney(cnyLine)})` : ''}`);
+    const title = `${it.desc || 'Item'}${it.spec ? ` — ${it.spec}` : ''}`;
+    lines.push(`${i + 1}. *${title}*`);
+    lines.push(`   Qty: ${qty} ${it.unit || 'pcs'} · Unit Price: ${money(price, cur, true)}${cnyUnit !== null ? ` (${cnyMoney(cnyUnit)})` : ''} · Amount: ${money(amount, cur)}${cnyLine !== null ? ` (${cnyMoney(cnyLine)})` : ''}`);
   });
   if (!items.length) lines.push('(No items)');
-  lines.push('');
-  lines.push('────────────────────');
+
   const subtotal = Number(doc.subtotal) || 0;
   const freight = Number(doc.freight) || 0;
   const total = Number(doc.total) || 0;
   let freightCny = showCny ? docFreightCny(doc) : null;
   if (freightCny === null && showCny) freightCny = freight * rate;
-  const line = (label, val, cny) => lines.push(`${label}: ${money(val, cur)}${cny !== null && cny !== undefined ? `  (${cnyMoney(cny)})` : ''}`);
-  line('Subtotal', subtotal, showCny ? subtotalCny : null);
-  line('Freight', freight, freightCny);
   const totalCny = showCny ? subtotalCny + (Number(freightCny) || 0) : null;
-  lines.push(`*TOTAL (${cur}): ${money(total, cur)}*${totalCny !== null ? `  (${cnyMoney(totalCny)})` : ''}`);
-  if (showCny) {
-    lines.push(`Rate: 1 ${cur} = ${num(rate, 2, 4)} CNY${doc.fx_source ? ` · ${doc.fx_source}` : ''}`);
-    lines.push(`CNY reference at fixed rate above.`);
-  }
-  if (doc.notes) {
-    lines.push('');
-    lines.push(`*Remarks:* ${doc.notes}`);
-  }
   lines.push('');
-  lines.push('────────────────────');
+  lines.push(`Subtotal: ${money(subtotal, cur)}${showCny ? ` (${cnyMoney(subtotalCny)})` : ''}`);
+  if (freight > 0) lines.push(`Freight: ${money(freight, cur)}${freightCny !== null ? ` (${cnyMoney(freightCny)})` : ''}`);
+  lines.push(`*TOTAL (${cur}): ${money(total, cur)}*${totalCny !== null ? ` (${cnyMoney(totalCny)})` : ''}`);
+  if (showCny) lines.push(`Rate: 1 ${cur} = ${num(rate, 2, 4)} CNY`);
+
+  if (doc.notes) { lines.push(''); lines.push(`*Remarks:* ${doc.notes}`); }
+  lines.push('');
   lines.push(`${seller} · ${website} · China`);
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }

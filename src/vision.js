@@ -207,11 +207,12 @@ export async function recognizeInboundImage(filePath, opts = {}) {
     const bp = candidates.find((c) => c.slug === phash.best.slug || c.sku === phash.best.sku) || null;
     if (bp) { best = bp; confidence = 'high'; method = 'image'; }
   } else if (candidates.length && dataUrl && vision && vision.isBag !== false) {
-    // 用视觉模型看候选官网图复核（最多 4 个候选）；只信任 high/medium 的明确命中
+    // 用视觉模型看候选官网图复核（最多 4 个带官网图的候选）；编号只对应真正带图的候选，避免缺图候选导致错位
     try {
-      const rr = await rerankWithVision(dataUrl, candidates);
-      if (rr && rr.idx >= 1 && rr.idx <= candidates.length && rr.confidence !== 'low') {
-        best = candidates[rr.idx - 1];
+      const rrCandidates = candidates.filter((c) => c.img && /^https?:\/\//i.test(c.img)).slice(0, 4);
+      const rr = rrCandidates.length ? await rerankWithVision(dataUrl, rrCandidates) : null;
+      if (rr && rr.idx >= 1 && rr.idx <= rrCandidates.length && rr.confidence !== 'low') {
+        best = rrCandidates[rr.idx - 1];
         confidence = rr.confidence;
         method = 'vision_rerank';
         best.rerank_reason = rr.reason;

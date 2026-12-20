@@ -319,6 +319,64 @@ export function geoFromPhone(phoneRaw) {
   return null;
 }
 
+let dnEn = null;
+const enCache = new Map();
+/** ISO2 → 英文地区名（用于全英文单证/报价） */
+export function regionNameEn(iso) {
+  if (!iso) return '';
+  const key = String(iso).toUpperCase();
+  const hit = enCache.get(key);
+  if (hit) return hit;
+  let name = key;
+  try {
+    if (!dnEn) dnEn = new Intl.DisplayNames(['en'], { type: 'region' });
+    name = dnEn.of(key) || key;
+  } catch { /* 回退 ISO 码 */ }
+  enCache.set(key, name);
+  return name;
+}
+
+let zhCountryMap = null;
+let zhCountryKeys = [];
+function buildZhCountryMap() {
+  if (zhCountryMap) return zhCountryMap;
+  zhCountryMap = new Map();
+  const codes = [...new Set(GEO_ROWS.map((r) => String(r[1] || '').toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))];
+  const locales = ['zh-CN', 'zh-TW', 'zh-HK'];
+  for (const loc of locales) {
+    let d = null;
+    try { d = new Intl.DisplayNames([loc], { type: 'region' }); } catch { continue; }
+    for (const code of codes) {
+      try {
+        const zh = d.of(code);
+        const en = regionNameEn(code);
+        if (zh && en && /[\u3400-\u9fff]/.test(zh)) zhCountryMap.set(zh.replace(/\s+/g, ''), en);
+      } catch { /* 忽略无效地区码 */ }
+    }
+  }
+  zhCountryKeys = [...zhCountryMap.keys()].sort((a, b) => b.length - a.length);
+  return zhCountryMap;
+}
+
+/** 中文/中英混写的国家名 → 英文国家名；已是英文则原样返回（保证单证不出现中文国家名） */
+export function countryToEnglish(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/[\u3400-\u9fff]/.test(s)) return s;
+  const map = buildZhCountryMap();
+  const compact = s.replace(/\s+/g, '');
+  if (map.has(compact)) return map.get(compact);
+  if (map.has(s)) return map.get(s);
+  // 中文 + 区号/英文混写，如 "巴基斯坦 PK" / "中国 China"
+  for (const zh of zhCountryKeys) {
+    if (compact.includes(zh)) {
+      const extra = compact.replace(zh, '').replace(/[()（）]/g, '');
+      const en = map.get(zh);
+      return extra && /^[A-Za-z .,'-]{2,40}$/.test(extra) ? `${en} ${extra}`.trim() : en;
+    }
+  }
+  return s;
+}
+
 let dn = null;
 const nameCache = new Map();
 /** ISO2 → 中文地区名（Node 内置 ICU，无需词表） */
