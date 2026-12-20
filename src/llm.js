@@ -1,5 +1,7 @@
-// LLM 客户端：智谱 BigModel（OpenAI 兼容 /chat/completions），与 tmbot 翻译软件同源
+// LLM 客户端：OpenAI 兼容 /chat/completions，支持多供应商（智谱 / 火山方舟豆包 / DeepSeek / 通义千问 / 自定义）
+// 模型选择在后台“设置”里按用途分开：对话初筛用 llm_model_chat，翻译用 llm_model_translate
 import { config } from './config.js';
+import { settingSpec, resolveSpec, fallbackSpec } from './models.js';
 
 const LANG_NAMES = {
   en: 'English', es: 'Spanish', fr: 'French', ar: 'Arabic', ru: 'Russian', pt: 'Portuguese',
@@ -18,17 +20,49 @@ function stripReasoning(text) {
     .trim();
 }
 
-async function callOnce(model, messages, { temperature = 0.3, maxTokens = 900, jsonMode = false } = {}) {
+// —— 全局模型调用闸门：最多 4 个并发（可配 LLM_MAX_CONCURRENCY），排队上限 40；超出直接拒绝，防突发流量把内存/带宽打满 ——
+const LLM_MAX_CONC = Number(process.env.LLM_MAX_CONCURRENCY || 4);
+const LLM_MAX_QUEUE = Number(process.env.LLM_MAX_QUEUE || 40);
+let llmActive = 0;
+const llmWaiters = [];
+function acquireSlot() {
+  if (llmActive < LLM_MAX_CONC) { llmActive++; return Promise.resolve(); }
+  if (llmWaiters.length >= LLM_MAX_QUEUE) return Promise.reject(new Error('模型调用排队已满，请稍后再试'));
+  return new Promise((resolve) => llmWaiters.push(resolve));
+}
+function releaseSlot() {
+  const next = llmWaiters.shift();
+  if (next) next(); else llmActive = Math.max(0, llmActive - 1);
+}
+
+// —— 翻译内存缓存（LRU，最多 2000 条，约 1~2MB）：同一句话不重复调模型；持久译文仍以数据库 messages.translated 为准 ——
+const trCache = new Map();
+const TR_CACHE_MAX = Number(process.env.TR_CACHE_MAX || 2000);
+function cacheGet(k) {
+  if (!trCache.has(k)) return undefined;
+  const v = trCache.get(k); trCache.delete(k); trCache.set(k, v); return v;
+}
+function cacheSet(k, v) {
+  if (trCache.size >= TR_CACHE_MAX) trCache.delete(trCache.keys().next().value);
+  trCache.set(k, v);
+}
+
+async function callOnce(ep, messages, { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled' } = {}) {
+  await acquireSlot();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), config.llm.timeoutMs);
   try {
-    const body = { model, messages, temperature, max_tokens: maxTokens };
+    const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
     if (jsonMode) body.response_format = { type: 'json_object' };
-    const resp = await fetch(`${config.llm.baseUrl}/chat/completions`, {
+    // 智谱 GLM-4.5 及以上默认开启深度思考：会先消耗大量 token 再输出（翻译/初筛只要快而稳），默认关闭；需要时可传 thinking:'enabled'
+    if (ep.providerId === 'zhipu' && /^glm-4\.(5|6|7)/i.test(ep.model) && !/v$/i.test(ep.model) && thinking) {
+      body.thinking = { type: thinking };
+    }
+    const resp = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.llm.apiKey}`,
+        Authorization: `Bearer ${ep.apiKey}`,
       },
       body: JSON.stringify(body),
       signal: ctrl.signal,
@@ -36,24 +70,50 @@ async function callOnce(model, messages, { temperature = 0.3, maxTokens = 900, j
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const msg = data?.error?.message || `HTTP ${resp.status}`;
-      throw new Error(msg);
+      const err = new Error(msg);
+      err.status = resp.status;
+      throw err;
     }
-    const content = data?.choices?.[0]?.message?.content || '';
-    return stripReasoning(content);
+    const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
+    if (!content) {
+      const err = new Error('模型返回空内容');
+      err.empty = true;
+      throw err;
+    }
+    return content;
   } finally {
     clearTimeout(timer);
+    releaseSlot();
   }
 }
 
-/** 调模型，主模型失败自动切备用模型 */
+/** 直接按解析好的端点调用（用于“测试模型”） */
+export async function chatDirect(ep, messages, opts = {}) {
+  return callOnce(ep, messages, opts);
+}
+
+/** 调模型：purpose='chat'（初筛对话，默认）或 'translate'（翻译）；主模型失败自动切智谱备用模型 */
 export async function chat(messages, opts = {}) {
-  if (!config.llm.apiKey) throw new Error('LLM_API_KEY 未配置');
+  const { purpose = 'chat', ...rest } = opts;
+  const spec = settingSpec(purpose);
+  const primary = resolveSpec(spec);
+  if (!primary) throw new Error(`模型未配置或缺少 API Key：${spec || '(空)'}`);
+
   try {
-    return await callOnce(config.llm.model, messages, opts);
+    return await callOnce(primary, messages, rest);
   } catch (e1) {
-    if (!config.llm.fallbackModel || config.llm.fallbackModel === config.llm.model) throw e1;
-    console.warn(`[llm] 主模型 ${config.llm.model} 失败(${e1.message})，切备用 ${config.llm.fallbackModel}`);
-    return await callOnce(config.llm.fallbackModel, messages, opts);
+    // 某些模型不支持 response_format=json_object：先按同模型去掉 json 模式再试一次
+    if (rest.jsonMode && /response_format|json_object|json mode|不支持/i.test(String(e1.message))) {
+      try {
+        return await callOnce(primary, messages, { ...rest, jsonMode: false });
+      } catch (e1b) {
+        console.warn(`[llm] ${primary.spec} 去掉 json 模式重试仍失败(${e1b.message})`);
+      }
+    }
+    const fb = fallbackSpec();
+    if (!fb || fb.spec === primary.spec) throw e1;
+    console.warn(`[llm] 主模型 ${primary.spec} 失败(${e1.message})，切备用 ${fb.spec}`);
+    return await callOnce(fb, messages, rest);
   }
 }
 
@@ -75,14 +135,47 @@ export async function translateToZh(text) {
   const t = String(text || '').trim();
   if (!t) return '';
   if (/^[\u4e00-\u9fff\s\d\p{P}]+$/u.test(t)) return t; // 本来就是中文
+  const ck = `zh:${t}`;
+  const hit = cacheGet(ck);
+  if (hit !== undefined) return hit;
   const out = await chat(
     [
       { role: 'system', content: 'You are a professional translator. Translate the user message into Simplified Chinese. Output ONLY the translation, no quotes, no explanation.' },
       { role: 'user', content: t },
     ],
-    { temperature: 0.1, maxTokens: 600 }
+    { temperature: 0.1, maxTokens: 600, purpose: 'translate' }
   );
-  return out.trim();
+  const r = out.trim();
+  if (r) cacheSet(ck, r);
+  return r;
+}
+
+/** 识别语言 + 翻译成简体中文（历史消息按需翻译用），返回 { zh, lang } */
+export async function translateInbound(text) {
+  const t = String(text || '').trim();
+  if (!t) return { zh: '', lang: '' };
+  if (/^[\u4e00-\u9fff\s\d\p{P}]+$/u.test(t)) return { zh: t, lang: 'zh' };
+  const ck = `inb:${t}`;
+  const hit = cacheGet(ck);
+  if (hit !== undefined) return hit;
+  let res;
+  try {
+    const out = await chat(
+      [
+        { role: 'system', content: 'You are a professional translator. Detect the language of the user message and translate it into Simplified Chinese. Output ONLY one JSON object: {"lang":"ISO 639-1 code, e.g. en/es/fr/ar/pt/ru","zh":"Simplified Chinese translation"}' },
+        { role: 'user', content: t },
+      ],
+      { temperature: 0.1, maxTokens: 700, purpose: 'translate', jsonMode: true }
+    );
+    const j = extractJson(out);
+    if (j && j.zh) res = { zh: String(j.zh).trim(), lang: String(j.lang || '').toLowerCase().slice(0, 5) };
+    else res = { zh: out.trim(), lang: '' };
+  } catch (e) {
+    const zh = await translateToZh(t).catch(() => '');
+    res = { zh, lang: '' };
+  }
+  if (res.zh) cacheSet(ck, res);
+  return res;
 }
 
 /** 中文/英文 → 客户语言（用于你在后台打字后自动翻译发送） */
@@ -93,12 +186,17 @@ export async function translateToLang(text, langCode) {
   if (langCode === 'zh') return t;
   // 纯英文且目标英文 → 原样
   if (langCode === 'en' && !/[\u4e00-\u9fff]/.test(t)) return t;
+  const ck = `out:${langCode}:${t}`;
+  const hit = cacheGet(ck);
+  if (hit !== undefined) return hit;
   const out = await chat(
     [
       { role: 'system', content: `You are a professional business translator for a bag manufacturer. Translate the message into ${target}, keeping it natural, polite and concise for WhatsApp. Output ONLY the translated message, no quotes, no explanation.` },
       { role: 'user', content: t },
     ],
-    { temperature: 0.2, maxTokens: 600 }
+    { temperature: 0.2, maxTokens: 600, purpose: 'translate' }
   );
-  return out.trim();
+  const r = out.trim();
+  if (r) cacheSet(ck, r);
+  return r;
 }

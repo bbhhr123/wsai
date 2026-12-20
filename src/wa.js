@@ -10,7 +10,7 @@ import makeWASocket, {
 } from 'baileys';
 import pino from 'pino';
 import { config, ensureDirs } from './config.js';
-import { handleMessages, bindSocket } from './pipeline.js';
+import { handleMessages, importHistory, bindSocket } from './pipeline.js';
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -56,7 +56,8 @@ export async function startWa() {
       printQRInTerminal: false,
       browser: Browsers.ubuntu('Chrome'),
       markOnlineOnConnect: true,
-      syncFullHistory: false,
+      syncFullHistory: true,                       // 配对时同步最近的历史聊天（导入后台列表）
+      shouldSyncHistoryMessage: () => true,
       generateHighQualityLinkPreview: false,
     });
     bindSocket(sock);
@@ -92,9 +93,17 @@ export async function startWa() {
       }
     });
     sock.ev.on('messages.upsert', async (ev) => {
-      if (ev.type === 'notify') {
-        try { await handleMessages(sock, ev.messages); } catch (e) { console.error('[wa] upsert 处理失败:', e.message); }
-      }
+      try {
+        if (ev.type === 'notify') await handleMessages(sock, ev.messages);
+        else if (ev.type === 'append') await importHistory({ messages: ev.messages }); // 离线期间积压/历史消息：只入库不触发 AI
+      } catch (e) { console.error('[wa] upsert 处理失败:', e.message); }
+    });
+    // 配对时 WhatsApp 会分批推送历史会话：只导入到后台列表，不触发 AI 回复
+    sock.ev.on('messaging-history.set', async (ev) => {
+      try {
+        console.log(new Date().toISOString(), `[wa] 收到历史同步: chats=${ev.chats?.length || 0} msgs=${ev.messages?.length || 0} contacts=${ev.contacts?.length || 0} isLatest=${ev.isLatest}`);
+        await importHistory(ev);
+      } catch (e) { console.error('[wa] 历史导入失败:', e.message); }
     });
   } catch (e) {
     st.state = 'error';

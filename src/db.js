@@ -6,7 +6,11 @@ ensureDirs();
 
 export const db = new Database(config.dbFile);
 db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');   // WAL 下兼顾安全与写入速度（崩溃最多丢最后几次事务，不损库）
 db.pragma('busy_timeout = 5000');
+db.pragma('cache_size = -8000');     // 页缓存上限约 8MB，避免吃内存
+db.pragma('temp_store = MEMORY');
+db.pragma('mmap_size = 0');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS contacts (
@@ -41,6 +45,9 @@ CREATE TABLE IF NOT EXISTS messages (
   meta TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_messages_jid_ts ON messages(jid, ts);
+CREATE INDEX IF NOT EXISTS idx_messages_untranslated ON messages(jid, ts) WHERE translated = '';
+CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(ts);
+CREATE INDEX IF NOT EXISTS idx_contacts_last_ts ON contacts(last_ts DESC);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
@@ -64,6 +71,13 @@ export const DEFAULT_SETTINGS = {
   a_min_score: '5.5',
   company: JSON.stringify(DEFAULT_COMPANY),
   extra_prompt: '',
+  // 模型选择："provider|model"；留空=按 .env 默认（智谱 LLM_MODEL）
+  llm_model_chat: '',
+  llm_model_translate: '',
+  // 各供应商 API Key（JSON，仅服务端使用，接口只返回是否已配置）
+  llm_keys: '{}',
+  // 自定义 OpenAI 兼容接口：{"baseUrl":"https://.../v1","models":"model-a,model-b"}
+  llm_custom: '{"baseUrl":"","models":""}',
 };
 
 export function getSetting(key) {
@@ -176,18 +190,27 @@ export function contactStats() {
 }
 
 // ---------- messages ----------
+// 预编译语句复用：批量导入/高频轮询时避免重复编译 SQL
+const stmtHasMsg = db.prepare('SELECT 1 FROM messages WHERE id = ?');
+const stmtAddMsg = db.prepare(
+  `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta)
+   VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta)
+   ON CONFLICT(id) DO NOTHING`
+);
+const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
+const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts DESC LIMIT ?');
+const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
+const stmtUntranslated = db.prepare(
+  "SELECT id, text, ts FROM messages WHERE jid = ? AND dir = 'in' AND translated = '' AND length(text) > 1 AND substr(text, 1, 1) != '[' ORDER BY ts DESC LIMIT ?"
+);
+const stmtTranslateFloor = db.prepare('SELECT ts FROM messages WHERE jid = ? ORDER BY ts DESC LIMIT 1 OFFSET ?');
 
 export function hasMessage(id) {
-  return !!db.prepare('SELECT id FROM messages WHERE id = ?').get(id);
+  return !!stmtHasMsg.get(id);
 }
 
 export function addMessage(m) {
-  const stmt = db.prepare(
-    `INSERT INTO messages(id, jid, dir, sender, type, text, translated, media, wa_ts, ts, meta)
-     VALUES(@id, @jid, @dir, @sender, @type, @text, @translated, @media, @wa_ts, @ts, @meta)
-     ON CONFLICT(id) DO NOTHING`
-  );
-  stmt.run({
+  stmtAddMsg.run({
     id: m.id, jid: m.jid, dir: m.dir, sender: m.sender, type: m.type || 'text',
     text: m.text || '', translated: m.translated || '', media: m.media || '',
     wa_ts: m.wa_ts || 0, ts: m.ts || Date.now(), meta: m.meta || '',
@@ -195,16 +218,51 @@ export function addMessage(m) {
 }
 
 export function setTranslated(id, translated) {
-  db.prepare('UPDATE messages SET translated = ? WHERE id = ?').run(translated, id);
+  return stmtSetTranslated.run(translated, id); // 注意占位符顺序：SET translated = ? (1) WHERE id = ? (2)
 }
 
 export function getMessages(jid, limit = 200) {
-  const rows = db.prepare('SELECT * FROM messages WHERE jid = ? ORDER BY ts DESC LIMIT ?').all(jid, limit);
-  return rows.reverse();
+  return stmtMsgsByJid.all(jid, limit).reverse();
 }
 
 export function getRecentMessages(jid, limit = 16) {
   return getMessages(jid, limit);
+}
+
+/** 清理超期消息，防止 SQLite 无限膨胀（默认保留 180 天，可用 MSG_RETENTION_DAYS 调整） */
+export function pruneOldMessages() {
+  const keepDays = Number(process.env.MSG_RETENTION_DAYS || 180);
+  const cut = Date.now() - keepDays * 86400000;
+  const r = db.prepare('DELETE FROM messages WHERE ts < ?').run(cut);
+  return r.changes || 0;
+}
+
+/** 定期维护：优化查询计划 + 截断 WAL 文件，保持体积小、查询快 */
+export function optimizeDb() {
+  try { db.pragma('optimize'); } catch {}
+  try { db.pragma('wal_checkpoint(TRUNCATE)'); } catch {}
+}
+
+/** 历史导入后按需翻译：取该联系人最近未翻译的客户来信（只翻最近 keep 条以内，更老的不翻） */
+export function getUntranslatedInbound(jid, limit = 60, keep = 300) {
+  const floorRow = stmtTranslateFloor.get(jid, keep);
+  const floor = floorRow ? floorRow.ts : 0;
+  return stmtUntranslated.all(jid, limit).filter((r) => r.ts >= floor);
+}
+
+/** 事务包装：历史批量导入时几千条消息一次提交，比逐条提交快一个数量级 */
+export function runInTransaction(fn) {
+  return db.transaction(fn)();
+}
+
+/** 桌面提醒用：取某时间点之后新到的客户来信（只含客户发来的 in 消息） */
+const stmtIncomingSince = db.prepare(
+  `SELECT m.id, m.jid, m.text, m.translated, m.ts, c.name, c.phone, c.grade, c.needs_human
+   FROM messages m LEFT JOIN contacts c ON c.jid = m.jid
+   WHERE m.dir = 'in' AND m.ts > ? ORDER BY m.ts ASC LIMIT ?`
+);
+export function getIncomingSince(sinceTs, limit = 20) {
+  return stmtIncomingSince.all(sinceTs, limit);
 }
 
 export function bumpUnread(jid) {
@@ -212,7 +270,7 @@ export function bumpUnread(jid) {
 }
 
 export function clearUnread(jid) {
-  db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?').run(jid);
+  stmtClearUnread.run(jid);
 }
 
 // 每日出站计数（限速/防封）

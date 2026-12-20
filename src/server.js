@@ -11,7 +11,16 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth } from './wa.js';
-import { humanSend } from './pipeline.js';
+import { humanSend, translateContactPending, cleanupMedia } from './pipeline.js';
+import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
+import { chatDirect } from './llm.js';
+
+// 去掉敏感字段后的设置（Key 永不下发前端）
+function publicSettings() {
+  const s = db.allSettings();
+  delete s.llm_keys;
+  return s;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -64,6 +73,8 @@ app.get('/api/bootstrap', (c) => {
       a_min_score: settings.a_min_score,
       company: settings.company,
       extra_prompt: settings.extra_prompt,
+      llm_model_chat: settings.llm_model_chat,
+      llm_model_translate: settings.llm_model_translate,
     },
     outToday: db.getOutCountToday(),
     maxOutPerDay: config.ai.maxOutPerDay,
@@ -101,6 +112,14 @@ app.post('/api/wa/reset', async (c) => {
   return c.json({ ok: true, wa: getWaState() });
 });
 
+// ---------- 桌面提醒轮询：返回 since 之后新到的客户来信 ----------
+app.get('/api/notify', (c) => {
+  const since = Number(c.req.query('since') || 0);
+  const now = Date.now();
+  const items = since > 0 ? db.getIncomingSince(since, 20) : [];
+  return c.json({ now, items });
+});
+
 // ---------- 联系人 ----------
 app.get('/api/contacts', (c) => {
   const filter = c.req.query('filter') || 'all';
@@ -112,8 +131,8 @@ app.get('/api/contacts/:jid', (c) => {
   const jid = c.req.param('jid');
   const contact = db.getContact(jid);
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
-  db.clearUnread(jid);
-  contact.unread = 0;
+  if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
+  translateContactPending(jid); // 历史消息按需翻译：后台补齐中文译文（译文落库），前端轮询自动出现
   return c.json({ contact, messages: db.getMessages(jid, 300) });
 });
 
@@ -156,16 +175,61 @@ app.post('/api/send', async (c) => {
 });
 
 // ---------- 设置 ----------
-app.get('/api/settings', (c) => c.json({ settings: db.allSettings() }));
+app.get('/api/settings', (c) => c.json({ settings: publicSettings() }));
 
 app.post('/api/settings', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
-  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt'];
+  const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'llm_model_chat', 'llm_model_translate'];
   for (const k of allow) {
     if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
   }
-  return c.json({ ok: true, settings: db.allSettings() });
+  // 各供应商 Key：留空=不改；"__clear__"=清除；否则覆盖
+  if (body.llm_keys && typeof body.llm_keys === 'object') {
+    const cur = getKeys();
+    for (const [pid, val] of Object.entries(body.llm_keys)) {
+      if (typeof val !== 'string') continue;
+      const v = val.trim();
+      if (!v) continue;
+      if (v === '__clear__') delete cur[pid];
+      else cur[pid] = v;
+    }
+    db.setSetting('llm_keys', JSON.stringify(cur));
+  }
+  // 自定义 OpenAI 兼容接口
+  if (body.llm_custom && typeof body.llm_custom === 'object') {
+    const baseUrl = String(body.llm_custom.baseUrl ?? '').trim().replace(/\/+$/, '');
+    const models = Array.isArray(body.llm_custom.models) ? body.llm_custom.models.join(',') : String(body.llm_custom.models ?? '').trim();
+    if (baseUrl && !/^https?:\/\//i.test(baseUrl)) return c.json({ error: '自定义接口地址需以 http:// 或 https:// 开头' }, 400);
+    db.setSetting('llm_custom', JSON.stringify({ baseUrl, models }));
+  }
+  return c.json({ ok: true, settings: publicSettings() });
+});
+
+// ---------- 模型服务：目录 / 测试 ----------
+app.get('/api/llm/catalog', (c) => {
+  return c.json({
+    providers: catalog(),
+    chat: settingSpec('chat'),
+    translate: settingSpec('translate'),
+  });
+});
+
+app.post('/api/llm/test', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const ep = resolveSpec(body.spec);
+  if (!ep) return c.json({ error: '该模型未配置 API Key，或模型 ID 不合法' }, 400);
+  const t0 = Date.now();
+  try {
+    const reply = await chatDirect(ep, [
+      { role: 'system', content: '你是一个连通性测试助手。' },
+      { role: 'user', content: '请只回复：OK' },
+    ], { temperature: 0, maxTokens: 512 });
+    return c.json({ ok: true, ms: Date.now() - t0, provider: ep.providerName, model: ep.model, reply: String(reply).slice(0, 60) });
+  } catch (e) {
+    return c.json({ error: String(e.message || e).slice(0, 200), ms: Date.now() - t0, provider: ep.providerName, model: ep.model });
+  }
 });
 
 // ---------- 媒体文件（需登录） ----------
@@ -193,6 +257,18 @@ app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
 startWa();
+
+// ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
+function maintenance() {
+  try {
+    const n = db.pruneOldMessages();
+    db.optimizeDb();
+    const m = cleanupMedia();
+    if (n || m) console.log(new Date().toISOString(), `[maint] 清理超期消息 ${n} 条，媒体文件 ${m} 个`);
+  } catch (e) { console.warn('[maint]', e.message); }
+}
+setTimeout(maintenance, 60 * 1000).unref();
+setInterval(maintenance, 12 * 3600 * 1000).unref();
 
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`[wsai] 服务已启动 http://${config.host}:${info.port}`);

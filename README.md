@@ -19,7 +19,8 @@
 src/
   config.js   配置（.env + 默认值）
   db.js       SQLite：contacts / messages / kv
-  llm.js      智谱 BigModel 客户端（翻译 + 对话）
+  llm.js      多供应商 LLM 客户端（翻译 + 对话，并发闸门/缓存/备用回退）
+  models.js   模型供应商目录与 Key 管理（智谱 / 豆包 / DeepSeek / 千问 / 自定义）
   kb.js       知识库检索（产品目录 + FAQ）
   screen.js   初筛大脑：提示词、规则打分、红线过滤
   pipeline.js 收消息→入库→翻译→AI；人工发送（自动翻译）

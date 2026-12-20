@@ -16,6 +16,7 @@ const state = {
   threadSig: '',
   lastIncomingId: '',
   sending: false,
+  notifySince: 0,
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
@@ -93,6 +94,8 @@ async function boot() {
     renderWaPill();
     renderContacts();
     startTimers();
+    renderBell();
+    pollNotify();
   } catch (e) {
     if (e.message !== '未登录') console.warn(e);
   }
@@ -105,6 +108,7 @@ function startTimers() {
     setInterval(loadContacts, 4000),
     setInterval(() => { if (state.currentJid) loadThread(false); }, 3000),
     setInterval(loadWa, 5000),
+    setInterval(pollNotify, 4000),
   ];
 }
 
@@ -520,7 +524,104 @@ function renderWaModal() {
 }
 
 // ---------- 设置弹窗 ----------
-function openSettings() {
+let llmCatalog = null;
+
+async function loadLlmCatalog() {
+  try { llmCatalog = await api('/api/llm/catalog'); }
+  catch { llmCatalog = { providers: [], chat: '', translate: '' }; }
+  return llmCatalog;
+}
+
+function fillModelSelect(sel, value) {
+  const provs = ((llmCatalog && llmCatalog.providers) || []).filter((p) => p.hasKey && p.models && p.models.length);
+  let html = provs.map((p) =>
+    `<optgroup label="${esc(p.name)}">` + p.models.map((m) => {
+      const spec = `${p.id}|${m.id}`;
+      return `<option value="${esc(spec)}"${spec === value ? ' selected' : ''}>${esc(m.label)}</option>`;
+    }).join('') + '</optgroup>'
+  ).join('');
+  const exists = provs.some((p) => p.models.some((m) => `${p.id}|${m.id}` === value));
+  if (value && !exists) html += `<option value="${esc(value)}" selected>${esc(value)}（未配置 Key 或模型不存在）</option>`;
+  sel.innerHTML = html || '<option value="">（暂无可用模型，请先在下面填写 API Key 并保存）</option>';
+}
+
+function renderLlmProviders() {
+  const box = $('#llmProviders');
+  if (!box) return;
+  const provs = (llmCatalog && llmCatalog.providers) || [];
+  box.innerHTML = provs.map((p) => {
+    const status = p.hasKey
+      ? `<span class="llm-badge ok">已配置 ${esc(p.keyHint)}${p.envManaged ? '（来自 .env）' : ''}</span>`
+      : '<span class="llm-badge">未配置</span>';
+    const modelsText = (p.models || []).map((m) => m.id).join(', ');
+    const customRow = p.id === 'custom'
+      ? `<div class="llm-custom">
+           <input type="text" id="llmCustomBase" placeholder="接口地址，如 https://api.openai.com/v1（不带 /chat/completions）" value="${esc((p.custom && p.custom.baseUrl) || '')}">
+           <input type="text" id="llmCustomModels" placeholder="模型 ID，多个用英文逗号分隔，如 gpt-4o-mini,gemini-2.5-flash" value="${esc((p.custom && p.custom.models) || '')}">
+         </div>`
+      : `<div class="llm-models">可选模型：${esc(modelsText)}</div>`;
+    return `<div class="llm-row" data-pid="${esc(p.id)}">
+      <div class="llm-head"><b>${esc(p.name)}</b>${status}</div>
+      ${customRow}
+      <div class="row-inline llm-keyrow">
+        <input type="password" autocomplete="off" data-llmkey="${esc(p.id)}" placeholder="${p.hasKey ? '已配置，留空不改；输入新 Key 可覆盖' : '粘贴 API Key'}">
+        <button type="button" class="btn ghost llm-test" data-test="${esc(p.id)}">测试</button>
+        ${p.hasKey ? `<button type="button" class="btn ghost llm-clear" data-clear="${esc(p.id)}">清除</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  box.querySelectorAll('.llm-clear').forEach((b) => b.addEventListener('click', async () => {
+    const pid = b.dataset.clear;
+    if (!confirm('确定清除该供应商的 API Key？')) return;
+    try {
+      await api('/api/settings', { method: 'POST', body: { llm_keys: { [pid]: '__clear__' } } });
+      toast('已清除');
+      await loadLlmCatalog();
+      renderSettingsModels();
+    } catch (e) { toast(e.message); }
+  }));
+  box.querySelectorAll('.llm-test').forEach((b) => b.addEventListener('click', async () => {
+    const pid = b.dataset.test;
+    const p = ((llmCatalog && llmCatalog.providers) || []).find((x) => x.id === pid);
+    if (!p) return;
+    // 先保存本行输入的 Key（若有），再测试该供应商第一个模型
+    const inp = box.querySelector(`[data-llmkey="${pid}"]`);
+    const typed = inp ? inp.value.trim() : '';
+    try {
+      if (typed || pid === 'custom') {
+        const body = { llm_keys: typed ? { [pid]: typed } : {} };
+        if (pid === 'custom') body.llm_custom = { baseUrl: $('#llmCustomBase')?.value || '', models: $('#llmCustomModels')?.value || '' };
+        await api('/api/settings', { method: 'POST', body });
+        await loadLlmCatalog();
+        const p2 = (llmCatalog.providers || []).find((x) => x.id === pid);
+        if (p2) Object.assign(p, p2);
+        if (inp) inp.value = '';
+      }
+    } catch (e) { toast('保存失败：' + e.message); return; }
+    const first = (p.models || [])[0];
+    if (!p.hasKey) return toast('请先填写并保存 API Key');
+    if (!first) return toast('请先填写模型 ID');
+    b.disabled = true; const old = b.textContent; b.textContent = '测试中…';
+    try {
+      const r = await api('/api/llm/test', { method: 'POST', body: { spec: `${pid}|${first.id}` } });
+      toast(`✅ ${first.id} 可用（${r.ms}ms）`);
+    } catch (e) {
+      toast(`❌ ${first.id} 失败：${e.message}`);
+    } finally { b.disabled = false; b.textContent = old; }
+  }));
+}
+
+function renderSettingsModels() {
+  const s = state.settings || {};
+  const chatVal = s.llm_model_chat || (llmCatalog && llmCatalog.chat) || '';
+  const transVal = s.llm_model_translate || (llmCatalog && llmCatalog.translate) || chatVal;
+  fillModelSelect($('#setModelChat'), chatVal);
+  fillModelSelect($('#setModelTrans'), transVal);
+  renderLlmProviders();
+}
+
+async function openSettings() {
   const s = state.settings || {};
   let co = {};
   try { co = JSON.parse(s.company || '{}'); } catch {}
@@ -536,6 +637,8 @@ function openSettings() {
   $('#setExtra').value = s.extra_prompt || '';
   $('#setMsg').textContent = '';
   $('#settingsModal').classList.remove('hidden');
+  await loadLlmCatalog();
+  renderSettingsModels();
 }
 $('#btnSaveSettings').addEventListener('click', async () => {
   const company = {
@@ -546,16 +649,139 @@ $('#btnSaveSettings').addEventListener('click', async () => {
     $('#setMsg').textContent = '地址只写 China，不要写省份城市';
     return;
   }
+  const llm_keys = {};
+  document.querySelectorAll('[data-llmkey]').forEach((inp) => {
+    const v = inp.value.trim();
+    if (v) llm_keys[inp.dataset.llmkey] = v;
+  });
+  const body = {
+    moq: $('#setMoq').value, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim(),
+    llm_model_chat: $('#setModelChat').value, llm_model_translate: $('#setModelTrans').value,
+  };
+  if (Object.keys(llm_keys).length) body.llm_keys = llm_keys;
+  if ($('#llmCustomBase')) body.llm_custom = { baseUrl: $('#llmCustomBase').value.trim(), models: $('#llmCustomModels').value.trim() };
   try {
     const res = await api('/api/settings', {
       method: 'POST',
-      body: { moq: $('#setMoq').value, a_min_score: $('#setAMin').value, company, extra_prompt: $('#setExtra').value.trim() },
+      body,
     });
     state.settings = { ...state.settings, ...res.settings };
     toast('设置已保存（下一条回复生效）');
     $('#settingsModal').classList.add('hidden');
   } catch (e) { $('#setMsg').textContent = e.message; }
 });
+
+// ---------- 桌面提醒（电脑浏览器系统通知 + 提示音 + 标题闪烁） ----------
+let notifySound = localStorage.getItem('wsai_sound') !== '0';
+let audioCtx = null;
+let titleBlinkTimer = null;
+let lastNotifiedTs = 0;
+
+function initAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch {}
+}
+function beep() {
+  if (!notifySound) return;
+  try {
+    initAudio();
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    [880, 1175].forEach((f, i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, now + i * 0.18);
+      g.gain.exponentialRampToValueAtTime(0.25, now + i * 0.18 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.18 + 0.16);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(now + i * 0.18); o.stop(now + i * 0.18 + 0.17);
+    });
+  } catch {}
+}
+
+function renderBell() {
+  const btn = $('#btnBell'); if (!btn) return;
+  btn.classList.remove('on', 'off', 'warn');
+  if (!('Notification' in window)) { btn.textContent = '🔕 无通知'; btn.title = '当前浏览器不支持系统通知'; btn.classList.add('off'); return; }
+  const p = Notification.permission;
+  if (p === 'granted') {
+    btn.textContent = notifySound ? '🔔 提醒已开' : '🔕 仅弹窗';
+    btn.title = '桌面提醒已开启；点击' + (notifySound ? '关闭' : '开启') + '提示音';
+    btn.classList.add('on');
+  } else if (p === 'denied') {
+    btn.textContent = '🔕 通知被拦截';
+    btn.title = '浏览器已拦截通知：点地址栏左侧站点图标 → 通知 → 允许';
+    btn.classList.add('off');
+  } else {
+    btn.textContent = '🔔 开提醒';
+    btn.title = '点击开启电脑桌面弹窗提醒';
+    btn.classList.add('warn');
+  }
+}
+
+async function enableNotify() {
+  if (!('Notification' in window)) return toast('当前浏览器不支持系统通知，请用 Chrome / Edge 打开');
+  initAudio(); // 借用户点击手势解锁音频，后续提示音才能响
+  const p = Notification.permission;
+  if (p === 'default') {
+    try {
+      const r = await Notification.requestPermission();
+      if (r === 'granted') {
+        toast('桌面提醒已开启，新客户来信会弹窗+响铃');
+        try { new Notification('wsai 桌面提醒', { body: '提醒已开启，新客户来信时会像这样弹出通知。', tag: 'wsai-welcome' }); } catch {}
+      } else toast('未授权，可在地址栏左侧站点设置里允许通知');
+    } catch {}
+  } else if (p === 'granted') {
+    notifySound = !notifySound;
+    localStorage.setItem('wsai_sound', notifySound ? '1' : '0');
+    toast(notifySound ? '提示音已开启' : '提示音已关闭（仍会弹窗）');
+  } else {
+    toast('通知被浏览器拦截：点地址栏左侧站点图标 → 通知 → 允许，然后刷新页面');
+  }
+  renderBell();
+}
+$('#btnBell').addEventListener('click', enableNotify);
+
+function showNotify(item) {
+  const name = item.name || item.phone || '客户';
+  const zh = item.translated || item.text || '[消息]';
+  const raw = item.translated && item.translated !== item.text ? `\n原文：${String(item.text || '').slice(0, 80)}` : '';
+  const grade = item.grade ? `[${item.grade}类] ` : '';
+  const title = `${grade}${name} 发来新消息`;
+  const body = `${String(zh).slice(0, 120)}${raw}`;
+  let shown = false;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(title, { body, tag: `wsai-${item.jid}`, renotify: true });
+      n.onclick = () => { window.focus(); if (state.currentJid !== item.jid) openChat(item.jid); n.close(); };
+      shown = true;
+    } catch {}
+  }
+  if (!shown) toast(`🔔 ${title}：${String(zh).slice(0, 60)}`);
+  beep();
+  let on = false;
+  clearInterval(titleBlinkTimer);
+  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `🔔 新消息 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
+  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
+}
+
+async function pollNotify() {
+  try {
+    const since = state.notifySince || 0;
+    const data = await api(`/api/notify?since=${since}`);
+    if (!since) { state.notifySince = data.now; lastNotifiedTs = data.now; return; } // 首次只对齐时间，不弹旧消息
+    state.notifySince = Math.max(state.notifySince, data.now);
+    for (const m of data.items || []) {
+      if (m.ts <= lastNotifiedTs) continue;
+      lastNotifiedTs = Math.max(lastNotifiedTs, m.ts);
+      if (Date.now() - m.ts > 5 * 60000) continue; // 超过 5 分钟的旧消息不弹
+      if (document.hidden || state.currentJid !== m.jid) showNotify(m); // 正在看这个会话时不打扰
+    }
+  } catch {}
+}
 
 // ---------- 弹窗关闭 ----------
 document.querySelectorAll('.modal-close').forEach((b) => b.addEventListener('click', () => {

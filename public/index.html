@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b141a">
   <title>wsai · WhatsApp 询盘初筛</title>
-  <link rel="stylesheet" href="/style.css?v=2">
+  <link rel="stylesheet" href="/style.css?v=4">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -26,6 +26,7 @@
       <div class="side-head">
         <div class="brand">wsai<span class="brand-sub">询盘初筛</span></div>
         <div class="side-actions">
+          <button id="btnBell" class="bell-btn" title="桌面消息提醒：开启后新客户来信会在电脑弹出系统通知（点击可开关提示音）">🔔 开提醒</button>
           <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
           <button id="btnWa" class="wa-pill" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
         </div>
@@ -106,6 +107,15 @@
           <label>付款方式<input id="setPayment" type="text"></label>
         </div>
         <label>物流口径<input id="setShipping" type="text"></label>
+        <div class="llm-box">
+          <div class="llm-title">AI 模型服务</div>
+          <div class="grid2">
+            <label>对话初筛模型<select id="setModelChat"></select></label>
+            <label>翻译模型<select id="setModelTrans"></select></label>
+          </div>
+          <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
+          <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。填好 Key 点“保存设置”后，对应模型会出现在上面的下拉框里。</p>
+        </div>
         <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="4"></textarea></label>
         <div class="modal-foot">
           <span id="setMsg" class="muted"></span>
@@ -116,6 +126,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=2"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
