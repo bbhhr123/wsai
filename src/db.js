@@ -1,6 +1,7 @@
 // SQLite 存储层（独立库文件 data/wsai.db，不与其他项目共用）
 import Database from 'better-sqlite3';
 import { config, ensureDirs } from './config.js';
+import { geoFromPhone, regionName } from './geo.js';
 
 ensureDirs();
 
@@ -52,7 +53,31 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS customer_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  jid TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'note',   -- note 备注 | followup 跟进 | status 状态 | grade 等级 | ai AI 判定 | system 系统
+  content TEXT DEFAULT '',
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_jid_ts ON customer_events(jid, ts DESC);
 `);
+
+// ---------- 轻量迁移：老库补列（幂等） ----------
+const contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name));
+const NEW_CONTACT_COLS = [
+  ['country_code', "TEXT DEFAULT ''"],   // ISO2 国家码（由手机号区号识别）
+  ['tz', "TEXT DEFAULT ''"],             // IANA 时区，用来算客户当地时间
+  ['note', "TEXT DEFAULT ''"],           // 人工备注
+  ['tags', "TEXT DEFAULT ''"],           // 标签，英文逗号分隔
+  ['follow_up_at', 'INTEGER DEFAULT 0'], // 下次跟进时间（ms，0=未设置）
+  ['follow_up_note', "TEXT DEFAULT ''"], // 跟进事项
+];
+for (const [col, def] of NEW_CONTACT_COLS) {
+  if (!contactCols.has(col)) {
+    try { db.exec(`ALTER TABLE contacts ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] 迁移列失败', col, e.message); }
+  }
+}
 
 const DEFAULT_COMPANY = {
   name: 'Orient Carry',
@@ -103,25 +128,17 @@ export function phoneFromJid(jid) {
   return String(jid || '').split('@')[0].split(':')[0];
 }
 
-/** 粗略从国际区号推断国家（仅用于列表展示，聊的过程中由 AI 精修） */
-const CALLING_CODES = [
-  ['1', 'US/CA'], ['7', 'RU/KZ'], ['20', 'EG'], ['27', 'ZA'], ['30', 'GR'], ['31', 'NL'], ['32', 'BE'],
-  ['33', 'FR'], ['34', 'ES'], ['39', 'IT'], ['44', 'UK'], ['49', 'DE'], ['52', 'MX'], ['54', 'AR'],
-  ['55', 'BR'], ['56', 'CL'], ['57', 'CO'], ['58', 'VE'], ['60', 'MY'], ['62', 'ID'], ['63', 'PH'],
-  ['64', 'NZ'], ['65', 'SG'], ['66', 'TH'], ['81', 'JP'], ['82', 'KR'], ['84', 'VN'], ['86', 'CN'],
-  ['90', 'TR'], ['91', 'IN'], ['92', 'PK'], ['966', 'SA'], ['971', 'AE'], ['974', 'QA'], ['968', 'OM'],
-  ['965', 'KW'], ['962', 'JO'], ['961', 'LB'], ['964', 'IQ'], ['212', 'MA'], ['213', 'DZ'], ['216', 'TN'],
-  ['234', 'NG'], ['254', 'KE'], ['880', 'BD'], ['94', 'LK'], ['98', 'IR'], ['353', 'IE'], ['351', 'PT'],
-  ['48', 'PL'], ['380', 'UA'], ['40', 'RO'], ['36', 'HU'], ['45', 'DK'], ['46', 'SE'], ['47', 'NO'],
-  ['358', 'FI'], ['41', 'CH'], ['43', 'AT'], ['32', 'BE'], ['886', 'TW'], ['852', 'HK'],
-];
-
+/** 手机号 → 国家中文名（由区号表识别，识别不了返回 ''） */
 export function countryFromPhone(phone) {
-  const p = String(phone || '');
-  for (const [code, name] of CALLING_CODES) {
-    if (p.startsWith(code)) return name;
-  }
-  return '';
+  const g = geoFromPhone(phone);
+  return g ? g.name : '';
+}
+
+/** 手机号 → 国家/时区字段（写入 contacts） */
+export function geoFieldsFromPhone(phone) {
+  const g = geoFromPhone(phone);
+  if (!g) return { country: '', country_code: '', tz: '' };
+  return { country: g.name, country_code: g.code, tz: g.tz };
 }
 
 export function getContact(jid) {
@@ -137,14 +154,22 @@ function safeParse(s, fallback) {
 /** 新消息到达时创建/更新联系人；返回 { contact, isNew } */
 export function touchContact(jid, pushName, sourceAd) {
   const now = Date.now();
-  const exists = db.prepare('SELECT jid FROM contacts WHERE jid = ?').get(jid);
+  const exists = db.prepare('SELECT jid, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
   const phone = phoneFromJid(jid);
+  const geo = geoFieldsFromPhone(phone);
   if (!exists) {
     db.prepare(
-      `INSERT INTO contacts(jid, phone, name, country, status, source_ad, created_ts, last_ts)
-       VALUES(?, ?, ?, ?, 'ai', ?, ?, ?)`
-    ).run(jid, phone, pushName || phone, countryFromPhone(phone), sourceAd || '', now, now);
+      `INSERT INTO contacts(jid, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
+       VALUES(?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
+    ).run(jid, phone, pushName || phone, geo.country, geo.country_code, geo.tz, sourceAd || '', now, now);
     return { contact: getContact(jid), isNew: true };
+  }
+  // 老数据缺国家/时区时补上（昵称/备注等人工资料绝不动）
+  if ((!exists.country_code && geo.country_code) || (!exists.tz && geo.tz)) {
+    const patch = {};
+    if (!exists.country_code && geo.country_code) { patch.country_code = geo.country_code; if (!exists.country) patch.country = geo.country; }
+    if (!exists.tz && geo.tz) patch.tz = geo.tz;
+    updateContact(jid, patch);
   }
   if (pushName) db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pushName, jid);
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
@@ -165,28 +190,73 @@ export function updateContact(jid, fields) {
   db.prepare(`UPDATE contacts SET ${sets.join(', ')} WHERE jid = ?`).run(...vals);
 }
 
-export function listContacts({ filter = 'all', q = '' } = {}) {
+export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   let where = [];
   const args = [];
+  const now = Date.now();
   if (filter === 'todo') where.push('needs_human = 1');
   else if (filter === 'A' || filter === 'B' || filter === 'C') { where.push('grade = ?'); args.push(filter); }
   else if (filter === 'human') where.push("status = 'human'");
   else if (filter === 'ai') where.push("status = 'ai'");
-  if (q) { where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
-  const sql = `SELECT * FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT 300`;
+  else if (filter === 'closed') where.push("status = 'closed'");
+  else if (filter === 'followup') { where.push('follow_up_at > 0 AND follow_up_at <= ?'); args.push(now); } // 到期/逾期待跟进
+  if (q) {
+    where.push('(name LIKE ? OR phone LIKE ? OR summary LIKE ? OR note LIKE ? OR tags LIKE ? OR country LIKE ?)');
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  const lim = Math.max(1, Math.min(2000, Number(limit) || 500));
+  const sql = `SELECT * FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;
   return db.prepare(sql).all(...args).map((r) => ({ ...r, slots: safeParse(r.slots, {}) }));
 }
 
 export function contactStats() {
   const rows = db.prepare('SELECT grade, status, needs_human, COUNT(*) AS n FROM contacts GROUP BY grade, status, needs_human').all();
-  const out = { total: 0, A: 0, B: 0, C: 0, todo: 0, ai: 0, human: 0, closed: 0 };
+  const out = { total: 0, A: 0, B: 0, C: 0, todo: 0, ai: 0, human: 0, closed: 0, followup: 0 };
   for (const r of rows) {
     out.total += r.n;
     if (r.grade === 'A' || r.grade === 'B' || r.grade === 'C') out[r.grade] += r.n;
     if (r.needs_human) out.todo += r.n;
     if (r.status in out) out[r.status] += r.n;
   }
+  try { out.followup = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ?').get(Date.now()).n || 0; } catch {}
   return out;
+}
+
+/** 老联系人补齐国家/时区（启动时跑一次，绝不覆盖人工资料） */
+export function backfillGeo() {
+  let n = 0;
+  try {
+    const rows = db.prepare("SELECT jid, phone, country_code, tz FROM contacts WHERE (country_code IS NULL OR country_code = '' OR tz IS NULL OR tz = '')").all();
+    for (const r of rows) {
+      const g = geoFieldsFromPhone(r.phone || phoneFromJid(r.jid));
+      if (!g.country_code && !g.tz) continue;
+      const patch = {};
+      if (!r.country_code && g.country_code) patch.country_code = g.country_code;
+      if (!r.tz && g.tz) patch.tz = g.tz;
+      updateContact(r.jid, patch);
+      n++;
+    }
+  } catch (e) { console.warn('[db] backfillGeo:', e.message); }
+  return n;
+}
+
+// ---------- 客户跟进记录（customer_events） ----------
+export function addEvent(jid, type, content = '') {
+  if (!jid) return;
+  try {
+    db.prepare('INSERT INTO customer_events(jid, type, content, ts) VALUES(?, ?, ?, ?)').run(jid, String(type || 'note'), String(content || '').slice(0, 1000), Date.now());
+  } catch (e) { console.warn('[db] addEvent:', e.message); }
+}
+export function listEvents(jid, limit = 100) {
+  try { return db.prepare('SELECT id, type, content, ts FROM customer_events WHERE jid = ? ORDER BY ts DESC LIMIT ?').all(jid, limit); } catch { return []; }
+}
+/** 桌面提醒：取 (since, now] 之间到点的跟进提醒 */
+const stmtDueFollowups = db.prepare(
+  `SELECT jid, name, phone, country, follow_up_at, follow_up_note, grade FROM contacts
+   WHERE follow_up_at > ? AND follow_up_at <= ? ORDER BY follow_up_at ASC LIMIT ?`
+);
+export function getDueFollowups(sinceTs, nowTs, limit = 10) {
+  try { return stmtDueFollowups.all(sinceTs, nowTs, limit); } catch { return []; }
 }
 
 // ---------- messages ----------

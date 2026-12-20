@@ -305,6 +305,14 @@ export async function aiRespond(jid, sendWithPacing) {
     bot_turns: contact.bot_turns + 1,
     last_ts: now,
   });
+  // 客户跟踪记录：AI 初筛出等级变化 / 转人工 / 收尾时记一笔
+  try {
+    const gradeChanged = (contact.grade || '') !== (grade || '');
+    const statusChanged = (contact.status || '') !== status;
+    if (statusChanged && status === 'human') db.addEvent(jid, 'ai', `AI 初筛 ${grade || '-'} 类（${score} 分），已转人工跟进`);
+    else if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类（${score} 分），已礼貌收尾`);
+    else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）`);
+  } catch {}
   console.log(`[ai] ${jid} → grade=${grade || '-'} score=${score} action=${action} status=${status}`);
   return { grade, score, action, status, reply };
 }

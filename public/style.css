@@ -207,3 +207,54 @@ input, textarea, select { font: inherit; color: inherit; }
   .chat-actions .btn { padding: 5px 8px; }
   .grid2 { grid-template-columns: 1fr; }
 }
+/* ===== v0.3.0 客户管理 / 资料面板 / 跟进 ===== */
+.side-tabs { display: flex; gap: 6px; padding: 0 12px 8px; }
+.side-tab { flex: 1; background: var(--bg3); border: 1px solid transparent; border-radius: 9px; padding: 7px 0; font-size: 13px; color: var(--muted); cursor: pointer; }
+.side-tab.active { background: rgba(37, 211, 102, .14); color: var(--green); border-color: rgba(37, 211, 102, .4); font-weight: 600; }
+.ci-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag.due { color: #ff8a65; border-color: rgba(255, 138, 101, .55); }
+.info-panel { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 7px; max-height: 58vh; overflow-y: auto; }
+.info-panel .info-sec { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--green); font-weight: 600; font-size: 12px; letter-spacing: .5px; }
+.pf-row { display: flex; align-items: center; gap: 8px; }
+.pf-row > span { width: 62px; flex: none; color: var(--muted); font-size: 12px; }
+.pf-row input, .pf-row textarea, .ev-add input, .ev-add select, .cust-head input {
+  flex: 1; min-width: 0; background: var(--bg3); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-size: 12.5px; color: var(--txt);
+}
+.pf-row textarea { resize: vertical; font-family: inherit; }
+.pf-quick { display: flex; gap: 6px; padding-left: 70px; }
+.pf-actions { display: flex; justify-content: flex-end; }
+.ev-add { display: flex; gap: 6px; align-items: center; }
+.ev-add select { flex: none; width: 92px; }
+.ev-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.ev { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
+.ev-ic { flex: none; font-size: 10.5px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; color: var(--muted); }
+.ev-ai { color: var(--blue); border-color: rgba(83,189,235,.4); }
+.ev-followup { color: var(--amber); border-color: rgba(240,178,50,.5); }
+.ev-status { color: var(--green); border-color: rgba(37,211,102,.45); }
+.ev-t { flex: none; color: var(--muted); font-size: 11px; }
+.ev-c { color: var(--txt); word-break: break-word; }
+
+/* 客户管理视图 */
+.customers-view { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #0e171d; overflow: hidden; }
+.cust-head { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cust-head b { font-size: 15px; }
+.cust-head .muted { font-size: 12px; }
+.cust-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.cust-head input { max-width: 260px; flex: none; }
+.cust-table-wrap { flex: 1; overflow: auto; }
+.cust-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cust-table th { position: sticky; top: 0; background: #132028; text-align: left; padding: 9px 10px; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.cust-table td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,.05); vertical-align: top; }
+.cust-table tbody tr { cursor: pointer; }
+.cust-table tbody tr:hover { background: var(--bg3); }
+.cust-sum { max-width: 260px; }
+.muted.sm { font-size: 11px; margin-top: 2px; }
+.mini-tag { display: inline-block; font-size: 11px; background: var(--bg4); border-radius: 5px; padding: 1px 6px; margin: 0 4px 3px 0; color: var(--txt); }
+.due-text { color: #ff8a65; font-weight: 600; }
+
+@media (max-width: 820px) {
+  .side-tabs { padding: 0 8px 6px; }
+  .customers-view { position: absolute; inset: 0; z-index: 20; }
+  .cust-head input { max-width: none; }
+  .pf-quick { padding-left: 0; }
+}

@@ -112,19 +112,21 @@ app.post('/api/wa/reset', async (c) => {
   return c.json({ ok: true, wa: getWaState() });
 });
 
-// ---------- 桌面提醒轮询：返回 since 之后新到的客户来信 ----------
+// ---------- 桌面提醒轮询：返回 since 之后新到的客户来信 + 到点的跟进提醒 ----------
 app.get('/api/notify', (c) => {
   const since = Number(c.req.query('since') || 0);
   const now = Date.now();
   const items = since > 0 ? db.getIncomingSince(since, 20) : [];
-  return c.json({ now, items });
+  const followups = since > 0 ? db.getDueFollowups(since, now, 10) : [];
+  return c.json({ now, items, followups });
 });
 
 // ---------- 联系人 ----------
 app.get('/api/contacts', (c) => {
   const filter = c.req.query('filter') || 'all';
   const q = c.req.query('q') || '';
-  return c.json({ contacts: db.listContacts({ filter, q }), stats: db.contactStats() });
+  const limit = Number(c.req.query('limit') || 500);
+  return c.json({ contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats() });
 });
 
 app.get('/api/contacts/:jid', (c) => {
@@ -133,7 +135,61 @@ app.get('/api/contacts/:jid', (c) => {
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
   translateContactPending(jid); // 历史消息按需翻译：后台补齐中文译文（译文落库），前端轮询自动出现
-  return c.json({ contact, messages: db.getMessages(jid, 300) });
+  return c.json({ contact, messages: db.getMessages(jid, 300), events: db.listEvents(jid, 80) });
+});
+
+// 客户资料管理：昵称 / 备注 / 标签 / 跟进计划（只改人工字段，不碰 AI 槽位）
+app.post('/api/contacts/:jid/profile', async (c) => {
+  const jid = c.req.param('jid');
+  const old = db.getContact(jid);
+  if (!old) return c.json({ error: '联系人不存在' }, 404);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const patch = {};
+  const events = [];
+  if (typeof body.name === 'string') {
+    const name = body.name.trim().slice(0, 80);
+    if (name && name !== old.name) { patch.name = name; events.push(['note', `修改昵称：${old.name || '-'} → ${name}`]); }
+  }
+  if (typeof body.note === 'string') {
+    const note = body.note.slice(0, 1500);
+    if (note !== (old.note || '')) { patch.note = note; events.push(['note', note ? `更新备注：${note.slice(0, 200)}` : '清空备注']); }
+  }
+  if (typeof body.tags === 'string' || Array.isArray(body.tags)) {
+    const tags = (Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags))
+      .split(/[,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 12).join(',');
+    if (tags !== (old.tags || '')) { patch.tags = tags; events.push(['note', tags ? `更新标签：${tags}` : '清空标签']); }
+  }
+  if (body.follow_up_at !== undefined) {
+    const t = Number(body.follow_up_at) || 0;
+    if (t !== (old.follow_up_at || 0)) {
+      patch.follow_up_at = t >= 0 ? t : 0;
+      const when = t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '';
+      events.push(['followup', t ? `设置跟进时间：${when}` : '取消跟进提醒']);
+    }
+  }
+  if (typeof body.follow_up_note === 'string') {
+    const fn = body.follow_up_note.slice(0, 500);
+    if (fn !== (old.follow_up_note || '')) { patch.follow_up_note = fn; if (fn) events.push(['followup', `跟进事项：${fn}`]); }
+  }
+  if (Object.keys(patch).length) {
+    db.updateContact(jid, patch);
+    for (const [type, content] of events) db.addEvent(jid, type, content);
+  }
+  return c.json({ ok: true, contact: db.getContact(jid), events: db.listEvents(jid, 80) });
+});
+
+// 追加一条跟进/沟通记录（人工跟踪）
+app.post('/api/contacts/:jid/event', async (c) => {
+  const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const content = String(body.content || '').trim().slice(0, 800);
+  if (!content) return c.json({ error: '记录内容不能为空' }, 400);
+  const type = ['note', 'followup', 'call', 'status', 'other'].includes(body.type) ? body.type : 'note';
+  db.addEvent(jid, type, content);
+  return c.json({ ok: true, events: db.listEvents(jid, 80) });
 });
 
 app.post('/api/contacts/:jid/status', (c) => {
@@ -148,6 +204,7 @@ app.post('/api/contacts/:jid/status', (c) => {
     if (status === 'human') patch.needs_human = 1;
     if (status === 'closed') patch.needs_human = 0;
     db.updateContact(jid, patch);
+    db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管' : status === 'human' ? '人工跟进' : '已结束'}`);
     return c.json({ ok: true, contact: db.getContact(jid) });
   })();
 });
@@ -159,6 +216,7 @@ app.post('/api/contacts/:jid/grade', async (c) => {
   const grade = ['A', 'B', 'C', ''].includes(body.grade) ? body.grade : null;
   if (grade === null) return c.json({ error: 'grade 不合法' }, 400);
   db.updateContact(jid, { grade });
+  db.addEvent(jid, 'grade', `等级手动改为：${grade || '未评'}`);
   return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
@@ -257,6 +315,7 @@ app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
 startWa();
+try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `[geo] 为 ${n} 个老联系人补齐国家/时区`); } catch {}
 
 // ---------- 定期维护（不阻塞启动，定时器 unref 不阻止进程退出） ----------
 function maintenance() {

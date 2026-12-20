@@ -13,6 +13,11 @@ const state = {
   settings: null,
   wa: null,
   infoOpen: false,
+  events: [],
+  view: 'chats',
+  customers: [],
+  custFilter: 'all',
+  custQ: '',
   threadSig: '',
   lastIncomingId: '',
   sending: false,
@@ -56,6 +61,36 @@ function fmtTime(ts, withDate = true) {
   if (d.toDateString() === now.toDateString()) return hm;
   return withDate ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}` : hm;
 }
+
+// ---------- 客户资料展示辅助：国家旗帜 / 当地时间 / 跟进时间 ----------
+function flagEmoji(iso) {
+  if (!iso || !/^[A-Za-z]{2}$/.test(iso)) return '🌐';
+  return iso.toUpperCase().replace(/./g, (ch) => String.fromCodePoint(127397 + ch.charCodeAt(0)));
+}
+function localTimeStr(tz) {
+  if (!tz) return '';
+  try {
+    return new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+  } catch { return ''; }
+}
+function countryLabel(c) {
+  if (!c) return '';
+  const name = c.country || '';
+  if (!name) return c.country_code || '';
+  return `${flagEmoji(c.country_code)} ${name}`;
+}
+function fmtDateTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts); const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function toLocalInput(ts) {
+  if (!ts) return '';
+  const d = new Date(ts); const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function tagsOf(c) { return String(c.tags || '').split(',').map((s) => s.trim()).filter(Boolean); }
+function followDue(c) { return c.follow_up_at && c.follow_up_at <= Date.now(); }
 
 // ---------- 登录 ----------
 function showLogin() {
@@ -118,8 +153,89 @@ async function loadContacts() {
     state.contacts = data.contacts || [];
     state.stats = data.stats || {};
     renderContacts();
+    if (state.view === 'customers') loadCustomers();
   } catch {}
 }
+
+// ---------- 客户管理视图 ----------
+async function loadCustomers() {
+  try {
+    const data = await api('/api/contacts?filter=all&limit=2000');
+    state.customers = data.contacts || [];
+    state.stats = data.stats || {};
+    renderCustomers();
+  } catch {}
+}
+
+function setView(v) {
+  state.view = v;
+  $('#tabChats').classList.toggle('active', v === 'chats');
+  $('#tabCustomers').classList.toggle('active', v === 'customers');
+  $('#customersView').classList.toggle('hidden', v !== 'customers');
+  $('#chatPane').classList.toggle('hidden', v === 'customers');
+  if (v === 'customers') loadCustomers();
+}
+$('#tabChats').addEventListener('click', () => setView('chats'));
+$('#tabCustomers').addEventListener('click', () => setView('customers'));
+
+function renderCustomers() {
+  const q = (state.custQ || '').toLowerCase();
+  let list = state.customers || [];
+  const f = state.custFilter;
+  list = list.filter((c) => {
+    if (f === 'followup' && !followDue(c)) return false;
+    if (f === 'tagged' && !tagsOf(c).length) return false;
+    if (['A', 'B', 'C'].includes(f) && c.grade !== f) return false;
+    if (['ai', 'human', 'closed'].includes(f) && c.status !== f) return false;
+    if (q) {
+      const hay = `${c.name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const st = state.stats || {};
+  $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 到期待跟进 ${st.followup || 0}`;
+  const body = $('#custBody');
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:28px">没有符合条件的客户</td></tr>';
+    return;
+  }
+  body.innerHTML = list.map((c) => {
+    const lt = localTimeStr(c.tz);
+    const tg = tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('');
+    const stLabel = c.status === 'ai' ? '<span class="tag ai">AI 代聊中</span>' : c.status === 'human' ? '<span class="tag human">人工跟进</span>' : '<span class="tag closed">已结束</span>';
+    const fu = c.follow_up_at
+      ? `<span class="${followDue(c) ? 'due-text' : ''}">${fmtDateTime(c.follow_up_at)}</span>${c.follow_up_note ? `<div class="muted sm">${esc(c.follow_up_note)}</div>` : ''}`
+      : '<span class="muted">-</span>';
+    return `<tr data-jid="${esc(c.jid)}">
+      <td><b>${esc(c.name || c.phone)}</b><div class="muted sm">${esc(c.lang || '')}</div></td>
+      <td>${esc(countryLabel(c) || '未知')}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
+      <td>${esc(c.phone || '')}</td>
+      <td>${c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '<span class="muted">-</span>'}<div class="muted sm">${c.score || 0}分</div></td>
+      <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
+      <td>${tg || '<span class="muted">-</span>'}</td>
+      <td class="cust-sum">${esc(c.summary || '')}${c.note ? `<div class="muted sm">备注：${esc(c.note)}</div>` : ''}</td>
+      <td>${fu}</td>
+      <td>${fmtTime(c.last_ts)}</td>
+      <td><button class="btn sm cust-open" data-jid="${esc(c.jid)}">打开聊</button></td>
+    </tr>`;
+  }).join('');
+}
+
+$('#custFilters').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  state.custFilter = b.dataset.cf;
+  document.querySelectorAll('#custFilters .chip').forEach((x) => x.classList.toggle('active', x === b));
+  renderCustomers();
+});
+$('#custSearch').addEventListener('input', (e) => { state.custQ = e.target.value.trim(); renderCustomers(); });
+$('#custBody').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr');
+  if (!tr) return;
+  setView('chats');
+  openChat(tr.dataset.jid);
+});
 
 async function loadWa() {
   try {
@@ -134,7 +250,7 @@ async function loadWa() {
 function renderStats() {
   const s = state.stats || {};
   $('#statsRow').innerHTML =
-    `客户 <b>${s.total || 0}</b>　待处理 <b>${s.todo || 0}</b>　A <b>${s.A || 0}</b>　B <b>${s.B || 0}</b>　C <b>${s.C || 0}</b>`;
+    `客户 <b>${s.total || 0}</b>　A <b>${s.A || 0}</b>　B <b>${s.B || 0}</b>　C <b>${s.C || 0}</b>　⏰<b>${s.followup || 0}</b>`;
 }
 
 function renderContacts() {
@@ -149,17 +265,21 @@ function renderContacts() {
     const initial = esc((c.name || c.phone || '?').trim().slice(0, 1).toUpperCase());
     const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
     const tags = [];
-    if (c.needs_human) tags.push('<span class="tag todo">待跟进</span>');
+    if (followDue(c)) tags.push('<span class="tag due">⏰待跟进</span>');
+    if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
     if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
     else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
     else tags.push('<span class="tag closed">结束</span>');
     const unread = c.unread ? `<span class="unread">${c.unread}</span>` : '';
+    const lt = localTimeStr(c.tz);
+    const ct = `${flagEmoji(c.country_code)} ${c.country || '未知国家'}${lt ? ' · 当地 ' + lt : ''}`;
     return `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
       <div class="avatar">${initial}</div>
       <div class="ci-main">
         <div class="ci-top"><span class="ci-name">${esc(c.name || c.phone)}</span><span class="ci-time">${fmtTime(c.last_ts)}</span></div>
+        <div class="ci-sub">${esc(ct)} · ${esc(c.phone || '')}</div>
         <div class="ci-bottom">
-          <span class="ci-snippet">${esc(c.summary || (c.country ? c.country + ' · ' : '') + (c.phone || ''))}</span>
+          <span class="ci-snippet">${esc(c.summary || c.note || '')}</span>
           <span class="ci-tags">${unread}${badge}${tags.join('')}</span>
         </div>
       </div>
@@ -190,6 +310,7 @@ $('#searchInput').addEventListener('input', (e) => {
 async function openChat(jid) {
   state.currentJid = jid;
   state.threadSig = '';
+  state.infoSig = '';
   document.body.classList.add('chat-open');
   $('#emptyChat').classList.add('hidden');
   $('#chatView').classList.remove('hidden');
@@ -214,11 +335,14 @@ async function loadThread(force = false) {
     if (state.currentJid !== jid) return;
     state.contact = data.contact;
     state.messages = data.messages || [];
-    const sig = `${state.messages.length}|${state.messages[state.messages.length - 1]?.id || ''}|${state.messages.map((m) => (m.translated || '').length).join(',')}|${state.contact.status}|${state.contact.grade}|${state.contact.needs_human}`;
-    if (!force && sig === state.threadSig) return;
+    state.events = data.events || [];
+    const c = state.contact;
+    const sig = `${state.messages.length}|${state.messages[state.messages.length - 1]?.id || ''}|${state.messages.map((m) => (m.translated || '').length).join(',')}|${c.status}|${c.grade}|${c.needs_human}|${Math.floor(Date.now() / 60000)}`;
+    const psig = `${c.name}|${c.note}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.lang}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}`;
+    if (!force && sig === state.threadSig && psig === state.infoSig) return;
     state.threadSig = sig;
     renderChatHeader();
-    renderInfoPanel();
+    if (force || psig !== state.infoSig) { state.infoSig = psig; renderInfoPanel(); }
     renderMessages();
     if (force) loadContacts();
   } catch (e) {
@@ -234,7 +358,9 @@ function renderChatHeader() {
   b.className = 'badge ' + (c.grade || '');
   b.textContent = c.grade || '';
   b.style.display = c.grade ? 'inline-block' : 'none';
-  const parts = [c.phone, c.country, STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns} 轮`];
+  const lt = localTimeStr(c.tz);
+  const ct = countryLabel(c);
+  const parts = [ct, lt ? `当地 ${lt}` : '', c.phone, STATUS_LABEL[c.status] || c.status, `AI 已回 ${c.bot_turns} 轮`];
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   $('#chatSub').textContent = parts.filter(Boolean).join(' · ');
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
@@ -250,9 +376,16 @@ function renderInfoPanel() {
   let ad = '';
   try { ad = c.source_ad ? JSON.parse(c.source_ad).title || '' : ''; } catch { ad = c.source_ad || ''; }
   const kv = (k, v) => `<span class="kv"><span class="k">${k}</span><span class="v">${esc(v || '-')}</span></span>`;
+  const lt = localTimeStr(c.tz);
+  const EV_LABEL = { note: '备注', followup: '跟进', call: '沟通', status: '状态', grade: '等级', ai: 'AI 判定', system: '系统' };
+  const eventsHtml = (state.events || []).length
+    ? state.events.map((ev) => `<div class="ev"><span class="ev-ic ev-${esc(ev.type)}">${EV_LABEL[ev.type] || '记录'}</span><span class="ev-t">${fmtDateTime(ev.ts)}</span><span class="ev-c">${esc(ev.content)}</span></div>`).join('')
+    : '<div class="muted sm">暂无跟进记录</div>';
+
   panel.innerHTML = `
-    <div class="info-summary"><span class="k">摘要</span>${esc(c.summary || '（AI 尚未总结）')}</div>
-    ${kv('等级', '')}
+    <div class="info-summary"><span class="k">AI 摘要</span>${esc(c.summary || '（AI 尚未总结）')}</div>
+
+    <div class="info-sec">客户档案</div>
     <span class="kv"><span class="k">等级</span>
       <select id="gradeSelect">
         <option value="">未评</option>
@@ -260,24 +393,87 @@ function renderInfoPanel() {
       </select>
     </span>
     ${kv('分数', String(c.score ?? 0))}
-    ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
-    ${kv('市场', s.market)}
-    ${kv('品类', s.product)}
-    ${kv('数量', s.qty_num ? s.qty_num + ' pcs' : '-')}
-    ${kv('定制', s.custom === true ? '要定制' : s.custom === false ? '不要定制' : '-')}
-    ${kv('时间', TL_LABEL[s.timeline] || '-')}
-    ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
+    ${kv('国家', countryLabel(c) || '未知')}
+    ${kv('当地时间', lt ? `${lt}${c.tz ? '（' + c.tz + '）' : ''}` : '未知时区')}
+    ${kv('手机号', c.phone)}
     ${kv('语言', c.lang)}
+    ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
+    ${kv('自述市场', s.market)}
+    ${kv('品类', s.product)}
+    ${kv('采购量', s.qty_num ? s.qty_num + ' pcs' : '-')}
+    ${kv('定制', s.custom === true ? '要定制' : s.custom === false ? '不要定制' : '-')}
+    ${kv('要货时间', TL_LABEL[s.timeline] || '-')}
+    ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
     ${kv('广告来源', ad)}
-    ${s.notes ? `<div class="info-summary"><span class="k">备注</span>${esc(s.notes)}</div>` : ''}
+    ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
+
+    <div class="info-sec">客户管理（人工资料）</div>
+    <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="客户昵称" value="${esc(c.name || '')}"></label>
+    <label class="pf-row"><span>标签</span><input id="pfTags" maxlength="200" placeholder="多个标签用逗号分隔，如：大客户,墨西哥,箱包" value="${esc(c.tags || '')}"></label>
+    <label class="pf-row col"><span>备注</span><textarea id="pfNote" rows="2" maxlength="1500" placeholder="客户背景、需求细节、报价记录、注意事项…">${esc(c.note || '')}</textarea></label>
+    <label class="pf-row"><span>下次跟进</span><input id="pfFollowAt" type="datetime-local" value="${toLocalInput(c.follow_up_at)}"></label>
+    <div class="pf-quick">
+      <button class="btn sm" id="fuTom">明天上午</button>
+      <button class="btn sm" id="fu3d">3 天后</button>
+      <button class="btn sm" id="fuClear">清除跟进</button>
+    </div>
+    <label class="pf-row"><span>跟进事项</span><input id="pfFollowNote" maxlength="300" placeholder="如：发报价 / 确认 logo 稿" value="${esc(c.follow_up_note || '')}"></label>
+    <div class="pf-actions"><button class="btn primary" id="pfSave">保存客户资料</button></div>
+
+    <div class="info-sec">跟进记录</div>
+    <div class="ev-add">
+      <select id="evType">
+        <option value="call">📞 沟通</option><option value="followup">📌 跟进</option><option value="note">📝 备注</option><option value="other">其他</option>
+      </select>
+      <input id="evContent" maxlength="800" placeholder="记录一次沟通/跟进内容…">
+      <button class="btn sm" id="evAdd">添加</button>
+    </div>
+    <div class="ev-list">${eventsHtml}</div>
+    ${s.notes ? `<div class="info-summary"><span class="k">AI 对话备注</span>${esc(s.notes)}</div>` : ''}
   `;
+
   const sel = $('#gradeSelect');
   if (sel) sel.addEventListener('change', async () => {
     try {
       await api(`/api/contacts/${encodeURIComponent(c.jid)}/grade`, { method: 'POST', body: { grade: sel.value } });
       toast('等级已更新');
-      state.threadSig = '';
+      state.threadSig = ''; state.infoSig = '';
       loadThread(true);
+    } catch (e) { toast(e.message); }
+  });
+
+  const setFollow = (ts) => { const el = $('#pfFollowAt'); if (el) el.value = ts ? toLocalInput(ts) : ''; };
+  $('#fuTom')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
+  $('#fu3d')?.addEventListener('click', () => { const d = new Date(); d.setDate(d.getDate() + 3); d.setHours(9, 0, 0, 0); setFollow(d.getTime()); });
+  $('#fuClear')?.addEventListener('click', () => setFollow(0));
+  $('#pfSave')?.addEventListener('click', async () => {
+    const ft = $('#pfFollowAt')?.value ? new Date($('#pfFollowAt').value).getTime() : 0;
+    const patch = {
+      name: $('#pfName')?.value || '',
+      tags: $('#pfTags')?.value || '',
+      note: $('#pfNote')?.value || '',
+      follow_up_at: Number.isFinite(ft) ? ft : 0,
+      follow_up_note: $('#pfFollowNote')?.value || '',
+    };
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: patch });
+      state.contact = r.contact; state.events = r.events || state.events;
+      toast('客户资料已保存');
+      state.threadSig = ''; state.infoSig = '';
+      renderContacts();
+      loadThread(true);
+    } catch (e) { toast(e.message); }
+  });
+  $('#evAdd')?.addEventListener('click', async () => {
+    const content = ($('#evContent')?.value || '').trim();
+    if (!content) return toast('请填写跟进记录内容');
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/event`, { method: 'POST', body: { type: $('#evType')?.value || 'note', content } });
+      state.events = r.events || state.events;
+      $('#evContent').value = '';
+      state.infoSig = '';
+      renderInfoPanel();
+      toast('已添加跟进记录');
     } catch (e) { toast(e.message); }
   });
 }
@@ -676,6 +872,7 @@ let notifySound = localStorage.getItem('wsai_sound') !== '0';
 let audioCtx = null;
 let titleBlinkTimer = null;
 let lastNotifiedTs = 0;
+let lastFollowupTs = 0;
 
 function initAudio() {
   try {
@@ -768,17 +965,42 @@ function showNotify(item) {
   setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
 }
 
+function showFollowupNotify(f) {
+  const name = f.name || f.phone || '客户';
+  const title = `⏰ 跟进提醒：${name}`;
+  const body = `${f.follow_up_note || '到点和客户跟进了'}${f.phone ? '\n' + f.phone : ''}`;
+  let shown = false;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(title, { body, tag: `wsai-fu-${f.jid}`, renotify: true });
+      n.onclick = () => { window.focus(); if (state.currentJid !== f.jid) openChat(f.jid); n.close(); };
+      shown = true;
+    } catch {}
+  }
+  if (!shown) toast(`${title}：${f.follow_up_note || ''}`);
+  beep();
+  let on = false;
+  clearInterval(titleBlinkTimer);
+  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `⏰ 待跟进 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
+  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
+}
+
 async function pollNotify() {
   try {
     const since = state.notifySince || 0;
     const data = await api(`/api/notify?since=${since}`);
-    if (!since) { state.notifySince = data.now; lastNotifiedTs = data.now; return; } // 首次只对齐时间，不弹旧消息
+    if (!since) { state.notifySince = data.now; lastNotifiedTs = data.now; lastFollowupTs = data.now; return; } // 首次只对齐时间，不弹旧消息
     state.notifySince = Math.max(state.notifySince, data.now);
     for (const m of data.items || []) {
       if (m.ts <= lastNotifiedTs) continue;
       lastNotifiedTs = Math.max(lastNotifiedTs, m.ts);
       if (Date.now() - m.ts > 5 * 60000) continue; // 超过 5 分钟的旧消息不弹
       if (document.hidden || state.currentJid !== m.jid) showNotify(m); // 正在看这个会话时不打扰
+    }
+    for (const f of data.followups || []) {
+      if (f.follow_up_at <= lastFollowupTs) continue;
+      lastFollowupTs = Math.max(lastFollowupTs, f.follow_up_at);
+      showFollowupNotify(f);
     }
   } catch {}
 }
