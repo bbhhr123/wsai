@@ -2,9 +2,9 @@
   "schema": 1,
   "project": "wsai",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 04:10",
-  "reason": "review",
-  "reasonLabel": "天贸复盘回灌",
+  "generatedAt": "2026-12-21 04:35",
+  "reason": "kb-notes",
+  "reasonLabel": "知识库补充资料与提示词更新",
   "libraries": [
     {
       "id": "general",
@@ -1139,5 +1139,17 @@
         }
       ]
     }
-  ]
+  ],
+  "notes": {
+    "kbNotes": {
+      "label": "补充知识库资料",
+      "file": "notes/kb_notes.md",
+      "chars": 29
+    },
+    "extraPrompt": {
+      "label": "补充规则（追加 AI 提示词）",
+      "file": "notes/extra_prompt.md",
+      "chars": 0
+    }
+  }
 }

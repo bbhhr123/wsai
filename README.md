@@ -1,15 +1,17 @@
 # wsai 知识库自动备份（Gitee 专用分支）
 
-- 最近备份时间（北京时间）：2026-12-21 04:10
-- 本次触发原因：天贸复盘回灌
+- 最近备份时间（北京时间）：2026-12-21 04:35
+- 本次触发原因：知识库补充资料与提示词更新
 - 备份分支：`kb-backup`（与代码分支分开，互不干扰）
-- 自动备份规则：知识库每次在网页端新增 / 修改 / 删除，或「天贸复盘」回灌新规则后，系统自动重新生成本目录并提交推送到 Gitee；每次提交都保留历史版本。
+- 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，系统自动重新生成本目录并提交推送到 Gitee；每次提交都保留历史版本。
 - 目录说明：
-  - `manifest.json`：机器可读清单（库、分类名称、分类 ID、条数、文件路径、版本、更新时间）
+  - `manifest.json`：机器可读清单（库、分类名称、分类 ID、条数、文件路径、版本、更新时间、备注字数）
   - `general/sales_playbook.json`：通用销售谈判库整库原文件
   - `general/categories/`：通用销售谈判库按分类拆分的文件
   - `industry/bags.json`：行业技能库整库原文件
   - `industry/categories/`：行业技能库按分类拆分的文件
+  - `notes/kb_notes.md`：知识库「补充知识库资料」原文
+  - `notes/extra_prompt.md`：知识库「补充规则（追加 AI 提示词）」原文
 
 ## 分类清单与下载
 
@@ -147,6 +149,13 @@
 | 箱包对话技巧 | `dialogue_tips` | 14 | [industry/categories/dialogue_tips.json](industry/categories/dialogue_tips.json) |
 | 箱包产品卡片纪律 | `product_card_policy` | 5 | [industry/categories/product_card_policy.json](industry/categories/product_card_policy.json) |
 | 复盘规则（箱包行业） | `review_rules` | 10 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
+
+### 补充资料与提示（纯文本原文）
+
+| 内容 | 文件（可单独下载） | 字数 |
+| --- | --- | ---: |
+| 补充知识库资料 | [notes/kb_notes.md](notes/kb_notes.md) | 29 |
+| 补充规则（追加 AI 提示词） | [notes/extra_prompt.md](notes/extra_prompt.md) | 0 |
 
 ## 如何按分类下载
 
