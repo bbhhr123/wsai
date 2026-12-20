@@ -1,0 +1,1143 @@
+{
+  "schema": 1,
+  "project": "wsai",
+  "branch": "kb-backup",
+  "generatedAt": "2026-12-21 04:05",
+  "reason": "init",
+  "reasonLabel": "初始化备份",
+  "libraries": [
+    {
+      "id": "general",
+      "name": "通用销售谈判库",
+      "version": "2026-12-21-v9",
+      "updatedAt": "2026-12-21 03:01",
+      "count": 523,
+      "rawFile": "general/sales_playbook.json",
+      "categories": [
+        {
+          "id": "core",
+          "label": "核心原则",
+          "path": [
+            "core"
+          ],
+          "count": 16,
+          "file": "general/categories/core.json"
+        },
+        {
+          "id": "do_not",
+          "label": "禁止红线",
+          "path": [
+            "do_not"
+          ],
+          "count": 10,
+          "file": "general/categories/do_not.json"
+        },
+        {
+          "id": "discovery.order",
+          "label": "需求诊断 / 提问顺序",
+          "path": [
+            "discovery",
+            "order"
+          ],
+          "count": 7,
+          "file": "general/categories/discovery_order.json"
+        },
+        {
+          "id": "discovery.rules",
+          "label": "需求诊断 / 规则",
+          "path": [
+            "discovery",
+            "rules"
+          ],
+          "count": 10,
+          "file": "general/categories/discovery_rules.json"
+        },
+        {
+          "id": "buyer_types.wholesale",
+          "label": "买家类型 / 批发商",
+          "path": [
+            "buyer_types",
+            "wholesale"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_wholesale.json"
+        },
+        {
+          "id": "buyer_types.retailer",
+          "label": "买家类型 / 零售商",
+          "path": [
+            "buyer_types",
+            "retailer"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_retailer.json"
+        },
+        {
+          "id": "buyer_types.brand",
+          "label": "买家类型 / 品牌商",
+          "path": [
+            "buyer_types",
+            "brand"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_brand.json"
+        },
+        {
+          "id": "buyer_types.ecommerce",
+          "label": "买家类型 / 电商",
+          "path": [
+            "buyer_types",
+            "ecommerce"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_ecommerce.json"
+        },
+        {
+          "id": "buyer_types.dropship",
+          "label": "买家类型 / 一件代发",
+          "path": [
+            "buyer_types",
+            "dropship"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_dropship.json"
+        },
+        {
+          "id": "buyer_types.promo",
+          "label": "买家类型 / 促销礼品",
+          "path": [
+            "buyer_types",
+            "promo"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_promo.json"
+        },
+        {
+          "id": "buyer_types.trader",
+          "label": "买家类型 / 贸易公司",
+          "path": [
+            "buyer_types",
+            "trader"
+          ],
+          "count": 2,
+          "file": "general/categories/buyer_types_trader.json"
+        },
+        {
+          "id": "buyer_types.personal",
+          "label": "买家类型 / 个人自用",
+          "path": [
+            "buyer_types",
+            "personal"
+          ],
+          "count": 1,
+          "file": "general/categories/buyer_types_personal.json"
+        },
+        {
+          "id": "buyer_types.small_buyer",
+          "label": "买家类型 / 小买家",
+          "path": [
+            "buyer_types",
+            "small_buyer"
+          ],
+          "count": 1,
+          "file": "general/categories/buyer_types_small_buyer.json"
+        },
+        {
+          "id": "catalog_policy",
+          "label": "目录发送政策",
+          "path": [
+            "catalog_policy"
+          ],
+          "count": 6,
+          "file": "general/categories/catalog_policy.json"
+        },
+        {
+          "id": "quote_policy",
+          "label": "报价前提与政策",
+          "path": [
+            "quote_policy"
+          ],
+          "count": 9,
+          "file": "general/categories/quote_policy.json"
+        },
+        {
+          "id": "oem_custom",
+          "label": "OEM / ODM 定制",
+          "path": [
+            "oem_custom"
+          ],
+          "count": 8,
+          "file": "general/categories/oem_custom.json"
+        },
+        {
+          "id": "objections.price",
+          "label": "异议处理 / 嫌贵 / 价格",
+          "path": [
+            "objections",
+            "price"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_price.json"
+        },
+        {
+          "id": "objections.thinking",
+          "label": "异议处理 / 考虑中",
+          "path": [
+            "objections",
+            "thinking"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_thinking.json"
+        },
+        {
+          "id": "objections.sample",
+          "label": "异议处理 / 样品",
+          "path": [
+            "objections",
+            "sample"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_sample.json"
+        },
+        {
+          "id": "objections.trust",
+          "label": "异议处理 / 信任",
+          "path": [
+            "objections",
+            "trust"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_trust.json"
+        },
+        {
+          "id": "objections.competitor",
+          "label": "异议处理 / 对比竞品",
+          "path": [
+            "objections",
+            "competitor"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_competitor.json"
+        },
+        {
+          "id": "objections.no_reply",
+          "label": "异议处理 / 不回复",
+          "path": [
+            "objections",
+            "no_reply"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_no_reply.json"
+        },
+        {
+          "id": "objections.moq",
+          "label": "异议处理 / 起订量担忧",
+          "path": [
+            "objections",
+            "moq"
+          ],
+          "count": 3,
+          "file": "general/categories/objections_moq.json"
+        },
+        {
+          "id": "objections.shipping",
+          "label": "异议处理 / shipping",
+          "path": [
+            "objections",
+            "shipping"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_shipping.json"
+        },
+        {
+          "id": "objections.quality",
+          "label": "异议处理 / 质量担忧",
+          "path": [
+            "objections",
+            "quality"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_quality.json"
+        },
+        {
+          "id": "objections.delay",
+          "label": "异议处理 / delay",
+          "path": [
+            "objections",
+            "delay"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_delay.json"
+        },
+        {
+          "id": "objections.payment",
+          "label": "异议处理 / 付款担忧",
+          "path": [
+            "objections",
+            "payment"
+          ],
+          "count": 2,
+          "file": "general/categories/objections_payment.json"
+        },
+        {
+          "id": "negotiation",
+          "label": "谈判原则",
+          "path": [
+            "negotiation"
+          ],
+          "count": 8,
+          "file": "general/categories/negotiation.json"
+        },
+        {
+          "id": "trade_terms",
+          "label": "贸易术语",
+          "path": [
+            "trade_terms"
+          ],
+          "count": 6,
+          "file": "general/categories/trade_terms.json"
+        },
+        {
+          "id": "trust",
+          "label": "信任建立",
+          "path": [
+            "trust"
+          ],
+          "count": 6,
+          "file": "general/categories/trust.json"
+        },
+        {
+          "id": "followup",
+          "label": "跟进原则",
+          "path": [
+            "followup"
+          ],
+          "count": 6,
+          "file": "general/categories/followup.json"
+        },
+        {
+          "id": "whatsapp",
+          "label": "WhatsApp 沟通",
+          "path": [
+            "whatsapp"
+          ],
+          "count": 18,
+          "file": "general/categories/whatsapp.json"
+        },
+        {
+          "id": "market_notes.europe",
+          "label": "市场备注 / 欧洲",
+          "path": [
+            "market_notes",
+            "europe"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_europe.json"
+        },
+        {
+          "id": "market_notes.north_america",
+          "label": "市场备注 / 北美",
+          "path": [
+            "market_notes",
+            "north_america"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_north_america.json"
+        },
+        {
+          "id": "market_notes.middle_east",
+          "label": "市场备注 / 中东",
+          "path": [
+            "market_notes",
+            "middle_east"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_middle_east.json"
+        },
+        {
+          "id": "market_notes.latin_america",
+          "label": "市场备注 / 拉美",
+          "path": [
+            "market_notes",
+            "latin_america"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_latin_america.json"
+        },
+        {
+          "id": "market_notes.russia_cis",
+          "label": "市场备注 / 俄罗斯 / 独联体",
+          "path": [
+            "market_notes",
+            "russia_cis"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_russia_cis.json"
+        },
+        {
+          "id": "market_notes.southeast_asia",
+          "label": "市场备注 / 东南亚",
+          "path": [
+            "market_notes",
+            "southeast_asia"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_southeast_asia.json"
+        },
+        {
+          "id": "market_notes.africa",
+          "label": "市场备注 / 非洲",
+          "path": [
+            "market_notes",
+            "africa"
+          ],
+          "count": 1,
+          "file": "general/categories/market_notes_africa.json"
+        },
+        {
+          "id": "scenarios.first_inquiry_ad",
+          "label": "客户场景话术 / first_inquiry_ad",
+          "path": [
+            "scenarios",
+            "first_inquiry_ad"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_first_inquiry_ad.json"
+        },
+        {
+          "id": "scenarios.vague_info_request",
+          "label": "客户场景话术 / vague_info_request",
+          "path": [
+            "scenarios",
+            "vague_info_request"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_vague_info_request.json"
+        },
+        {
+          "id": "scenarios.catalog_unqualified",
+          "label": "客户场景话术 / catalog_unqualified",
+          "path": [
+            "scenarios",
+            "catalog_unqualified"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_catalog_unqualified.json"
+        },
+        {
+          "id": "scenarios.catalog_qualified",
+          "label": "客户场景话术 / catalog_qualified",
+          "path": [
+            "scenarios",
+            "catalog_qualified"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_catalog_qualified.json"
+        },
+        {
+          "id": "scenarios.price_before_style",
+          "label": "客户场景话术 / price_before_style",
+          "path": [
+            "scenarios",
+            "price_before_style"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_price_before_style.json"
+        },
+        {
+          "id": "scenarios.quote_qty_only",
+          "label": "客户场景话术 / quote_qty_only",
+          "path": [
+            "scenarios",
+            "quote_qty_only"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_quote_qty_only.json"
+        },
+        {
+          "id": "scenarios.quote_all_ready",
+          "label": "客户场景话术 / quote_all_ready",
+          "path": [
+            "scenarios",
+            "quote_all_ready"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_quote_all_ready.json"
+        },
+        {
+          "id": "scenarios.sample_request",
+          "label": "客户场景话术 / sample_request",
+          "path": [
+            "scenarios",
+            "sample_request"
+          ],
+          "count": 2,
+          "file": "general/categories/scenarios_sample_request.json"
+        },
+        {
+          "id": "scenarios.moq_question",
+          "label": "客户场景话术 / moq_question",
+          "path": [
+            "scenarios",
+            "moq_question"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_moq_question.json"
+        },
+        {
+          "id": "scenarios.oem_design",
+          "label": "客户场景话术 / oem_design",
+          "path": [
+            "scenarios",
+            "oem_design"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_oem_design.json"
+        },
+        {
+          "id": "scenarios.shipping_cost",
+          "label": "客户场景话术 / shipping_cost",
+          "path": [
+            "scenarios",
+            "shipping_cost"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_shipping_cost.json"
+        },
+        {
+          "id": "scenarios.competitor_cheaper",
+          "label": "客户场景话术 / competitor_cheaper",
+          "path": [
+            "scenarios",
+            "competitor_cheaper"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_competitor_cheaper.json"
+        },
+        {
+          "id": "scenarios.thinking_later",
+          "label": "客户场景话术 / thinking_later",
+          "path": [
+            "scenarios",
+            "thinking_later"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_thinking_later.json"
+        },
+        {
+          "id": "scenarios.quality_trust",
+          "label": "客户场景话术 / quality_trust",
+          "path": [
+            "scenarios",
+            "quality_trust"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_quality_trust.json"
+        },
+        {
+          "id": "scenarios.personal_buyer",
+          "label": "客户场景话术 / personal_buyer",
+          "path": [
+            "scenarios",
+            "personal_buyer"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_personal_buyer.json"
+        },
+        {
+          "id": "scenarios.small_trial_order",
+          "label": "客户场景话术 / small_trial_order",
+          "path": [
+            "scenarios",
+            "small_trial_order"
+          ],
+          "count": 1,
+          "file": "general/categories/scenarios_small_trial_order.json"
+        },
+        {
+          "id": "compliance",
+          "label": "合规红线",
+          "path": [
+            "compliance"
+          ],
+          "count": 5,
+          "file": "general/categories/compliance.json"
+        },
+        {
+          "id": "soho_playbook.principles",
+          "label": "SOHO 手册 / 原则",
+          "path": [
+            "soho_playbook",
+            "principles"
+          ],
+          "count": 4,
+          "file": "general/categories/soho_playbook_principles.json"
+        },
+        {
+          "id": "soho_playbook.small_trial_orders",
+          "label": "SOHO 手册 / 小单 / 试单",
+          "path": [
+            "soho_playbook",
+            "small_trial_orders"
+          ],
+          "count": 4,
+          "file": "general/categories/soho_playbook_small_trial_orders.json"
+        },
+        {
+          "id": "soho_playbook.trust_without_factory",
+          "label": "SOHO 手册 / 无工厂信任建立",
+          "path": [
+            "soho_playbook",
+            "trust_without_factory"
+          ],
+          "count": 4,
+          "file": "general/categories/soho_playbook_trust_without_factory.json"
+        },
+        {
+          "id": "soho_playbook.negotiation_style",
+          "label": "SOHO 手册 / 谈判风格",
+          "path": [
+            "soho_playbook",
+            "negotiation_style"
+          ],
+          "count": 3,
+          "file": "general/categories/soho_playbook_negotiation_style.json"
+        },
+        {
+          "id": "soho_playbook.boundaries",
+          "label": "SOHO 手册 / 边界",
+          "path": [
+            "soho_playbook",
+            "boundaries"
+          ],
+          "count": 4,
+          "file": "general/categories/soho_playbook_boundaries.json"
+        },
+        {
+          "id": "pain_points.core",
+          "label": "痛点分析 / 核心",
+          "path": [
+            "pain_points",
+            "core"
+          ],
+          "count": 4,
+          "file": "general/categories/pain_points_core.json"
+        },
+        {
+          "id": "pain_points.by_type.quality",
+          "label": "痛点分析 / 按买家类型 / 质量担忧",
+          "path": [
+            "pain_points",
+            "by_type",
+            "quality"
+          ],
+          "count": 2,
+          "file": "general/categories/pain_points_by_type_quality.json"
+        },
+        {
+          "id": "pain_points.by_type.moq",
+          "label": "痛点分析 / 按买家类型 / 起订量担忧",
+          "path": [
+            "pain_points",
+            "by_type",
+            "moq"
+          ],
+          "count": 2,
+          "file": "general/categories/pain_points_by_type_moq.json"
+        },
+        {
+          "id": "pain_points.by_type.trust",
+          "label": "痛点分析 / 按买家类型 / 信任",
+          "path": [
+            "pain_points",
+            "by_type",
+            "trust"
+          ],
+          "count": 2,
+          "file": "general/categories/pain_points_by_type_trust.json"
+        },
+        {
+          "id": "pain_points.by_type.price",
+          "label": "痛点分析 / 按买家类型 / 嫌贵 / 价格",
+          "path": [
+            "pain_points",
+            "by_type",
+            "price"
+          ],
+          "count": 2,
+          "file": "general/categories/pain_points_by_type_price.json"
+        },
+        {
+          "id": "pain_points.by_type.custom",
+          "label": "痛点分析 / 按买家类型 / custom",
+          "path": [
+            "pain_points",
+            "by_type",
+            "custom"
+          ],
+          "count": 2,
+          "file": "general/categories/pain_points_by_type_custom.json"
+        },
+        {
+          "id": "pain_points.by_type.shipping",
+          "label": "痛点分析 / 按买家类型 / shipping",
+          "path": [
+            "pain_points",
+            "by_type",
+            "shipping"
+          ],
+          "count": 1,
+          "file": "general/categories/pain_points_by_type_shipping.json"
+        },
+        {
+          "id": "pain_points.by_type.communication",
+          "label": "痛点分析 / 按买家类型 / communication",
+          "path": [
+            "pain_points",
+            "by_type",
+            "communication"
+          ],
+          "count": 1,
+          "file": "general/categories/pain_points_by_type_communication.json"
+        },
+        {
+          "id": "discovery_spin.rules",
+          "label": "SPIN 提问 / 规则",
+          "path": [
+            "discovery_spin",
+            "rules"
+          ],
+          "count": 3,
+          "file": "general/categories/discovery_spin_rules.json"
+        },
+        {
+          "id": "discovery_spin.situation",
+          "label": "SPIN 提问 / 现状提问",
+          "path": [
+            "discovery_spin",
+            "situation"
+          ],
+          "count": 2,
+          "file": "general/categories/discovery_spin_situation.json"
+        },
+        {
+          "id": "discovery_spin.problem",
+          "label": "SPIN 提问 / 难点提问",
+          "path": [
+            "discovery_spin",
+            "problem"
+          ],
+          "count": 2,
+          "file": "general/categories/discovery_spin_problem.json"
+        },
+        {
+          "id": "discovery_spin.implication",
+          "label": "SPIN 提问 / 暗示提问",
+          "path": [
+            "discovery_spin",
+            "implication"
+          ],
+          "count": 2,
+          "file": "general/categories/discovery_spin_implication.json"
+        },
+        {
+          "id": "discovery_spin.need_payoff",
+          "label": "SPIN 提问 / 需求回报提问",
+          "path": [
+            "discovery_spin",
+            "need_payoff"
+          ],
+          "count": 3,
+          "file": "general/categories/discovery_spin_need_payoff.json"
+        },
+        {
+          "id": "negotiation_playbook",
+          "label": "谈判实战手册",
+          "path": [
+            "negotiation_playbook"
+          ],
+          "count": 15,
+          "file": "general/categories/negotiation_playbook.json"
+        },
+        {
+          "id": "buyer_psychology",
+          "label": "买家心理",
+          "path": [
+            "buyer_psychology"
+          ],
+          "count": 13,
+          "file": "general/categories/buyer_psychology.json"
+        },
+        {
+          "id": "objection_frameworks",
+          "label": "异议处理框架",
+          "path": [
+            "objection_frameworks"
+          ],
+          "count": 9,
+          "file": "general/categories/objection_frameworks.json"
+        },
+        {
+          "id": "followup_angles",
+          "label": "跟进角度",
+          "path": [
+            "followup_angles"
+          ],
+          "count": 8,
+          "file": "general/categories/followup_angles.json"
+        },
+        {
+          "id": "moq_policy",
+          "label": "MOQ 政策",
+          "path": [
+            "moq_policy"
+          ],
+          "count": 8,
+          "file": "general/categories/moq_policy.json"
+        },
+        {
+          "id": "sample_policy",
+          "label": "样品政策",
+          "path": [
+            "sample_policy"
+          ],
+          "count": 6,
+          "file": "general/categories/sample_policy.json"
+        },
+        {
+          "id": "discovery_advanced",
+          "label": "高级需求诊断",
+          "path": [
+            "discovery_advanced"
+          ],
+          "count": 12,
+          "file": "general/categories/discovery_advanced.json"
+        },
+        {
+          "id": "negotiation_tactics_v7",
+          "label": "谈判策略 v7",
+          "path": [
+            "negotiation_tactics_v7"
+          ],
+          "count": 14,
+          "file": "general/categories/negotiation_tactics_v7.json"
+        },
+        {
+          "id": "objection_playbook_v7",
+          "label": "异议话术 v7",
+          "path": [
+            "objection_playbook_v7"
+          ],
+          "count": 11,
+          "file": "general/categories/objection_playbook_v7.json"
+        },
+        {
+          "id": "whatsapp_sales_v7",
+          "label": "WhatsApp 销售 v7",
+          "path": [
+            "whatsapp_sales_v7"
+          ],
+          "count": 8,
+          "file": "general/categories/whatsapp_sales_v7.json"
+        },
+        {
+          "id": "closing_playbook",
+          "label": "成交推进",
+          "path": [
+            "closing_playbook"
+          ],
+          "count": 8,
+          "file": "general/categories/closing_playbook.json"
+        },
+        {
+          "id": "followup_cadence",
+          "label": "跟进节奏",
+          "path": [
+            "followup_cadence"
+          ],
+          "count": 8,
+          "file": "general/categories/followup_cadence.json"
+        },
+        {
+          "id": "cross_culture_v7.south_asia",
+          "label": "跨文化沟通 / 南亚",
+          "path": [
+            "cross_culture_v7",
+            "south_asia"
+          ],
+          "count": 3,
+          "file": "general/categories/cross_culture_v7_south_asia.json"
+        },
+        {
+          "id": "cross_culture_v7.middle_east",
+          "label": "跨文化沟通 / 中东",
+          "path": [
+            "cross_culture_v7",
+            "middle_east"
+          ],
+          "count": 3,
+          "file": "general/categories/cross_culture_v7_middle_east.json"
+        },
+        {
+          "id": "cross_culture_v7.latin_america",
+          "label": "跨文化沟通 / 拉美",
+          "path": [
+            "cross_culture_v7",
+            "latin_america"
+          ],
+          "count": 3,
+          "file": "general/categories/cross_culture_v7_latin_america.json"
+        },
+        {
+          "id": "cross_culture_v7.russia_cis",
+          "label": "跨文化沟通 / 俄罗斯 / 独联体",
+          "path": [
+            "cross_culture_v7",
+            "russia_cis"
+          ],
+          "count": 3,
+          "file": "general/categories/cross_culture_v7_russia_cis.json"
+        },
+        {
+          "id": "cross_culture_v7.africa",
+          "label": "跨文化沟通 / 非洲",
+          "path": [
+            "cross_culture_v7",
+            "africa"
+          ],
+          "count": 3,
+          "file": "general/categories/cross_culture_v7_africa.json"
+        },
+        {
+          "id": "cross_culture_v7.europe",
+          "label": "跨文化沟通 / 欧洲",
+          "path": [
+            "cross_culture_v7",
+            "europe"
+          ],
+          "count": 2,
+          "file": "general/categories/cross_culture_v7_europe.json"
+        },
+        {
+          "id": "cross_culture_v7.north_america",
+          "label": "跨文化沟通 / 北美",
+          "path": [
+            "cross_culture_v7",
+            "north_america"
+          ],
+          "count": 2,
+          "file": "general/categories/cross_culture_v7_north_america.json"
+        },
+        {
+          "id": "cross_culture_v7.southeast_asia",
+          "label": "跨文化沟通 / 东南亚",
+          "path": [
+            "cross_culture_v7",
+            "southeast_asia"
+          ],
+          "count": 2,
+          "file": "general/categories/cross_culture_v7_southeast_asia.json"
+        },
+        {
+          "id": "soho_advanced_v7",
+          "label": "SOHO 进阶",
+          "path": [
+            "soho_advanced_v7"
+          ],
+          "count": 8,
+          "file": "general/categories/soho_advanced_v7.json"
+        },
+        {
+          "id": "sales_mindset_v7",
+          "label": "销冠心态",
+          "path": [
+            "sales_mindset_v7"
+          ],
+          "count": 3,
+          "file": "general/categories/sales_mindset_v7.json"
+        },
+        {
+          "id": "dialogue_principles_v8",
+          "label": "对话原则 v8",
+          "path": [
+            "dialogue_principles_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/dialogue_principles_v8.json"
+        },
+        {
+          "id": "why_we_ask_v8",
+          "label": "为什么收集信息",
+          "path": [
+            "why_we_ask_v8"
+          ],
+          "count": 6,
+          "file": "general/categories/why_we_ask_v8.json"
+        },
+        {
+          "id": "negotiation_dialogues_v8",
+          "label": "谈判对话案例 v8",
+          "path": [
+            "negotiation_dialogues_v8"
+          ],
+          "count": 15,
+          "file": "general/categories/negotiation_dialogues_v8.json"
+        },
+        {
+          "id": "price_objection_v8",
+          "label": "价格异议 v8",
+          "path": [
+            "price_objection_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/price_objection_v8.json"
+        },
+        {
+          "id": "discovery_questions_v8",
+          "label": "需求诊断问题 v8",
+          "path": [
+            "discovery_questions_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/discovery_questions_v8.json"
+        },
+        {
+          "id": "closing_dialogues_v8",
+          "label": "成交对话 v8",
+          "path": [
+            "closing_dialogues_v8"
+          ],
+          "count": 8,
+          "file": "general/categories/closing_dialogues_v8.json"
+        },
+        {
+          "id": "followup_playbook_v8",
+          "label": "跟进实战 v8",
+          "path": [
+            "followup_playbook_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/followup_playbook_v8.json"
+        },
+        {
+          "id": "payment_trust_v8",
+          "label": "付款与信任 v8",
+          "path": [
+            "payment_trust_v8"
+          ],
+          "count": 8,
+          "file": "general/categories/payment_trust_v8.json"
+        },
+        {
+          "id": "trade_terms_v8",
+          "label": "贸易术语概念 v8",
+          "path": [
+            "trade_terms_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/trade_terms_v8.json"
+        },
+        {
+          "id": "whatsapp_dialogues_v8",
+          "label": "WhatsApp 对话 v8",
+          "path": [
+            "whatsapp_dialogues_v8"
+          ],
+          "count": 12,
+          "file": "general/categories/whatsapp_dialogues_v8.json"
+        },
+        {
+          "id": "distributor_brand_v8",
+          "label": "渠道商 / 品牌商 v8",
+          "path": [
+            "distributor_brand_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/distributor_brand_v8.json"
+        },
+        {
+          "id": "buyer_psychology_culture_v8",
+          "label": "买家心理与跨文化 v8",
+          "path": [
+            "buyer_psychology_culture_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/buyer_psychology_culture_v8.json"
+        },
+        {
+          "id": "after_sales_growth_v8",
+          "label": "售后复购增长 v8",
+          "path": [
+            "after_sales_growth_v8"
+          ],
+          "count": 8,
+          "file": "general/categories/after_sales_growth_v8.json"
+        },
+        {
+          "id": "ai_tone_guard_v8",
+          "label": "AI 语气红线 v8",
+          "path": [
+            "ai_tone_guard_v8"
+          ],
+          "count": 10,
+          "file": "general/categories/ai_tone_guard_v8.json"
+        },
+        {
+          "id": "review_rules",
+          "label": "复盘规则（通用销售 / 谈判）",
+          "path": [
+            "review_rules"
+          ],
+          "count": 9,
+          "file": "general/categories/review_rules.json"
+        }
+      ]
+    },
+    {
+      "id": "industry",
+      "name": "行业技能库（箱包）",
+      "version": "2026-12-21-v1",
+      "updatedAt": "2026-12-21 03:01",
+      "count": 41,
+      "rawFile": "industry/bags.json",
+      "categories": [
+        {
+          "id": "glossary",
+          "label": "箱包术语 / 材质 / 工艺",
+          "path": [
+            "glossary"
+          ],
+          "count": 16,
+          "file": "industry/categories/glossary.json"
+        },
+        {
+          "id": "dialogue_tips",
+          "label": "箱包对话技巧",
+          "path": [
+            "dialogue_tips"
+          ],
+          "count": 14,
+          "file": "industry/categories/dialogue_tips.json"
+        },
+        {
+          "id": "product_card_policy",
+          "label": "箱包产品卡片纪律",
+          "path": [
+            "product_card_policy"
+          ],
+          "count": 5,
+          "file": "industry/categories/product_card_policy.json"
+        },
+        {
+          "id": "review_rules",
+          "label": "复盘规则（箱包行业）",
+          "path": [
+            "review_rules"
+          ],
+          "count": 6,
+          "file": "industry/categories/review_rules.json"
+        }
+      ]
+    }
+  ]
+}

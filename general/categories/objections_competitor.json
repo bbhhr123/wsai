@@ -1,0 +1,20 @@
+{
+  "library": "general",
+  "libraryName": "通用销售谈判库",
+  "libraryVersion": "2026-12-21-v9",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "objections.competitor",
+    "label": "异议处理 / 对比竞品",
+    "path": [
+      "objections",
+      "competitor"
+    ],
+    "count": 2
+  },
+  "exportedAt": "2026-12-20T20:05:39.234Z",
+  "items": [
+    "客户拿别家比：不贬低同行，回到客户具体需求（材质/工艺/结构/数量/定制/包装），用具体问题帮客户对比。",
+    "客户说别家更便宜：不跟价、不猜价格；邀请客户发同款规格或图片，确认差异点后由业务员正式评估。"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "library": "general",
+  "libraryName": "通用销售谈判库",
+  "libraryVersion": "2026-12-21-v9",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "cross_culture_v7.latin_america",
+    "label": "跨文化沟通 / 拉美",
+    "path": [
+      "cross_culture_v7",
+      "latin_america"
+    ],
+    "count": 3
+  },
+  "exportedAt": "2026-12-20T20:05:39.234Z",
+  "items": [
+    "拉美买家（墨西哥/巴西/智利/哥伦比亚等）：关系导向，热情，喜欢 WhatsApp 语音/即时回复；建立信任需要耐心。",
+    "沟通要点：西班牙语/葡萄牙语更亲切；语气友好直接；确认尺寸/颜色/标签语言与包装；避免过度施压。",
+    "贸易要点：确认清关文件、目的港和贸易术语；付款方式按公司政策；不承诺无法控制的当地清关时效。"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "library": "general",
+  "libraryName": "通用销售谈判库",
+  "libraryVersion": "2026-12-21-v9",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "closing_dialogues_v8",
+    "label": "成交对话 v8",
+    "path": [
+      "closing_dialogues_v8"
+    ],
+    "count": 8
+  },
+  "exportedAt": "2026-12-20T20:05:39.235Z",
+  "items": [
+    "总结成交：用两三句复述客户需求与匹配方案，再问“Shall we confirm the style first, then the quantity?”只推进一个小确认。",
+    "选择成交：给两个都可接受的下一步选项，例如“Would you prefer standard packaging or logo packaging?”降低“要不要买”的压力。",
+    "信息齐全转人工：客户给出款式、数量、国家/地址和邮编后，说“Thanks, I have the details. Please give me a moment — our manager will prepare the quotation for you.”并停止 AI 托管。",
+    "客户说要下单：先复述款式、数量、颜色、logo、包装、地址和贸易术语，请客户确认；再说明由业务员发送 PI/正式文件，AI 不编单号或金额。",
+    "风险逆转成交：书面规格确认、确认样、过程检查点、出货前验货和清晰沟通，降低客户“怕做错”的风险；不编造保证或认证。",
+    "客户说再等等：给轻量下一步和跟进许可，例如“Would it be helpful if I checked back with one useful update later?”不逼单。",
+    "客户选择困难：帮客户缩小到两三个方向并说明各自适合的渠道/场景，不一次扔整个目录。",
+    "成交后确认：把订单要点列成简短清单请客户核对，并说明下一步由业务员跟进单证/付款/安排；不口头承诺未确认细节。"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "library": "industry",
+  "libraryName": "行业技能库（箱包）",
+  "libraryVersion": "2026-12-21-v1",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "product_card_policy",
+    "label": "箱包产品卡片纪律",
+    "path": [
+      "product_card_policy"
+    ],
+    "count": 5
+  },
+  "exportedAt": "2026-12-20T20:05:39.235Z",
+  "items": [
+    "客户已给品类+数量后问 cheapest / lowest / budget / affordable / best value，或说 show me / Ok show me / 看看 接受上一轮款式推荐时：必须真实推荐 1~2 款 Matched products 里的产品，由系统发真实产品图卡片（标题+产品页链接+图片），不能只回一句 \"these two styles:\" 或只发一个产品标题气泡。",
+    "客户明确说 picture / photo / image（含 Pitcher 拼写）并要价格，且已知品类+数量时：先发 1~2 张真实产品卡片或产品图，再按报价纪律确认数量/贸易术语/目的港；不能只回 \"Here's the style with photo 👇\" 却无图。",
+    "只要回复里出现 Here you go / Here are our collections / these two styles / Here's the style with photo / 发你链接 等承诺，就必须实际带真实官网链接或产品卡片；发产品卡片时 replies 只写 1 句简短介绍，绝不单独列产品标题或 /p/ 链接，避免错位气泡。",
+    "泛泛要 catalog / catalogue / best sellers / clear photos（未锁款、未给数量预算）时：只给最相关分类链接 + 产品总目录链接，并请客户选 2~3 款或告诉我们品类和数量，不自动发随机产品卡片。",
+    "产品卡片只能从 Matched products 里选有真实图片和官网产品页的款；图片下载或发送失败时，系统会用文字补发“产品名+真实产品页链接”兜底，模型不得编造款名、价格或链接。"
+  ]
+}

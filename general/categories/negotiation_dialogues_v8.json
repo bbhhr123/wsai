@@ -1,0 +1,107 @@
+{
+  "library": "general",
+  "libraryName": "通用销售谈判库",
+  "libraryVersion": "2026-12-21-v9",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "negotiation_dialogues_v8",
+    "label": "谈判对话案例 v8",
+    "path": [
+      "negotiation_dialogues_v8"
+    ],
+    "count": 15
+  },
+  "exportedAt": "2026-12-20T20:05:39.235Z",
+  "items": [
+    {
+      "scene": "客户嫌贵",
+      "customer": "Your price is too high.",
+      "reply": "I understand — price matters. When you say high, is it the unit price or the total landed cost? If you share your target and quantity, I will check what can be optimized without lowering the material or workmanship.",
+      "cn": "先认同+澄清是单价还是总成本+要目标价和数量；不立刻降价，不贬低同行。"
+    },
+    {
+      "scene": "别家更便宜",
+      "customer": "Another supplier is cheaper.",
+      "reply": "That is fair. To compare like for like, may I know the quantity, material and trade term they quoted? I do not want to compare a lower specification with our standard by mistake.",
+      "cn": "先感谢坦诚，再确认同口径（材质/数量/贸易术语）；不贬低同行。"
+    },
+    {
+      "scene": "预算有限",
+      "customer": "My budget is limited.",
+      "reply": "I hear you. We have two directions: keep the current specification and adjust the order plan, or keep the quantity and see which non-critical details can be simplified. Which direction fits your budget better?",
+      "cn": "给两三个可接受方向让客户选；不擅自承诺折扣。"
+    },
+    {
+      "scene": "让我考虑一下",
+      "customer": "Let me think about it.",
+      "reply": "Sure, take your time. So I only send what is useful — is the main question price, style, quality, or timing?",
+      "cn": "不逼单；问清真实顾虑，再约定下一次联系。"
+    },
+    {
+      "scene": "已经有供应商",
+      "customer": "We already have a supplier.",
+      "reply": "Thanks for being open. I am not asking you to replace anyone today. If you tell me which style or season is hardest to restock, I can keep one backup option ready for you.",
+      "cn": "尊重现有合作，把自己定位成备选/补位供应商，不问隐私。"
+    },
+    {
+      "scene": "担心质量",
+      "customer": "I am worried about quality.",
+      "reply": "Your concern makes sense. We can confirm the material, color, size, logo and workmanship points in writing, and check against the approved confirmation sample before bulk production. Which quality point matters most to you?",
+      "cn": "用可核对的确认样/书面规格/检查点降低风险，不空说 high quality。"
+    },
+    {
+      "scene": "担心付款安全",
+      "customer": "How can I trust you with payment?",
+      "reply": "I understand trust needs to be earned. Our payment policy is 100% before shipment, so I will not promise terms I cannot approve. I can share our company information and explain the order documents clearly, and our manager can walk you through each step.",
+      "cn": "坚持全款发货前；不编造担保或账期；任何其他付款条款转人工。"
+    },
+    {
+      "scene": "运费太贵",
+      "customer": "Shipping is too expensive.",
+      "reply": "Freight depends on the real address, postcode, packing size and trade term. If you send the delivery address and postcode, our manager can check the most suitable shipping option instead of guessing.",
+      "cn": "不编造运费数字；收集地址邮编，由人工确认。"
+    },
+    {
+      "scene": "先小量试单",
+      "customer": "I want to start small.",
+      "reply": "I understand you want to test the market first. Let us confirm the exact styles you want to start with and your sales plan; our manager can then advise the most practical way to start.",
+      "cn": "先了解试单计划和款式，由人工给方案；不擅自承诺特殊政策，样品场景不提 MOQ。"
+    },
+    {
+      "scene": "索要免费样品",
+      "customer": "Can I get a free sample?",
+      "reply": "Samples are charged so we can check the exact material, color and logo properly. Could you confirm the style you want to see? Our manager will confirm the sample cost and shipping option.",
+      "cn": "样品收费是硬规定；不主动提寄样，不承诺免费；样品场景绝不提 MOQ。"
+    },
+    {
+      "scene": "要目录/更多款",
+      "customer": "Send me your catalog.",
+      "reply": "Sure. Are you looking for a specific category, or should I send the main categories first so you can pick a few styles? Once you pick two or three, I will check them properly for you.",
+      "cn": "先给分类/目录，请客户选两三款；客户没选款前不自动乱推单款。"
+    },
+    {
+      "scene": "已读不回后跟进",
+      "customer": "(No reply after the last message.)",
+      "reply": "Just checking in — would it be more useful if I sent a couple of similar styles, or do you want to keep the current style and compare specifications first?",
+      "cn": "换价值+选择题，不质问“为什么不回”，不复读上一条。"
+    },
+    {
+      "scene": "客户直接要折扣",
+      "customer": "Give me a discount.",
+      "reply": "I can check what is possible, but I do not want to give you weak quality at a low price. If we adjust quantity, color grouping or packaging, I can ask our manager which option gives you the best value.",
+      "cn": "条件交换替代单边降价；不报未确认的折扣数字。"
+    },
+    {
+      "scene": "催交期",
+      "customer": "How soon can you ship? I need it urgently.",
+      "reply": "I understand timing is important. I will not guess the lead time — let me confirm the style, quantity, customization and destination, then our manager can check the schedule accurately.",
+      "cn": "绝不编造交期数字；收齐关键信息并转人工。"
+    },
+    {
+      "scene": "反复问为什么要这些信息",
+      "customer": "Why do you keep asking for these details?",
+      "reply": "Because the style, material and logo affect how the order is checked, packed and quoted. Once I have this detail, I can give you a clearer answer instead of a rough guess.",
+      "cn": "换角度解释原因+给客户收益；绝不复读同一句。"
+    }
+  ]
+}

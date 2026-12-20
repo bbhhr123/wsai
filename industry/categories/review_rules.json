@@ -1,0 +1,109 @@
+{
+  "library": "industry",
+  "libraryName": "行业技能库（箱包）",
+  "libraryVersion": "2026-12-21-v1",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "review_rules",
+    "label": "复盘规则（箱包行业）",
+    "path": [
+      "review_rules"
+    ],
+    "count": 6
+  },
+  "exportedAt": "2026-12-20T20:05:39.235Z",
+  "items": [
+    {
+      "id": "rv_1797793278765_ind_1",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Muhammad Saad",
+      "jid": "923186299168@s.whatsapp.net",
+      "type": "vague_quality",
+      "severity": "medium",
+      "excerpt": "I need good quality bags",
+      "why": "客户只说要质量好的包，AI 只回 Got it 加三个泛泛分类链接，没有追问用途与材质偏好。",
+      "rule": "客户只说我需要质量好的包 good quality 时，追问用途与材质偏好（PU leather、Oxford、canvas、genuine leather 等）并结合场景给建议，不只回 Got it 或泛泛目录。"
+    },
+    {
+      "id": "rv_1797793278765_ind_2",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Umair",
+      "jid": "923034001405@s.whatsapp.net",
+      "type": "oem_brand_followup",
+      "severity": "medium",
+      "excerpt": "Want to start my own brand",
+      "why": "客户表达想做自有品牌，AI 只泛泛说可定制 logo/织标/包装，没有确认 logo 工艺与要求。",
+      "rule": "客户说想立自己的品牌 own brand 做箱包 OEM/ODM 时，确认 logo 工艺（丝印、热转印、刺绣、金属牌、织标）、位置、颜色与数量，再说明打样与样品费用由业务员确认，不只追问数量。"
+    },
+    {
+      "id": "rv_1797793278765_ind_3",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "industry_rule",
+      "severity": "medium",
+      "excerpt": "",
+      "why": "跨会话行业技巧/术语/对话话术",
+      "rule": "客户说 sample / 想看样品确认质量（如 Around 50 to check the sample）时，按样品流程确认具体款式与颜色，说明样品费与运费需业务员确认，不表示可免费拿样；绝不提 MOQ 30/300，不把样品询问当大货起订量说教。"
+    },
+    {
+      "id": "rv_1797793278765_ind_4",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "industry_rule",
+      "severity": "medium",
+      "excerpt": "",
+      "why": "跨会话行业技巧/术语/对话话术",
+      "rule": "客户已给品类+数量并说 lowest price/cheapest one/good quality 要图片，或说 Pitcher/picture/photo + price 时，不要说没有统一最低价或只空口说 Here's the style with photo；直接发 1~2张匹配的真实产品卡片（图+标题+产品页链接），再确认目的港并转人工核算单价。"
+    },
+    {
+      "id": "rv_1797793278765_ind_5",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "industry_rule",
+      "severity": "medium",
+      "excerpt": "",
+      "why": "跨会话行业技巧/术语/对话话术",
+      "rule": "发具体产品名称时必须配该产品真实 /p/ 产品页链接与产品图片卡片；分类/目录链接只能用于回应 catalog 请求，不得把中文分类链接附在具体产品标题下或与产品名错配。"
+    },
+    {
+      "id": "rv_1797793278765_ind_6",
+      "ts": 1797793278765,
+      "createdAt": "2026-12-21 03:01",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "industry_rule",
+      "severity": "medium",
+      "excerpt": "",
+      "why": "跨会话行业技巧/术语/对话话术",
+      "rule": "客户同时问目录、最畅销款、批发价、MOQ、到某城市运费或 dropshipping 时，逐项简短回应：给分类/目录链接、不报具体价格由业务员核算、MOQ 口径只说一次、运费按最终款式数量重量由业务员核算、明确目前只做批量批发/OEM 不接一件代发；不漏答运费或代发问题。"
+    }
+  ]
+}

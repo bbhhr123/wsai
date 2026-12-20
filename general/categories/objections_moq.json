@@ -1,0 +1,21 @@
+{
+  "library": "general",
+  "libraryName": "通用销售谈判库",
+  "libraryVersion": "2026-12-21-v9",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "objections.moq",
+    "label": "异议处理 / 起订量担忧",
+    "path": [
+      "objections",
+      "moq"
+    ],
+    "count": 3
+  },
+  "exportedAt": "2026-12-20T20:05:39.234Z",
+  "items": [
+    "客户问 MOQ：必须区分两个口径回答——每款最低起订量（pcs per style）和每单最低起订量（pcs per order），具体数字以设置页为准，不要混用或只答一个；不编造更低 MOQ。若客户数量低于起订量，说明可先看款式，批量或定制时再安排。",
+    "客户想小单试卖：记录数量和渠道，可建议先确认款式与包装需求，由业务员评估是否可安排。",
+    "客户说 first order / trial order：不直接拒绝也不擅自答应低于 MOQ；先问清款式、数量、渠道，说明两个 MOQ 口径并记录给业务员评估。"
+  ]
+}

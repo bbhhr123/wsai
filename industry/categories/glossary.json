@@ -1,0 +1,33 @@
+{
+  "library": "industry",
+  "libraryName": "行业技能库（箱包）",
+  "libraryVersion": "2026-12-21-v1",
+  "libraryUpdatedAt": "2026-12-21 03:01",
+  "category": {
+    "id": "glossary",
+    "label": "箱包术语 / 材质 / 工艺",
+    "path": [
+      "glossary"
+    ],
+    "count": 16
+  },
+  "exportedAt": "2026-12-20T20:05:39.235Z",
+  "items": [
+    "PU leather = PU人造革（常见中低端包袋面料，需确认厚度、手感、是否涂层）；PVC = 聚氯乙烯革（偏挺括耐磨、气味与环保要求需确认）；genuine leather = 真皮（需区分头层牛皮 full-grain/top-grain 与二层皮 split leather，价格差异大，客户说 leather 时先确认要真皮还是 PU）。",
+    "Oxford 1680D / 600D = 牛津布克重规格（数字越大越厚实耐磨，1680D 多用于工具包/电脑包/行李箱；600D 常见背包/通勤包）；polyester = 涤纶；nylon = 尼龙（更轻、耐磨、成本略高）；canvas = 帆布（棉质手感，注意缩水与克重）。",
+    "waterproof = 防水（客户说 waterproof 时要确认是面料防水涂层/防泼水 water-repellent，还是整包防水结构+防水拉链；不要笼统承诺完全防水，按工艺确认）；coated fabric = 涂层布；ripstop = 防撕裂格纹布。",
+    "lining = 里布（常见 210D polyester，可问客户是否要求加厚、品牌印花或特定颜色）；interlining = 衬布/内衬；padding = 填充棉/珍珠棉（电脑包、相机包缓冲用）；mesh = 网布（背垫、侧袋）。",
+    "hardware = 五金（拉链 zipper、拉头 puller、D扣 D-ring、狗扣 swivel snap hook、日字扣 adjuster buckle、钉扣 rivet、磁扣 magnetic snap）；需确认颜色（枪色/金色/银色/黑色）、电镀工艺与是否要求品牌拉链如 YKK。",
+    "webbing = 织带（肩带/提手常用）；shoulder strap = 肩带（可调 adjustable、加宽加厚 padded）；top handle = 手提柄；trolley handle = 拉杆；spinner wheels = 360度万向轮；telescopic handle = 伸缩拉杆。",
+    "tote bag = 托特包；handbag = 女包/手提包；shoulder bag = 单肩包；crossbody bag = 斜挎包；clutch = 手拿包；backpack = 双肩包；messenger bag = 邮差包；laptop bag = 电脑包；duffel bag = 旅行袋/健身包；waist bag = 腰包；drawstring bag = 束口袋；cosmetic bag = 化妆包；cooler bag = 保温包。",
+    "structured bag = 定型包（有底板/侧板，挺括）；soft bag = 软包；unstructured = 无定型；hobo = 月牙包/流浪包；satchel = 剑桥包/书包；bucket bag = 水桶包；mini bag = 小包；overnight bag = 短途旅行包。",
+    "dimensions = 尺寸（长×宽×高 cm，需确认长宽高顺序）；capacity = 容量（L 升）；weight = 净重（kg）；load capacity = 承重；drop length = 肩带垂直高度；pocket = 口袋（main compartment 主仓、laptop compartment 电脑隔层、front pocket 前袋、side mesh pocket 侧网袋、hidden pocket 隐藏袋、trolley sleeve 行李箱拉杆带）。",
+    "logo 工艺：screen printing 丝印、heat transfer 热转印、embroidery 刺绣、metal plate 金属牌、rubber patch 胶章、woven label 织标、debossed/embossed 压印、sublimation 数码升华；客户要做 logo 时需确认 logo 文件/位置/尺寸/颜色/工艺与数量。",
+    "OEM = 按客户设计代工；ODM = 工厂现有设计微调贴牌；private label = 贴牌；custom color = 定制颜色（尽量要 Pantone 色号）；tooling/mold fee = 开模/版费（如有需说明以业务员确认为准，AI 不报金额）。",
+    "sample = 样品/打样；sample charge = 样品费；sample lead time = 打样时间；pre-production sample = 产前样；golden sample = 确认样。客户提 sample 时不谈 MOQ，只说明样品费与运费需业务员确认，不承诺免费样品或具体金额。",
+    "MOQ = 最小起订量（每款每色每单口径需区分）；mixed color = 混色；mixed style = 混款；trial order = 试单；repeat order = 返单。客户数量达标后不再说教 MOQ；未达标时先给混款/试单等替代方案。",
+    "packing = 包装：individual polybag 独立胶袋、non-woven bag 无纺布袋、hangtag 吊牌、barcode sticker 条码贴、master carton 外箱、pcs/carton 每箱数量、carton size 箱规、gross weight 毛重、net weight 净重、CBM 体积。不要编造箱规与重量，以业务员/报价单确认。",
+    "inspection = 验货：pre-shipment inspection 出货前验货、AQL 2.5 抽检标准、QC report 质检报告、material test report 材料检测报告；客户问验货时说明可按确认样与验货标准安排，细节由业务员确认。",
+    "trade terms = 贸易术语：EXW 工厂交货、FOB 装运港船上交货、CIF 成本加保险费运费、CFR 成本加运费、DAP 目的地交货、DDP 完税后交货；客户问报价时确认数量、贸易术语与目的港后转人工报价，AI 不报数字。"
+  ]
+}
