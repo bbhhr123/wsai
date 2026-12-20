@@ -36,11 +36,11 @@ add('语法检查 src/*.js 与 public/app.js', () => {
   }
 });
 
-add('知识库 v6：moq_policy 7 条、24 章节、25 来源、零价格/交期数据', () => {
+add('知识库 v6+/v7：moq_policy ≥7 条、≥24 章节、≥25 来源、零价格/交期数据', () => {
   pb = readJson('data/kb/sales_playbook.json');
   kb = readJson('data/kb/kb.json');
-  assert(pb.version === '2026-12-20-v6', `playbook 版本 ${pb.version}`);
-  assert(Array.isArray(pb.moq_policy) && pb.moq_policy.length === 7, 'moq_policy 不是 7 条');
+  assert(/^2026-12-(20|21)-v[67]$/.test(pb.version), `playbook 版本 ${pb.version}`);
+  assert(Array.isArray(pb.moq_policy) && pb.moq_policy.length >= 7, 'moq_policy 少于 7 条');
   const text = JSON.stringify(pb);
   for (const kw of ['客户已经给出数量/款式组合', '绝对不要再重复', '不要计算', '每款数量 × 款式数', '不要纠结数字']) {
     assert(text.includes(kw), `moq_policy 缺少关键规则：${kw}`);
@@ -58,9 +58,9 @@ add('MOQ 提示词注入：达标场景带硬规则且不超长，目录场景�
   assert(c2.length <= 4200 && c2.includes('WhatsApp'), `目录上下文异常 len=${c2.length}`);
 });
 
-add('知识库统计：sections=24 且含 moq_policy', () => {
+add('知识库统计：sections≥24 且含 moq_policy', () => {
   const st = kbMod.salesPlaybookStats();
-  assert(st.version === '2026-12-20-v6' && st.sections === 24 && st.sources >= 25, JSON.stringify(st));
+  assert(/^2026-12-(20|21)-v[67]$/.test(st.version) && st.sections >= 24 && st.sources >= 25, JSON.stringify(st));
   assert(st.bytes > 40000, `bytes=${st.bytes}`);
 });
 

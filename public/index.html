@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=26">
+  <link rel="stylesheet" href="/style.css?v=27">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -95,35 +95,48 @@
             <label>电话 / WhatsApp<input id="docPhone" maxlength="40"></label>
             <label>国家<input id="docCountry" maxlength="80"></label>
             <label>邮箱<input id="docEmail" maxlength="120"></label>
-            <label>币种<select id="docCurrency"></select></label>
-            <label>贸易术语<select id="docIncoterm"><option>EXW</option><option selected>FOB</option><option>CFR</option><option>CIF</option><option>DAP</option><option>DDP</option></select></label>
+            <label>币种（报价单主显示）<select id="docCurrency"></select><span class="fx-inline">1 <b id="docFxCur">USD</b> = <input id="docFxRate" type="number" step="any" min="0" title="1 单位报价币种等于多少人民币，可手动修改"> CNY <span id="docFxSrc" class="muted sm"></span></span><span id="docFxHint" class="term-hint"></span></label>
+            <label>贸易术语 Incoterms 2020<select id="docIncoterm">
+              <option value="EXW">EXW — 工厂交货（买方承担全部出口/运输费用与风险）</option>
+              <option value="FCA">FCA — 货交承运人（卖方把货交给买方指定承运人后风险转移）</option>
+              <option value="FAS">FAS — 装运港船边交货（海运/内河，适合大件）</option>
+              <option value="FOB" selected>FOB — 装运港船上交货（卖方负担到装船前费用，买方付海运费）</option>
+              <option value="CFR">CFR — 成本加运费（卖方付海运费，保险由买方买）</option>
+              <option value="CIF">CIF — 成本、保险费加运费（卖方付海运费+保险，适合中小买家）</option>
+              <option value="CPT">CPT — 运费付至（卖方付到目的地运费，任何运输方式）</option>
+              <option value="CIP">CIP — 运费和保险费付至（卖方付运费+保险到目的地）</option>
+              <option value="DAP">DAP — 目的地交货（卖方送到买方指定地点，买方清关）</option>
+              <option value="DPU">DPU — 卸货地交货（卖方送到并卸货，买方清关）</option>
+              <option value="DDP">DDP — 完税后交货（卖方负责送货+进口清关+税费）</option>
+            </select><span id="docIncotermHint" class="term-hint"></span></label>
             <label>装运港 / 目的地<input id="docPort" placeholder="如 Shanghai / Los Angeles"></label>
             <label id="docValidLabel">报价有效期至<input id="docValid" type="date"></label>
             <label>付款方式<input id="docPayment" value="100% before shipment" maxlength="200"></label>
             <label>交期说明<input id="docLead" value="To be confirmed" maxlength="120"></label>
           </div>
-          <div class="doc-items-head"><b>商品明细</b><button id="docAddRow" class="btn sm">+ 添加一行</button></div>
+          <div class="doc-items-head"><b>商品明细</b><span class="muted sm">单价和运费都按人民币 ¥ 输入，系统按所选币种汇率自动换算；报价单主显示所选币种、副显示人民币</span><button id="docAddRow" class="btn sm">+ 添加一行</button></div>
           <div class="doc-items-wrap">
             <table class="doc-items">
-              <thead><tr><th style="width:25%">品名 Description</th><th style="width:23%">规格 Spec</th><th>数量</th><th>单位</th><th>单价</th><th>小计</th><th></th></tr></thead>
+              <thead><tr><th style="width:23%">品名 Description</th><th style="width:21%">规格 Spec</th><th>数量</th><th>单位</th><th>单价（人民币 ¥）</th><th>小计（折合所选币种 / ¥）</th><th></th></tr></thead>
               <tbody id="docItems"></tbody>
             </table>
           </div>
           <div class="df-foot">
             <div class="df-left">
-              <label>运费 Freight<input id="docFreight" type="number" step="any" min="0" value="0"></label>
+              <label>运费 Freight（人民币 ¥）<input id="docFreight" type="number" step="any" min="0" value="0"></label>
               <label>备注 Remarks<textarea id="docNotes" rows="2" maxlength="2000" placeholder="如包装要求、打样说明等"></textarea></label>
             </div>
             <div class="df-totals">
-              <div>小计 Subtotal <b id="docSubtotal">0.00</b></div>
-              <div>运费 Freight <b id="docFreightShow">0.00</b></div>
-              <div class="grand">合计 Total <b id="docTotal">0.00</b></div>
+              <div>小计 Subtotal <b id="docSubtotal">0.00</b> <span id="docSubtotalCny" class="doc-cny"></span></div>
+              <div>运费 Freight <b id="docFreightShow">0.00</b> <span id="docFreightCny" class="doc-cny"></span></div>
+              <div class="grand">合计 Total <b id="docTotal">0.00</b> <span id="docTotalCny" class="doc-cny"></span></div>
               <div class="muted sm" id="docTotalRef"></div>
             </div>
           </div>
           <div class="pf-actions">
             <button id="docSave" class="btn primary">保存单证</button>
             <button id="docSavePrint" class="btn primary-ghost">保存并打印 / 导出 PDF</button>
+            <button id="docCopy" class="btn">一键复制文字报价</button>
           </div>
         </div>
       </div>
@@ -222,8 +235,9 @@
             <div class="composer-main">
               <button id="btnAttach" class="cmp-btn" title="附件：图片 / 视频 / 文档 / 音频 / 快捷回复">＋</button>
               <button id="btnEmoji" class="cmp-btn" title="表情">😊</button>
-              <textarea id="msgInput" rows="1" title="Enter 发送，Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入消息原样发送（不自动翻译）；可粘贴图片（Ctrl+V）"></textarea>
+              <textarea id="msgInput" rows="1" title="Enter 发送（中文自动翻译成客户语言），Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」"></textarea>
               <button id="btnSuggest" class="cmp-btn cmp-suggest" title="AI 聊天建议">✨</button>
+              <button id="btnSendDirect" class="cmp-btn send-direct" title="不翻译，原样发送（仅明确要直接发原文时用）">直接发送</button>
               <button id="btnSend" class="btn primary send-btn">发送</button>
             </div>
             <div id="attachMenu" class="pop-menu hidden">
@@ -357,6 +371,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=26"></script>
+  <script src="/app.js?v=27"></script>
 </body>
 </html>

@@ -365,7 +365,8 @@ export async function translateToLang(text, langCode, opts = {}) {
   if (langCode === 'ar' && !/[\u4e00-\u9fff]/.test(t) && /[\u0600-\u06ff]/.test(t)) return t;
   const ck = `out:${langCode}:${t}`;
   const hit = cacheGet(ck);
-  if (hit !== undefined) return hit;
+  // 防缓存污染：目标语言非中文时，含中文的译文绝不回用（可能是模型误输出后写入的脏缓存）
+  if (hit !== undefined && (langCode === 'zh' || !/[\u3400-\u9fff]/.test(hit))) return hit;
   const out = await chat(
     [
       { role: 'system', content: `你是 ${companyNameForPrompt()} 的资深外贸业务翻译（箱包/皮具 OEM/ODM 出口），把销售消息翻译成 ${target}，用于 WhatsApp 商务沟通。
@@ -379,7 +380,8 @@ export async function translateToLang(text, langCode, opts = {}) {
     { temperature: 0.15, maxTokens: 500, purpose: 'translate', priority: !!opts.priority }
   );
   const r = out.trim();
-  if (r) cacheSet(ck, r);
+  // 译文仍含中文（目标语言不是中文）时不写缓存，避免脏缓存导致后续重复发中文
+  if (r && (langCode === 'zh' || !/[\u3400-\u9fff]/.test(r))) cacheSet(ck, r);
   return r;
 }
 
@@ -389,6 +391,7 @@ export function primeTranslateCache(langCode, zhText, targetText) {
   const zh = String(zhText || '').trim();
   const target = String(targetText || '').trim();
   if (!zh || !target) return;
+  if (lang !== 'zh' && /[\u3400-\u9fff]/.test(target)) return; // 脏译文不预热
   cacheSet(`out:${lang}:${zh}`, target);
   if (lang === 'en') cacheSet(`out:en:${zh}`, target);
 }

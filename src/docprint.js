@@ -1,14 +1,26 @@
 // 单证打印页：报价单（QUOTATION）/ 形式发票（PROFORMA INVOICE），A4 打印样式，浏览器可直接「打印 → 另存为 PDF」
+import { docItemCny, docFreightCny } from './db.js';
+import { buildQuoteText } from './quotetext.js';
+
 const SYMBOL = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$', AED: 'AED ', SAR: 'SAR ' };
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+function fmtNum(n, min = 2, max = 2) {
+  return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
+}
 function money(n, cur) {
   const sym = SYMBOL[cur] || '';
-  const v = (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const v = fmtNum(n, 2, 2);
   return sym ? `${sym}${v}` : `${cur} ${v}`;
 }
+function unitMoney(n, cur) {
+  const sym = SYMBOL[cur] || '';
+  const v = fmtNum(n, 2, 4);
+  return sym ? `${sym}${v}` : `${cur} ${v}`;
+}
+function cnyMoney(n) { return `¥${fmtNum(n, 2, 2)}`; }
 function fmtDate(ts) {
   if (!ts) return '-';
   const d = new Date(ts); const p = (n) => String(n).padStart(2, '0');
@@ -22,18 +34,29 @@ export function renderDocHtml(doc, company = {}) {
   const website = String(company.website || 'orientcarry.com').replace(/^https?:\/\//i, '');
   const cur = doc.currency || 'USD';
   const items = Array.isArray(doc.items) ? doc.items : [];
-  const rows = items.map((it, i) => `
+  const fxRate = Number(doc.fx_rate) || 0;
+  const showCny = doc.base_currency === 'CNY' && cur !== 'CNY' && fxRate > 0;
+  const rows = items.map((it, i) => {
+    const cny = showCny ? docItemCny(it, doc) : null;
+    const qty = Number(it.qty) || 0;
+    const amount = qty * (Number(it.price) || 0);
+    return `
     <tr>
       <td class="c">${i + 1}</td>
       <td><b>${esc(it.desc)}</b>${it.spec ? `<div class="spec">${esc(it.spec)}</div>` : ''}</td>
-      <td class="r">${Number(it.qty) || 0}</td>
+      <td class="r">${qty}</td>
       <td class="c">${esc(it.unit || 'pcs')}</td>
-      <td class="r">${money(it.price, cur)}</td>
-      <td class="r">${money((Number(it.qty) || 0) * (Number(it.price) || 0), cur)}</td>
-    </tr>`).join('');
+      <td class="r">${unitMoney(it.price, cur)}${cny !== null ? `<div class="cny">(${cnyMoney(cny)})</div>` : ''}</td>
+      <td class="r">${money(amount, cur)}${cny !== null ? `<div class="cny">(${cnyMoney(cny * qty)})</div>` : ''}</td>
+    </tr>`;
+  }).join('');
   const emptyRows = items.length ? '' : `<tr><td colspan="6" class="empty">No items</td></tr>`;
   const validLabel = isPI ? 'Payment Terms' : 'Valid Until';
   const validValue = doc.valid_until || (isPI ? doc.payment : '-');
+  const freightCny = showCny ? docFreightCny(doc) : null;
+  const subtotalCny = showCny ? items.reduce((s, it) => s + (Number(docItemCny(it, doc)) || 0) * (Number(it.qty) || 0), 0) : null;
+  const totalCny = showCny ? (Number(subtotalCny) || 0) + (Number(freightCny) || 0) : null;
+  const quoteTextJson = JSON.stringify(buildQuoteText(doc, company)).replace(/</g, '\\u003c');
 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${title} ${esc(doc.doc_no)}</title>
@@ -43,6 +66,7 @@ export function renderDocHtml(doc, company = {}) {
   body { font-family: "Segoe UI", Arial, "Helvetica Neue", sans-serif; color: #182025; margin: 0; background: #eef1f3; }
   .toolbar { text-align: center; padding: 14px; }
   .toolbar button { background: #1f8f5b; color: #fff; border: 0; border-radius: 8px; padding: 9px 22px; font-size: 14px; cursor: pointer; }
+  .toolbar button + button { margin-left: 8px; background: #2d6cdf; }
   .toolbar span { color: #667; font-size: 12.5px; margin-left: 10px; }
   .page { width: 210mm; min-height: 297mm; margin: 0 auto 24px; background: #fff; padding: 16mm 14mm 12mm; box-shadow: 0 2px 14px rgba(0,0,0,.14); }
   .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1f8f5b; padding-bottom: 10px; }
@@ -64,6 +88,7 @@ export function renderDocHtml(doc, company = {}) {
   table.items tr:nth-child(even) td { background: #fafcfb; }
   .r { text-align: right; white-space: nowrap; } .c { text-align: center; white-space: nowrap; }
   .spec { color: #6a7a73; font-size: 11px; margin-top: 2px; }
+  .cny { color: #5a6b63; font-size: 10.5px; margin-top: 2px; }
   .empty { text-align: center; color: #8a9a93; padding: 18px; }
   .totals { display: flex; justify-content: flex-end; margin-top: 12px; }
   table.tot { border-collapse: collapse; font-size: 12.5px; min-width: 250px; }
@@ -86,7 +111,7 @@ export function renderDocHtml(doc, company = {}) {
   }
 </style></head>
 <body>
-<div class="toolbar"><button onclick="window.print()">打印 / 另存为 PDF</button><span>在打印窗口里把「目标打印机」选为「另存为 PDF」即可保存文件</span></div>
+<div class="toolbar"><button onclick="window.print()">打印 / 另存为 PDF</button><button id="copyQuoteBtn" onclick="copyQuoteText()">一键复制文字报价</button><span id="copyHint">在打印窗口里把「目标打印机」选为「另存为 PDF」即可保存文件；复制后可发 WhatsApp</span></div>
 <div class="page">
   <div class="top">
     <div class="brand">${esc(seller)}<small>Bags &amp; Luggage Manufacturer · OEM / ODM · China</small></div>
@@ -112,7 +137,7 @@ export function renderDocHtml(doc, company = {}) {
       <tr><td>Date</td><td>${fmtDate(doc.created_ts)}</td></tr>
       <tr><td>${validLabel}</td><td>${esc(validValue || '-')}</td></tr>
       <tr><td>Incoterm</td><td>${esc(doc.incoterm || '-')}${doc.port ? ' · ' + esc(doc.port) : ''}</td></tr>
-      <tr><td>Currency</td><td>${esc(cur)}</td></tr>
+      <tr><td>Currency</td><td>${esc(cur)}${showCny ? ` · 1 ${esc(cur)} = ${fmtNum(fxRate, 2, 4)} CNY` : ''}</td></tr>
     </table>
   </div>
 
@@ -122,9 +147,9 @@ export function renderDocHtml(doc, company = {}) {
   </table>
 
   <div class="totals"><table class="tot">
-    <tr><td>Subtotal</td><td>${money(doc.subtotal, cur)}</td></tr>
-    <tr><td>Freight</td><td>${money(doc.freight, cur)}</td></tr>
-    <tr class="grand"><td>Total (${esc(cur)})</td><td>${money(doc.total, cur)}</td></tr>
+    <tr><td>Subtotal</td><td>${money(doc.subtotal, cur)}${showCny ? `<div class="cny">(${cnyMoney(subtotalCny)})</div>` : ''}</td></tr>
+    <tr><td>Freight</td><td>${money(doc.freight, cur)}${showCny && freightCny !== null ? `<div class="cny">(${cnyMoney(freightCny)})</div>` : ''}</td></tr>
+    <tr class="grand"><td>Total (${esc(cur)})</td><td>${money(doc.total, cur)}${showCny ? `<div class="cny">(${cnyMoney(totalCny)})</div>` : ''}</td></tr>
   </table></div>
 
   <div class="terms">
@@ -139,7 +164,23 @@ export function renderDocHtml(doc, company = {}) {
     <div>Seller: ${esc(seller)}<br><br>Authorized Signature</div>
     <div>Buyer: ${esc(doc.customer_company || doc.customer_name || '')}<br><br>Confirmed &amp; Accepted Signature</div>
   </div>
-  <div class="foot">${esc(seller)} · Address: China · ${esc(website)} · All prices in ${esc(cur)}</div>
+  <div class="foot">${esc(seller)} · Address: China · ${esc(website)} · All prices in ${esc(cur)}${showCny ? ` · CNY reference at 1 ${esc(cur)} = ${fmtNum(fxRate, 2, 4)} CNY` : ''}</div>
 </div>
+<script>
+const QUOTE_TEXT = ${quoteTextJson};
+async function copyQuoteText() {
+  const hint = document.getElementById('copyHint');
+  const done = () => { if (hint) hint.textContent = '已复制文字报价，可直接粘贴到 WhatsApp 发送'; };
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(QUOTE_TEXT); done(); return; }
+  } catch (e) {}
+  const ta = document.createElement('textarea');
+  ta.value = QUOTE_TEXT; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+  ta.remove();
+  if (ok) done(); else if (hint) hint.textContent = '复制失败，请手动选择文字复制';
+}
+</script>
 </body></html>`;
 }

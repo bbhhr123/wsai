@@ -82,8 +82,13 @@ CREATE TABLE IF NOT EXISTS docs (
   notes TEXT DEFAULT '',
   items_json TEXT DEFAULT '[]',
   freight REAL DEFAULT 0,
+  freight_cny REAL DEFAULT 0,                   -- 人民币运费（录入值）
   subtotal REAL DEFAULT 0,
   total REAL DEFAULT 0,
+  base_currency TEXT DEFAULT '',                -- 'CNY'=明细与运费按人民币录入，按 fx_rate 折算成 currency
+  fx_rate REAL DEFAULT 0,                       -- 1 单位报价币种 = 多少人民币（如 1 USD = 7.15 CNY）
+  fx_source TEXT DEFAULT '',                    -- 汇率来源/备注
+  fx_ts INTEGER DEFAULT 0,                      -- 汇率获取时间（ms）
   status TEXT DEFAULT 'draft',                  -- draft 草稿 | sent 已发客户 | confirmed 已确认
   created_ts INTEGER NOT NULL,
   updated_ts INTEGER NOT NULL
@@ -145,6 +150,20 @@ try {
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(jid, starred)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(jid, pinned)');
 } catch {}
+// docs 表补列（老库升级；幂等）：人民币录入 + 汇率折算 + 复制文字报价
+const docCols = new Set(db.prepare('PRAGMA table_info(docs)').all().map((c) => c.name));
+const NEW_DOC_COLS = [
+  ['freight_cny', 'REAL DEFAULT 0'],
+  ['base_currency', "TEXT DEFAULT ''"],
+  ['fx_rate', 'REAL DEFAULT 0'],
+  ['fx_source', "TEXT DEFAULT ''"],
+  ['fx_ts', 'INTEGER DEFAULT 0'],
+];
+for (const [col, def] of NEW_DOC_COLS) {
+  if (!docCols.has(col)) {
+    try { db.exec(`ALTER TABLE docs ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] docs 迁移列失败', col, e.message); }
+  }
+}
 
 const DEFAULT_COMPANY = {
   name: 'Orient Carry',
@@ -520,6 +539,7 @@ export function threadVersion(jid) {
     const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
+      COALESCE(SUM(length(COALESCE(meta,''))),0) ml2,
       COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
       COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp,
       COALESCE(SUM(COALESCE(ack,0)),0) ak, COALESCE(SUM(COALESCE(ack_ts,0)),0) at FROM messages WHERE jid = ?`).get(jid);
@@ -614,6 +634,16 @@ const stmtDueFollowups = db.prepare(
 );
 export function getDueFollowups(sinceTs, nowTs, limit = 10) {
   try { return stmtDueFollowups.all(sinceTs, nowTs, limit); } catch { return []; }
+}
+/** 桌面提醒：取 since 之后新产生的转人工事件（报价信息齐全转人工等） */
+export function getHandoffsSince(sinceTs, limit = 10) {
+  try {
+    return db.prepare(
+      `SELECT e.id, e.jid, e.content, e.ts, c.name, c.phone, c.country, c.status, c.grade
+       FROM customer_events e LEFT JOIN contacts c ON c.jid = e.jid
+       WHERE e.type = 'handoff' AND e.ts > ? ORDER BY e.ts ASC LIMIT ?`
+    ).all(sinceTs, limit);
+  } catch { return []; }
 }
 
 // ---------- messages ----------
@@ -804,15 +834,44 @@ export function getOutCountToday() {
 }
 // ---------- 外贸单证：报价单 / 形式发票（PI） ----------
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function round4(n) { return Math.round((Number(n) || 0) * 10000) / 10000; }
 
-export function sanitizeDocItems(items) {
-  return (Array.isArray(items) ? items : []).slice(0, 60).map((it) => ({
-    desc: String(it?.desc || '').trim().slice(0, 200),
-    spec: String(it?.spec || '').trim().slice(0, 200),
-    qty: Math.max(0, Number(it?.qty) || 0),
-    unit: String(it?.unit || 'pcs').trim().slice(0, 20) || 'pcs',
-    price: Math.max(0, Number(it?.price) || 0),
-  })).filter((it) => it.desc || it.qty || it.price);
+export function sanitizeDocItems(items, opts = {}) {
+  const baseCny = opts.baseCurrency === 'CNY';
+  const rate = Number(opts.fxRate) > 0 ? Number(opts.fxRate) : 0;
+  return (Array.isArray(items) ? items : []).slice(0, 60).map((it) => {
+    const qty = Math.max(0, Number(it?.qty) || 0);
+    const unit = String(it?.unit || 'pcs').trim().slice(0, 20) || 'pcs';
+    const desc = String(it?.desc || '').trim().slice(0, 200);
+    const spec = String(it?.spec || '').trim().slice(0, 200);
+    if (baseCny) {
+      // 新版报价单：老板录入人民币单价，报价币种单价 = 人民币单价 / 汇率（1 报价币 = rate 人民币）
+      let cny = Number(it?.price_cny);
+      if (!(cny >= 0) && rate > 0) cny = (Number(it?.price) || 0) * rate;
+      cny = Math.max(0, round2(cny));
+      const price = rate > 0 ? round4(cny / rate) : 0;
+      return { desc, spec, qty, unit, price, price_cny: cny };
+    }
+    const price = Math.max(0, round4(it?.price));
+    const priceCny = it?.price_cny !== undefined && it?.price_cny !== null && it?.price_cny !== ''
+      ? Math.max(0, round2(it.price_cny))
+      : (rate > 0 ? round2(price * rate) : 0);
+    return { desc, spec, qty, unit, price, price_cny: priceCny };
+  }).filter((it) => it.desc || it.qty || it.price || it.price_cny);
+}
+
+// 供打印页/复制文字报价统一使用：取单证的人民币原价（旧单证无人民币原价且无汇率时返回 null）
+export function docItemCny(it, doc) {
+  if (!it || !doc) return null;
+  if (Number(it.price_cny) > 0) return round2(it.price_cny);
+  if (Number(doc.fx_rate) > 0) return round2((Number(it.price) || 0) * Number(doc.fx_rate));
+  return null;
+}
+export function docFreightCny(doc) {
+  if (!doc) return null;
+  if (Number(doc.freight_cny) > 0) return round2(doc.freight_cny);
+  if (Number(doc.fx_rate) > 0) return round2((Number(doc.freight) || 0) * Number(doc.fx_rate));
+  return null;
 }
 
 function nextDocNo(type) {
@@ -826,11 +885,11 @@ function nextDocNo(type) {
 }
 
 export function listDocs() {
-  return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
+  return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, base_currency, fx_rate, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
 }
 export function listDocsByCustomer(jid, limit = 50) {
   try {
-    return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs WHERE customer_jid = ? ORDER BY updated_ts DESC LIMIT ?').all(String(jid || ''), limit);
+    return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, base_currency, fx_rate, incoterm, total, status, created_ts, updated_ts FROM docs WHERE customer_jid = ? ORDER BY updated_ts DESC LIMIT ?').all(String(jid || ''), limit);
   } catch { return []; }
 }
 
@@ -846,9 +905,28 @@ export function saveDoc(input = {}) {
   const id = Number(input.id) || 0;
   const old = id ? getDoc(id) : null;
   const type = input.type === 'pi' ? 'pi' : 'quotation';
-  const items = sanitizeDocItems(input.items);
+  const currency = String(input.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
+  const baseCurrency = input.base_currency === 'CNY' ? 'CNY' : '';
+  let fxRate = Math.max(0, Number(input.fx_rate) || 0);
+  if (baseCurrency === 'CNY') {
+    if (currency === 'CNY') fxRate = 1;
+    if (!(fxRate > 0)) throw new Error('缺少汇率，无法把人民币折算为报价币种');
+  }
+  const items = sanitizeDocItems(input.items, { baseCurrency, fxRate });
   const subtotal = round2(items.reduce((s, it) => s + it.qty * it.price, 0));
-  const freight = Math.max(0, round2(input.freight));
+  let freightCny = Math.max(0, round2(input.freight_cny));
+  let freight;
+  if (baseCurrency === 'CNY') {
+    if (!(freightCny > 0)) {
+      const rawFreight = Math.max(0, Number(input.freight) || 0);
+      // 新版界面传的是人民币运费；兼容旧调用方传报价币种运费时按汇率还原人民币
+      freightCny = rawFreight > 0 && fxRate > 0 && input.freight_is_cny === false ? round2(rawFreight * fxRate) : Math.max(0, round2(rawFreight));
+    }
+    freight = round2(freightCny / fxRate);
+  } else {
+    freight = Math.max(0, round2(input.freight));
+    freightCny = fxRate > 0 ? round2(freight * fxRate) : freightCny;
+  }
   const total = round2(subtotal + freight);
   const now = Date.now();
   const f = {
@@ -859,7 +937,7 @@ export function saveDoc(input = {}) {
     customer_phone: String(input.customer_phone || '').trim().slice(0, 40),
     customer_country: String(input.customer_country || '').trim().slice(0, 80),
     customer_email: String(input.customer_email || '').trim().slice(0, 120),
-    currency: String(input.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD',
+    currency,
     incoterm: String(input.incoterm || 'FOB').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'FOB',
     port: String(input.port || '').trim().slice(0, 120),
     valid_until: String(input.valid_until || '').trim().slice(0, 40),
@@ -867,7 +945,12 @@ export function saveDoc(input = {}) {
     lead_time: String(input.lead_time || 'To be confirmed').trim().slice(0, 120),
     notes: String(input.notes || '').trim().slice(0, 2000),
     items_json: JSON.stringify(items),
-    freight, subtotal, total,
+    freight, freight_cny: freightCny,
+    subtotal, total,
+    base_currency: baseCurrency,
+    fx_rate: fxRate,
+    fx_source: String(input.fx_source || '').slice(0, 160),
+    fx_ts: Math.max(0, Number(input.fx_ts) || 0),
     status: ['draft', 'sent', 'confirmed'].includes(input.status) ? input.status : (old?.status || 'draft'),
     updated_ts: now,
   };
@@ -875,15 +958,18 @@ export function saveDoc(input = {}) {
     db.prepare(`UPDATE docs SET type=@type, customer_jid=@customer_jid, customer_name=@customer_name, customer_company=@customer_company,
       customer_phone=@customer_phone, customer_country=@customer_country, customer_email=@customer_email, currency=@currency,
       incoterm=@incoterm, port=@port, valid_until=@valid_until, payment=@payment, lead_time=@lead_time, notes=@notes,
-      items_json=@items_json, freight=@freight, subtotal=@subtotal, total=@total, status=@status, updated_ts=@updated_ts WHERE id=@id`).run({ ...f, id });
+      items_json=@items_json, freight=@freight, freight_cny=@freight_cny, subtotal=@subtotal, total=@total,
+      base_currency=@base_currency, fx_rate=@fx_rate, fx_source=@fx_source, fx_ts=@fx_ts, status=@status, updated_ts=@updated_ts WHERE id=@id`).run({ ...f, id });
     return getDoc(id);
   }
   f.doc_no = nextDocNo(type);
   f.created_ts = now;
   const r = db.prepare(`INSERT INTO docs(type, doc_no, customer_jid, customer_name, customer_company, customer_phone, customer_country, customer_email,
-    currency, incoterm, port, valid_until, payment, lead_time, notes, items_json, freight, subtotal, total, status, created_ts, updated_ts)
+    currency, incoterm, port, valid_until, payment, lead_time, notes, items_json, freight, freight_cny, subtotal, total,
+    base_currency, fx_rate, fx_source, fx_ts, status, created_ts, updated_ts)
     VALUES(@type, @doc_no, @customer_jid, @customer_name, @customer_company, @customer_phone, @customer_country, @customer_email,
-    @currency, @incoterm, @port, @valid_until, @payment, @lead_time, @notes, @items_json, @freight, @subtotal, @total, @status, @created_ts, @updated_ts)`).run(f);
+    @currency, @incoterm, @port, @valid_until, @payment, @lead_time, @notes, @items_json, @freight, @freight_cny, @subtotal, @total,
+    @base_currency, @fx_rate, @fx_source, @fx_ts, @status, @created_ts, @updated_ts)`).run(f);
   return getDoc(r.lastInsertRowid);
 }
 

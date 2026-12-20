@@ -58,6 +58,8 @@ const state = {
   contactsBusy: false,
   waBusy: false,
   notifyBusy: false,
+  shownMsgIds: new Set(),
+  shownHandoffs: new Map(),
   msgSig: '',
   customersBusy: false,
   customersEtag: '',
@@ -315,6 +317,7 @@ async function boot() {
     startTimers();
     renderBell();
     pollNotify();
+    connectEvents();
   } catch (e) {
     if (e.message !== '未登录') {
       console.warn(e);
@@ -331,20 +334,23 @@ let visibilityBound = false;
 function startTimers() {
   timers.forEach(clearInterval);
   // 降低请求频率 + 页面隐藏时暂停 + 各自的 in-flight 防重入：省接口、省服务器、不卡顿
+  // 主链路：SSE 毫秒级推送；以下轮询只做兜底校准 + 降低频率，省服务器 CPU/带宽
   timers = [
-    setInterval(() => { if (!document.hidden) loadContacts(); }, 15000),
-    setInterval(() => { if (!document.hidden && state.currentJid && state.view === 'chats' && $('#chatView') && !$('#chatView').classList.contains('hidden')) loadThread(false); }, 8000),
+    setInterval(() => { if (!document.hidden) loadContacts(); }, 30000),
+    setInterval(() => { if (!document.hidden && state.currentJid && state.view === 'chats' && $('#chatView') && !$('#chatView').classList.contains('hidden')) loadThread(false); }, 15000),
     setInterval(() => { if (!document.hidden) loadWa(); }, 20000),
-    setInterval(() => { if (!document.hidden) pollNotify(); }, 12000),
+    setInterval(() => { if (!document.hidden) pollNotify(); }, 5000),
   ];
   if (!visibilityBound) {
     visibilityBound = true;
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) return;
+      if (!sseConn) connectEvents();
       loadContacts();
       if (state.currentJid) loadThread(false);
       pollNotify();
     });
+    window.addEventListener('pagehide', () => { try { if (sseConn) sseConn.close(); } catch {} sseConn = null; });
   }
 }
 
@@ -746,7 +752,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     state.pinned = data.pinned || [];
     state.customerDocs = data.docs || [];
     const c = state.contact;
-    const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
+    const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
     const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
@@ -995,8 +1001,8 @@ function renderInfoPanel() {
       <div class="conv-row"><span class="conv-k">自动翻译</span>
         <label class="switch sm"><input type="checkbox" id="autoTrans" ${autoOn ? 'checked' : ''}><i></i></label>
       </div>
-      <div class="muted sm">开启后：客户新消息自动翻译成中文；关闭后仅在你点击气泡「立即翻译」时才翻译。你自己发送的消息始终不自动翻译，按需点「立即翻译」。</div>
-      <div class="conv-row"><span class="conv-k">发送设置</span><span class="muted sm">Enter = 原样发送 · Shift+Enter 换行 · 需要时点输入框「立即翻译」</span></div>
+      <div class="muted sm">开启后：客户新消息自动翻译成中文；关闭后仅在你点击气泡「立即翻译」时才翻译。你发送的消息默认自动翻译成客户语言（翻译失败或异常会拦截，绝不直出中文）；只有点「直接发送」才原样发送原文。</div>
+      <div class="conv-row"><span class="conv-k">发送设置</span><span class="muted sm">Enter = 翻译后发送 · Shift+Enter 换行 · 要原样发中文请点「直接发送」</span></div>
     </div>
 
     <div class="info-sec">客户档案</div>
@@ -1408,17 +1414,18 @@ $('#messages').addEventListener('click', async (e) => {
   }
 });
 
-// ---------- 发送 ----------
-async function sendMessage() {
+// ---------- 发送（默认：中文自动翻译成客户语言后发送；direct=true 才原样发送） ----------
+async function sendMessage(direct = false) {
   const input = $('#msgInput');
   const text = input.value.trim();
   if (!text || !state.currentJid || state.sending) return;
   state.sending = true;
   $('#btnSend').disabled = true;
-  $('#btnSend').textContent = '发送中…';
+  $('#btnSendDirect').disabled = true;
+  $('#btnSend').textContent = direct ? '发送中…' : '翻译发送中…';
   const replyMsg = state.replyTo;
   try {
-    const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text, replyTo: replyMsg?.id || '' } });
+    const res = await api('/api/send', { method: 'POST', body: { jid: state.currentJid, text, replyTo: replyMsg?.id || '', direct: !!direct } });
     input.value = '';
     input.style.height = 'auto';
     state.replyTo = null;
@@ -1429,7 +1436,8 @@ async function sendMessage() {
     state.messages.push({
       id: res.id || `tmp-${nowTs}`, jid: state.currentJid, dir: 'out', sender: 'human', type: 'text',
       text: res.sent || text, translated: res.original || text, media: '', ts: nowTs, wa_ts: nowTs,
-      ack: 1, ack_ts: nowTs, reply_to: res.reply_to || '', meta: 'orig',
+      ack: 1, ack_ts: nowTs, reply_to: res.reply_to || '',
+      meta: res.translated ? JSON.stringify({ human: 1, translated: 1, tgtLang: res.tgtLang || '' }) : 'orig',
     });
     renderMessages();
     state.threadSig = '';
@@ -1440,10 +1448,12 @@ async function sendMessage() {
   } finally {
     state.sending = false;
     $('#btnSend').disabled = false;
+    $('#btnSendDirect').disabled = false;
     $('#btnSend').textContent = '发送';
   }
 }
-$('#btnSend').addEventListener('click', sendMessage);
+$('#btnSend').addEventListener('click', () => sendMessage(false));
+$('#btnSendDirect').addEventListener('click', () => sendMessage(true));
 $('#msgInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(); }
 });
@@ -1623,7 +1633,7 @@ function renderSuggestBar() {
     input.value = s.zh;
     input.focus();
     input.dispatchEvent(new Event('input'));
-    toast('已填入建议译文，点发送即可');
+    toast('已填入建议，点「发送」自动翻译成客户语言并发出');
   }));
 }
 async function loadSuggestions(force = false) {
@@ -1765,7 +1775,8 @@ function openUploadModal(file, kind) {
   body.innerHTML = `${preview}
     ${preview ? `<div class="muted sm">${esc(file.name || '')} · ${esc(sizeKb)}</div>` : ''}
     ${state.replyTo ? `<div class="up-reply">↩️ 将附带引用：${esc(String(state.replyTo.text || '消息').slice(0, 80))}</div>` : ''}
-    <label class="pf-row col"><span>说明文字（可选）</span><textarea id="upCaption" rows="2" maxlength="1000" placeholder="给客户说点什么…"></textarea></label>
+    <label class="pf-row col"><span>说明文字（可选，中文会自动翻译成客户语言）</span><textarea id="upCaption" rows="2" maxlength="1000" placeholder="给客户说点什么…"></textarea></label>
+    <label class="pf-check"><input type="checkbox" id="upDirect"> 直接发送原文（不翻译）</label>
     <div class="modal-foot">
       <span id="upMsg" class="muted"></span>
       <button class="btn" id="upCancel">取消</button>
@@ -1782,6 +1793,7 @@ function openUploadModal(file, kind) {
       fd.append('kind', kind);
       fd.append('file', file, file.name || `${kind}.bin`);
       fd.append('caption', $('#upCaption')?.value || '');
+      fd.append('direct', $('#upDirect')?.checked ? '1' : '0');
       fd.append('replyTo', state.replyTo?.id || '');
       const r = await api('/api/send-media', { method: 'POST', body: fd });
       if (state.replyTo) { state.replyTo = null; renderReplyBar(); }
@@ -2475,7 +2487,9 @@ async function openSettings() {
     kbEl.textContent = '加载知识库状态…';
     api('/api/kb/stats').then((k) => {
       const d = k.builtAt ? new Date(k.builtAt).toLocaleString('zh-CN', { hour12: false }) : '';
-      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${k.playbook?.loaded ? k.playbook.sections + ' 章节' : '未加载'} · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 目录更新于 ' + d : ''}`;
+      const pb = k.playbook || {};
+      const pu = pb.updatedAt ? `${pb.updatedAt}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
+      kbEl.textContent = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 知识库最后更新时间：${pu} · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}`;
     }).catch(() => { kbEl.textContent = '知识库状态读取失败'; });
   }
   await loadLlmCatalog();
@@ -2537,6 +2551,7 @@ let audioCtx = null;
 let titleBlinkTimer = null;
 let lastNotifiedTs = 0;
 let lastFollowupTs = 0;
+let lastHandoffTs = 0;
 
 function initAudio() {
   try {
@@ -2649,16 +2664,46 @@ function showFollowupNotify(f) {
   setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 15000);
 }
 
+function showHandoffNotify(h) {
+  const key = `${h.jid || ''}|${h.ts || 0}|${h.content || ''}`;
+  const now = Date.now();
+  if (!state.shownHandoffs) state.shownHandoffs = new Map();
+  const prev = state.shownHandoffs.get(key);
+  if (prev && now - prev < 120000) return;
+  state.shownHandoffs.set(key, now);
+  if (state.shownHandoffs.size > 300) state.shownHandoffs.delete(state.shownHandoffs.keys().next().value);
+  const c = state.contacts.find((x) => x.jid === h.jid) || state.customers.find((x) => x.jid === h.jid);
+  const name = h.name || (c && c.name) || h.phone || '客户';
+  const title = `🔥 报价信息齐全 · 请人工接手：${name}`;
+  const body = h.content || '客户款式+数量+地址+邮编已齐全，AI 已停止托管，等待你制作报价单';
+  let shown = false;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(title, { body, tag: `wsai-handoff-${h.jid}`, renotify: true });
+      n.onclick = () => { window.focus(); if (state.currentJid !== h.jid) { setView('chats'); openChat(h.jid); } n.close(); };
+      shown = true;
+    } catch {}
+  }
+  if (!shown) toast(`${title}：${body}`);
+  else toast(`${title}（已停止 AI，等待报价）`, 6000);
+  beep();
+  let on = false;
+  clearInterval(titleBlinkTimer);
+  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? `🔥 待报价 · ${name}` : 'wsai · WhatsApp 接待台'; }, 900);
+  setTimeout(() => { clearInterval(titleBlinkTimer); document.title = 'wsai · WhatsApp 接待台'; }, 20000);
+}
+
 async function pollNotify() {
   try {
     const since = state.notifySince || 0;
     const data = await api(`/api/notify?since=${since}`);
-    if (!since) { state.notifySince = data.now; lastNotifiedTs = data.now; lastFollowupTs = data.now; return; } // 首次只对齐时间，不弹旧消息
+    if (!since) { state.notifySince = data.now; lastNotifiedTs = data.now; lastFollowupTs = data.now; lastHandoffTs = data.now; return; } // 首次只对齐时间，不弹旧消息
     state.notifySince = Math.max(state.notifySince, data.now);
     for (const m of data.items || []) {
       if (m.ts <= lastNotifiedTs) continue;
       lastNotifiedTs = Math.max(lastNotifiedTs, m.ts);
       if (Date.now() - m.ts > 5 * 60000) continue; // 超过 5 分钟的旧消息不弹
+      if (state.shownMsgIds && state.shownMsgIds.has(m.id)) continue;
       if (document.hidden || state.currentJid !== m.jid) showNotify(m); // 正在看这个会话时不打扰
     }
     for (const f of data.followups || []) {
@@ -2666,13 +2711,190 @@ async function pollNotify() {
       lastFollowupTs = Math.max(lastFollowupTs, f.follow_up_at);
       showFollowupNotify(f);
     }
+    for (const h of data.handoffs || []) {
+      if (h.ts <= lastHandoffTs) continue;
+      lastHandoffTs = Math.max(lastHandoffTs, h.ts);
+      if (Date.now() - h.ts > 10 * 60000) continue;
+      showHandoffNotify(h);
+    }
   } catch {}
+}
+
+// ---------- SSE 实时事件（毫秒级：来信置顶、气泡直出、回执变绿、译文回填、转人工提醒） ----------
+let sseConn = null;
+let sseRetryTimer = null;
+let sseRetry = 0;
+let sseRaf = 0;
+function scheduleRenderMessages() {
+  if (sseRaf) return;
+  sseRaf = requestAnimationFrame(() => { sseRaf = 0; renderMessages(); renderPinBar(); });
+}
+function mergeSseContact(contact, opts = {}) {
+  if (!contact || !contact.jid) return;
+  const jid = contact.jid;
+  const mergeArr = (arr) => {
+    if (!Array.isArray(arr)) return false;
+    const i = arr.findIndex((x) => x.jid === jid);
+    if (i >= 0) arr[i] = { ...arr[i], ...contact };
+    else arr.push(contact);
+    return true;
+  };
+  mergeArr(state.contacts);
+  if (state.customers && state.customers.length) mergeArr(state.customers);
+  state.contacts.sort((a, b) => (Number(b.last_ts) || 0) - (Number(a.last_ts) || 0));
+  if (state.currentJid === jid) {
+    const ae = document.activeElement;
+    const busyInfo = ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName);
+    state.contact = { ...(state.contact || {}), ...contact };
+    const tc = state.threadCache.get(jid);
+    if (tc) tc.contact = state.contact;
+    renderChatHeader();
+    if (!busyInfo) renderInfoPanel();
+  }
+  renderContacts();
+  saveContactsCache();
+  if (state.view === 'customers' && state.customers && state.customers.length) renderCustomers();
+  if (opts.after) opts.after();
+}
+function mergeSseMessage(message, jid) {
+  if (!message || state.currentJid !== jid) return false;
+  if (!Array.isArray(state.messages)) state.messages = [];
+  const i = state.messages.findIndex((m) => m.id === message.id);
+  if (i >= 0) state.messages[i] = { ...state.messages[i], ...message };
+  else { state.messages.push(message); state.messages.sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0)); }
+  state.threadEtag = '';
+  state.msgSig = '';
+  const tc = state.threadCache.get(jid);
+  if (tc) { tc.messages = state.messages; tc.etag = ''; tc.contact = state.contact; }
+  return true;
+}
+function handleSsePayload(e) {
+  let d = {};
+  try { d = JSON.parse(e.data || '{}'); } catch { return null; }
+  return d;
+}
+function connectEvents() {
+  if (!('EventSource' in window)) return;
+  try { if (sseConn) sseConn.close(); } catch {}
+  if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
+  try { sseConn = new EventSource('/api/events'); } catch { return; }
+  sseConn.addEventListener('hello', () => { sseRetry = 0; });
+  sseConn.addEventListener('contact', (e) => {
+    const d = handleSsePayload(e); if (!d || !d.contact) return;
+    mergeSseContact(d.contact);
+  });
+  sseConn.addEventListener('msg', (e) => {
+    const d = handleSsePayload(e); if (!d || !d.jid) return;
+    const isCurrent = state.currentJid === d.jid;
+    const m = d.message || {};
+    if (d.contact) mergeSseContact(d.contact);
+    if (isCurrent && m.id) {
+      mergeSseMessage(m, d.jid);
+      scheduleRenderMessages();
+      // 当前正在看这个会话：立即清未读并同步最新线程状态（轻量，不阻塞渲染）
+      setTimeout(() => { if (state.currentJid === d.jid && !state.threadBusy) loadThread(false); }, 60);
+    }
+    if (m.dir === 'in' && (document.hidden || !isCurrent)) {
+      if (!state.shownMsgIds) state.shownMsgIds = new Set();
+      if (!state.shownMsgIds.has(m.id)) {
+        state.shownMsgIds.add(m.id);
+        if (state.shownMsgIds.size > 600) state.shownMsgIds.delete(state.shownMsgIds.values().next().value);
+        const c = d.contact || state.contacts.find((x) => x.jid === d.jid) || {};
+        showNotify({ ...c, ...m, jid: d.jid, name: c.name || m.push_name || '' });
+      }
+    }
+  });
+  sseConn.addEventListener('ack', (e) => {
+    const d = handleSsePayload(e); if (!d || !d.id) return;
+    const apply = (arr) => { const m = (arr || []).find((x) => x.id === d.id); if (m) { m.ack = d.ack; m.ack_ts = d.ack_ts || m.ack_ts; return true; } return false; };
+    let hit = false;
+    if (state.currentJid === d.jid) hit = apply(state.messages);
+    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) apply(tc.messages); }
+    if (hit && state.currentJid === d.jid) scheduleRenderMessages();
+  });
+  sseConn.addEventListener('translate', (e) => {
+    const d = handleSsePayload(e); if (!d || !d.id) return;
+    const apply = (arr) => { const m = (arr || []).find((x) => x.id === d.id); if (m) { m.translated = d.translated || m.translated; return true; } return false; };
+    let hit = false;
+    if (state.currentJid === d.jid) { hit = apply(state.messages); if (hit) { state.msgSig = ''; state.threadEtag = ''; scheduleRenderMessages(); } }
+    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) apply(tc.messages); }
+  });
+  sseConn.addEventListener('refresh', (e) => {
+    const d = handleSsePayload(e); if (!d) return;
+    if (state.currentJid && (!d.jid || d.jid === state.currentJid)) {
+      state.threadEtag = '';
+      setTimeout(() => { if (!state.threadBusy) loadThread(false); }, 40);
+    }
+  });
+  sseConn.addEventListener('handoff', (e) => {
+    const d = handleSsePayload(e); if (!d) return;
+    if (d.contact) mergeSseContact(d.contact);
+    showHandoffNotify(d);
+    if (state.currentJid === d.jid) {
+      state.threadEtag = '';
+      setTimeout(() => { if (!state.threadBusy) loadThread(false); }, 40);
+    } else {
+      // 非当前会话也同步线程缓存失效，点击切换时直接拿到最新状态
+      const tc = state.threadCache.get(d.jid); if (tc) tc.etag = '';
+    }
+  });
+  sseConn.onerror = () => {
+    try { sseConn.close(); } catch {}
+    sseConn = null;
+    sseRetry = Math.min(6, sseRetry + 1);
+    sseRetryTimer = setTimeout(connectEvents, 500 * Math.pow(2, sseRetry - 1));
+  };
 }
 
 // ---------- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 ----------
 const DOC_CURRENCIES = ['USD', 'CNY', 'EUR', 'GBP', 'AUD', 'CAD', 'JPY', 'KRW', 'HKD', 'SGD', 'NZD', 'AED', 'SAR', 'MXN', 'BRL', 'RUB', 'INR', 'IDR', 'MYR', 'THB', 'VND', 'PHP', 'TRY', 'ZAR', 'NGN', 'PLN', 'SEK', 'CHF', 'ARS', 'CLP', 'COP', 'PEN', 'EGP', 'ILS', 'PKR', 'BDT', 'KZT', 'UAH', 'CZK', 'HUF', 'RON', 'DKK', 'NOK'];
 const DOC_CUR_SYM = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$' };
 const DOC_STATUS = { draft: '草稿', sent: '已发客户', confirmed: '已确认' };
+// Incoterms 2020 中文说明：给老板看的费用/风险/清关责任提示，选不同条款心里有底
+const INCOTERM_INFO = {
+  EXW: '【EXW 工厂交货】卖方只在工厂把货交给买方，出口报关、内陆运输、海运费、保险、进口清关全由买方负责。报价最低、卖方责任最小；适合客户在中国有货代/代理，或老客户自己安排提货。',
+  FCA: '【FCA 货交承运人】卖方负责出口报关，把货交给买方指定的承运人（仓库/货代）后风险转移；适合空运、快递或买方指定货代。',
+  FAS: '【FAS 装运港船边交货】卖方把货运到装运港码头船边即完成交货（海运/内河），出口报关由卖方办；装船费和海运费由买方承担，适合大件/散货。',
+  FOB: '【FOB 装运港船上交货】最常见出口条款：卖方负责出口报关和货物装上船前的费用，货物在装运港装上船后风险转给买方；海运费和保险由买方付。报价要写清装运港（如 FOB Shanghai）。',
+  CFR: '【CFR 成本加运费】卖方负责出口报关并支付到目的港的海运费，但风险仍在装运港装船时转移给买方；买方自己买保险。适合客户想让你包海运费但自己安排保险。',
+  CIF: '【CIF 成本、保险费加运费】卖方负责出口报关、海运费和基础货运保险（通常 ICC C 条款），风险同样在装运港装船时转移；中小买家常用。注意：保险赔的是买方，清关和进口税费仍由买方负责。',
+  CPT: '【CPT 运费付至】卖方支付到指定目的地（如内陆城市/机场）的运费，货交给第一承运人后风险转移；适合空运/陆运/快递，不包含进口清关和关税。',
+  CIP: '【CIP 运费和保险费付至】卖方负责运费和保险到指定目的地，货交第一承运人后风险转移；CIP 通常要求 ICC A 条款全额保险，费用比 CIF 高。',
+  DAP: '【DAP 目的地交货】卖方负责把货运到买方指定目的地（不含卸货），风险到目的地交给买方时转移；买方负责进口清关、税费和卸货。适合门到门但客户自己清关。',
+  DPU: '【DPU 卸货地交货】卖方负责运到指定目的地并卸货，交给买方后风险转移；买方负责进口清关和关税。必须写清具体交货地点。',
+  DDP: '【DDP 完税后交货】卖方负责出口报关、国际运输、进口清关和全部关税/税费，送到买方指定地点；卖方责任和风险最大，报价前务必核对目的国关税、认证和清关要求，谨慎使用。',
+};
+function updateIncotermHint() {
+  const sel = $('#docIncoterm'); const hint = $('#docIncotermHint');
+  if (!sel || !hint) return;
+  hint.textContent = INCOTERM_INFO[sel.value] || '按 Incoterms 2020：贸易术语决定费用、风险与清关由谁负责，请按本次单证/报检和客户要求选择。';
+}
+function docFxRateOf(cur, fx = state.fx) {
+  const c = String(cur || 'USD').toUpperCase();
+  if (c === 'CNY') return 1;
+  const rates = fx && fx.rates;
+  if (!rates || !(Number(rates.CNY) > 0) || !(Number(rates[c]) > 0)) return 0;
+  return Number(rates.CNY) / Number(rates[c]); // 1 单位报价币种 = 多少人民币
+}
+function round4(n) { return Math.round((Number(n) || 0) * 10000) / 10000; }
+function round2f(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function docUnitMoney(n, cur) {
+  const sym = DOC_CUR_SYM[cur] || '';
+  const v = (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  return sym ? `${sym}${v}` : `${cur} ${v}`;
+}
+async function copyPlainText(text) {
+  const s = String(text || '');
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(s); return true; }
+  } catch {}
+  const ta = document.createElement('textarea');
+  ta.value = s; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
 state.docs = [];
 state.docsTab = 'quotation';
 state.editingDocId = 0;
@@ -2737,12 +2959,13 @@ function renderDocs() {
     <td>${esc(d.customer_company || d.customer_name || '-')}</td>
     <td>${esc(d.customer_country || '-')}</td>
     <td>${esc(d.currency)}</td>
-    <td><b>${docMoney(d.total, d.currency)}</b></td>
+    <td><b>${docMoney(d.total, d.currency)}</b>${d.base_currency === 'CNY' && d.currency !== 'CNY' && Number(d.fx_rate) > 0 ? `<div class="muted sm">≈ ¥${((Number(d.total) || 0) * Number(d.fx_rate)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>` : ''}</td>
     <td><select class="doc-status-sel" data-id="${d.id}">${Object.entries(DOC_STATUS).map(([k, v]) => `<option value="${k}" ${d.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
     <td>${fmtDateTime(d.updated_ts)}</td>
     <td class="doc-ops">
       <button class="btn sm" data-dact="edit" data-id="${d.id}">编辑</button>
       <button class="btn sm" data-dact="print" data-id="${d.id}">打印</button>
+      <button class="btn sm" data-dact="copy" data-id="${d.id}" title="复制排版好的文字报价，直接粘贴到 WhatsApp">复制文字</button>
       <button class="btn sm" data-dact="del" data-id="${d.id}">删除</button>
     </td>
   </tr>`).join('');
@@ -2766,6 +2989,13 @@ $('#docsBody').addEventListener('click', async (e) => {
   const id = Number(b.dataset.id);
   if (b.dataset.dact === 'edit') editDoc(id);
   else if (b.dataset.dact === 'print') window.open(`/api/docs/${id}/print`, '_blank');
+  else if (b.dataset.dact === 'copy') {
+    try {
+      const r = await api(`/api/docs/${id}/text`);
+      const ok = await copyPlainText(r.text);
+      toast(ok ? '已复制文字报价，可直接粘贴到 WhatsApp 发送' : '复制失败，请进入编辑后重试');
+    } catch (err) { toast(err.message || '复制失败'); }
+  }
   else if (b.dataset.dact === 'del') {
     if (!confirm('确定删除这张单证吗？删除后不可恢复。')) return;
     try { await api(`/api/docs/${id}`, { method: 'DELETE' }); toast('已删除'); loadDocs(); } catch (err) { toast(err.message); }
@@ -2802,7 +3032,25 @@ function closeDocEditor(silent) {
   }
 }
 
-function newDoc() {
+async function applyDocFx(cur, savedRate = 0, savedSource = '', savedTs = 0) {
+  if ((!state.fx || !state.fx.rates) && cur !== 'CNY') { try { await loadFx(); } catch {} }
+  const live = docFxRateOf(cur, state.fx);
+  const rate = Number(savedRate) > 0 ? Number(savedRate) : live;
+  const inp = $('#docFxRate');
+  if (inp) inp.value = rate > 0 ? String(round4(rate)) : '';
+  const curEl = $('#docFxCur'); if (curEl) curEl.textContent = cur;
+  const srcEl = $('#docFxSrc');
+  if (srcEl) {
+    if (cur === 'CNY') srcEl.textContent = '报价币种为人民币，无需换算';
+    else if (Number(savedRate) > 0) srcEl.textContent = savedSource ? `已存汇率 · ${savedSource}` : '单证已保存汇率';
+    else srcEl.textContent = rate > 0 ? `自动汇率${state.fx?.source ? ' · ' + state.fx.source : ''}` : '未取到汇率，请手动填写';
+  }
+  state.docFxSavedRate = Number(savedRate) > 0 ? Number(savedRate) : 0;
+  state.docFxSource = Number(savedRate) > 0 ? (savedSource || '单证已保存汇率') : (cur === 'CNY' ? 'CNY' : (state.fx?.source || ''));
+  state.docFxTs = Number(savedRate) > 0 ? (Number(savedTs) || Date.now()) : (state.fx?.ts || Date.now());
+}
+
+async function newDoc() {
   const isPI = state.docsTab === 'pi';
   openDocEditorShell(isPI ? '新建形式发票 PROFORMA INVOICE' : '新建报价单 QUOTATION');
   $('#docCustomer').value = '';
@@ -2814,12 +3062,18 @@ function newDoc() {
   $('#docPayment').value = '100% before shipment';
   $('#docLead').value = 'To be confirmed';
   $('#docFreight').value = '0'; $('#docNotes').value = '';
+  await applyDocFx('USD', 0, '', 0);
+  updateIncotermHint();
+  // 初始一行：人民币单价输入，自动显示折算
+  $('#docItems').innerHTML = '';
+  addDocItemRow({ unit: 'pcs' });
   recalcDocTotals();
 }
 
 async function editDoc(id) {
   try {
     const { doc } = await api(`/api/docs/${id}`);
+    if (!state.fx || !state.fx.rates) { try { await loadFx(); } catch {} }
     openDocEditorShell(doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION');
     state.editingDocId = doc.id;
     $('#docEditTitle').textContent = doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION';
@@ -2831,17 +3085,30 @@ async function editDoc(id) {
     $('#docPhone').value = doc.customer_phone || '';
     $('#docCountry').value = doc.customer_country || '';
     $('#docEmail').value = doc.customer_email || '';
-    $('#docCurrency').value = doc.currency || 'USD';
+    const cur = doc.currency || 'USD';
+    $('#docCurrency').value = cur;
+    const legacy = doc.base_currency !== 'CNY';
+    const liveRate = docFxRateOf(cur, state.fx);
+    const rate = Number(doc.fx_rate) > 0 ? Number(doc.fx_rate) : (cur === 'CNY' ? 1 : liveRate);
+    await applyDocFx(cur, Number(doc.fx_rate) > 0 ? Number(doc.fx_rate) : 0, doc.fx_source || '', doc.fx_ts || 0);
     $('#docIncoterm').value = doc.incoterm || 'FOB';
+    if (!$('#docIncoterm').value) { $('#docIncoterm').value = 'FOB'; }
+    updateIncotermHint();
     $('#docPort').value = doc.port || '';
     $('#docValid').value = /^\d{4}-\d{2}-\d{2}$/.test(doc.valid_until || '') ? doc.valid_until : '';
     $('#docValidLabel').firstChild.textContent = doc.type === 'pi' ? '有效期 / 付款期限说明' : '报价有效期至';
     $('#docPayment').value = doc.payment || '100% before shipment';
     $('#docLead').value = doc.lead_time || 'To be confirmed';
-    $('#docFreight').value = doc.freight || 0;
+    // 旧单证保存的是报价币种单价：编辑时按当前/已存汇率折算回人民币输入，保持总价一致
+    const effRate = rate > 0 ? rate : 1;
+    const fCny = Number(doc.freight_cny) > 0 ? Number(doc.freight_cny) : round2f((Number(doc.freight) || 0) * effRate);
+    $('#docFreight').value = legacy ? fCny : (Number(doc.freight_cny) || fCny);
     $('#docNotes').value = doc.notes || '';
     $('#docItems').innerHTML = '';
-    (doc.items && doc.items.length ? doc.items : [{ unit: 'pcs' }]).forEach((it) => addDocItemRow(it));
+    (doc.items && doc.items.length ? doc.items : [{ unit: 'pcs' }]).forEach((it) => {
+      const cnyInput = Number(it.price_cny) > 0 ? Number(it.price_cny) : round2f((Number(it.price) || 0) * effRate);
+      addDocItemRow({ ...it, price_cny: cnyInput });
+    });
     recalcDocTotals();
   } catch (e) { toast(e.message || '加载失败'); }
 }
@@ -2849,12 +3116,13 @@ async function editDoc(id) {
 function addDocItemRow(it = {}) {
   const tb = $('#docItems'); if (!tb) return;
   const tr = document.createElement('tr');
+  const pCny = it.price_cny !== undefined && it.price_cny !== null ? Number(it.price_cny) : (Number(it.price) || 0);
   tr.innerHTML = `
     <td><input class="di-desc" maxlength="200" placeholder="如：Custom Laptop Bag" value="${esc(it.desc || '')}"></td>
     <td><input class="di-spec" maxlength="200" placeholder="材质 / 尺寸 / 颜色" value="${esc(it.spec || '')}"></td>
     <td><input class="di-qty" type="number" min="0" step="any" value="${it.qty ?? 0}"></td>
     <td><input class="di-unit" maxlength="20" value="${esc(it.unit || 'pcs')}"></td>
-    <td><input class="di-price" type="number" min="0" step="any" value="${it.price ?? 0}"></td>
+    <td><input class="di-price" type="number" min="0" step="any" title="人民币出厂单价，系统按汇率折算成所选报价币种" placeholder="¥ 人民币" value="${pCny}"></td>
     <td class="di-sub r">0.00</td>
     <td><button class="btn sm di-del" title="删除该行">✕</button></td>`;
   tr.querySelector('.di-del').addEventListener('click', () => { tr.remove(); if (!tb.children.length) addDocItemRow({ unit: 'pcs' }); recalcDocTotals(); });
@@ -2864,7 +3132,17 @@ function addDocItemRow(it = {}) {
 
 $('#docItems').addEventListener('input', recalcDocTotals);
 $('#docFreight').addEventListener('input', recalcDocTotals);
-$('#docCurrency').addEventListener('change', recalcDocTotals);
+$('#docIncoterm').addEventListener('change', updateIncotermHint);
+$('#docCurrency').addEventListener('change', async () => {
+  const cur = $('#docCurrency').value || 'USD';
+  await applyDocFx(cur, 0, '', 0); // 切换币种时重置为当前自动汇率（可再手动改）
+  recalcDocTotals();
+});
+$('#docFxRate').addEventListener('input', () => {
+  state.docFxSource = '手动填写'; state.docFxTs = Date.now();
+  const srcEl = $('#docFxSrc'); if (srcEl) srcEl.textContent = '手动汇率';
+  recalcDocTotals();
+});
 $('#docAddRow').addEventListener('click', () => addDocItemRow({ unit: 'pcs' }));
 $('#btnNewDoc').addEventListener('click', newDoc);
 $('#docCancel').addEventListener('click', () => { closeDocEditor(false); });
@@ -2879,44 +3157,85 @@ $('#docCustomer').addEventListener('change', () => {
 });
 
 function readDocItems() {
-  return [...document.querySelectorAll('#docItems tr')].map((tr) => ({
-    desc: tr.querySelector('.di-desc')?.value.trim() || '',
-    spec: tr.querySelector('.di-spec')?.value.trim() || '',
-    qty: Number(tr.querySelector('.di-qty')?.value) || 0,
-    unit: tr.querySelector('.di-unit')?.value.trim() || 'pcs',
-    price: Number(tr.querySelector('.di-price')?.value) || 0,
-  })).filter((it) => it.desc || it.qty || it.price);
+  const cur = $('#docCurrency')?.value || 'USD';
+  const rate = currentDocRate();
+  return [...document.querySelectorAll('#docItems tr')].map((tr) => {
+    const qty = Number(tr.querySelector('.di-qty')?.value) || 0;
+    const cny = Math.max(0, Number(tr.querySelector('.di-price')?.value) || 0);
+    const price = cur === 'CNY' ? round4(cny) : (rate > 0 ? round4(cny / rate) : 0);
+    return {
+      desc: tr.querySelector('.di-desc')?.value.trim() || '',
+      spec: tr.querySelector('.di-spec')?.value.trim() || '',
+      qty,
+      unit: tr.querySelector('.di-unit')?.value.trim() || 'pcs',
+      price_cny: round2f(cny),
+      price,
+    };
+  }).filter((it) => it.desc || it.qty || it.price_cny);
+}
+
+function currentDocRate() {
+  const cur = $('#docCurrency')?.value || 'USD';
+  if (cur === 'CNY') return 1;
+  const raw = Number($('#docFxRate')?.value) || 0;
+  if (raw > 0) return raw;
+  return docFxRateOf(cur, state.fx) || 0;
 }
 
 function recalcDocTotals() {
   const cur = $('#docCurrency')?.value || 'USD';
-  let subtotal = 0;
+  const fx = state.fx;
+  if (!state.fx || !state.fx.rates) { if (cur !== 'CNY' && !state.fxLoading) loadFx(); }
+  const rate = currentDocRate();
+  const curLabel = $('#docFxCur'); if (curLabel) curLabel.textContent = cur;
+  const hint = $('#docFxHint');
+  let subtotalCny = 0, subtotal = 0;
   document.querySelectorAll('#docItems tr').forEach((tr) => {
     const qty = Number(tr.querySelector('.di-qty')?.value) || 0;
-    const price = Number(tr.querySelector('.di-price')?.value) || 0;
-    const sub = qty * price;
-    subtotal += sub;
-    const cell = tr.querySelector('.di-sub'); if (cell) cell.textContent = sub.toFixed(2);
+    const cny = Number(tr.querySelector('.di-price')?.value) || 0;
+    const converted = cur === 'CNY' ? cny : (rate > 0 ? cny / rate : 0);
+    const subCny = qty * cny;
+    const sub = qty * converted;
+    subtotalCny += subCny; subtotal += sub;
+    const cell = tr.querySelector('.di-sub');
+    if (cell) {
+      if (cur === 'CNY') cell.innerHTML = `<div>${docMoney(sub, cur)}</div>`;
+      else if (rate > 0) cell.innerHTML = `<div>${docMoney(sub, cur)}</div><div class="muted">¥${subCny.toFixed(2)}</div>`;
+      else cell.innerHTML = `<div class="muted">请先填写汇率</div><div class="muted">¥${subCny.toFixed(2)}</div>`;
+    }
   });
-  const freight = Number($('#docFreight')?.value) || 0;
+  const freightCny = Number($('#docFreight')?.value) || 0;
+  const freight = cur === 'CNY' ? freightCny : (rate > 0 ? freightCny / rate : 0);
   const total = subtotal + freight;
+  const totalCny = subtotalCny + freightCny;
+  const showCny = cur !== 'CNY';
   $('#docSubtotal').textContent = docMoney(subtotal, cur);
   $('#docFreightShow').textContent = docMoney(freight, cur);
   $('#docTotal').textContent = docMoney(total, cur);
-  // 汇率参考行
+  const stCny = $('#docSubtotalCny'), frCny = $('#docFreightCny'), totCny = $('#docTotalCny');
+  if (stCny) stCny.textContent = showCny ? `≈ ¥${subtotalCny.toFixed(2)}` : '';
+  if (frCny) frCny.textContent = showCny ? `≈ ¥${freightCny.toFixed(2)}` : '';
+  if (totCny) totCny.textContent = showCny ? `≈ ¥${totalCny.toFixed(2)}` : '';
   const ref = $('#docTotalRef');
-  const fx = state.fx;
-  if (ref && fx && fx.rates && fx.rates[cur]) {
-    const usd = total / fx.rates[cur];
-    if (cur === 'CNY') ref.textContent = `≈ ${docMoney(usd, 'USD')} USD（按当前汇率）`;
-    else ref.textContent = `≈ ${docMoney(usd, 'USD')} USD · ${docMoney(usd * (fx.rates.CNY || 0), 'CNY')} CNY（按当前汇率）`;
-  } else if (ref) ref.textContent = '';
+  if (ref) {
+    if (cur === 'CNY') ref.textContent = '报价币种为人民币，无需汇率换算';
+    else if (rate > 0) ref.textContent = `汇率：1 ${cur} = ${Number(rate.toFixed(4))} CNY${state.docFxSource ? ' · ' + state.docFxSource : ''}（人民币单价 ÷ 汇率 = ${cur} 单价）`;
+    else ref.textContent = '未取到汇率：请在币种下方手动填写 1 ' + cur + ' 等于多少 CNY';
+  }
+  if (hint) {
+    hint.textContent = cur === 'CNY'
+      ? '当前报价币种为人民币：单价输入多少就显示多少。'
+      : (rate > 0 ? `你输入的是人民币 ¥ 单价，报价单主显示 ${cur}（按 1 ${cur} = ${Number(rate.toFixed(4))} CNY 折算），副显示人民币原价。` : '请先在币种下方填写汇率，才能把人民币单价折算为 ' + cur + '。');
+  }
 }
 
 async function saveDoc(printAfter) {
   const items = readDocItems();
-  if (!items.length) return toast('请至少填写一行商品（品名、数量、单价）');
-  if (!state.fx) { try { await loadFx(); } catch {} }
+  if (!items.length) { toast('请至少填写一行商品（品名、数量、单价）'); return null; }
+  const cur = $('#docCurrency').value || 'USD';
+  if ((!state.fx || !state.fx.rates) && cur !== 'CNY') { try { await loadFx(); } catch {} }
+  const rate = currentDocRate();
+  if (cur !== 'CNY' && !(rate > 0)) { toast('汇率未获取成功，请手动填写汇率后再保存'); return null; }
   const payload = {
     id: state.editingDocId || undefined,
     type: state.docsTab === 'pi' ? 'pi' : 'quotation',
@@ -2926,14 +3245,18 @@ async function saveDoc(printAfter) {
     customer_phone: $('#docPhone').value.trim(),
     customer_country: $('#docCountry').value.trim(),
     customer_email: $('#docEmail').value.trim(),
-    currency: $('#docCurrency').value,
+    currency: cur,
+    base_currency: 'CNY',
+    fx_rate: cur === 'CNY' ? 1 : rate,
+    fx_source: cur === 'CNY' ? 'CNY' : (state.docFxSource || ''),
+    fx_ts: cur === 'CNY' ? Date.now() : (state.docFxTs || Date.now()),
     incoterm: $('#docIncoterm').value,
     port: $('#docPort').value.trim(),
     valid_until: $('#docValid').value,
     payment: $('#docPayment').value.trim(),
     lead_time: $('#docLead').value.trim(),
     notes: $('#docNotes').value.trim(),
-    freight: Number($('#docFreight').value) || 0,
+    freight_cny: Number($('#docFreight').value) || 0,
     items,
   };
   try {
@@ -2947,14 +3270,43 @@ async function saveDoc(printAfter) {
     $('#docEditor').classList.remove('hidden'); $('#docsListPane').classList.add('hidden'); $('#btnNewDoc').classList.add('hidden');
     recalcDocTotals();
     if (printAfter) window.open(`/api/docs/${doc.id}/print`, '_blank');
-  } catch (e) { toast(e.message || '保存失败'); }
+    return doc;
+  } catch (e) { toast(e.message || '保存失败'); return null; }
 }
 $('#docSave').addEventListener('click', () => saveDoc(false));
 $('#docSavePrint').addEventListener('click', () => saveDoc(true));
+$('#docCopy').addEventListener('click', async () => {
+  // 先保存当前编辑内容（含未保存的修改），再复制最新文字报价，避免复制到旧版本
+  const doc = await saveDoc(false);
+  if (!doc) return;
+  const id = doc.id;
+  try {
+    const r = await api(`/api/docs/${id}/text`);
+    const ok = await copyPlainText(r.text);
+    toast(ok ? '已复制文字报价，可直接粘贴到 WhatsApp 发送' : '复制失败，请到打印页点击「一键复制文字报价」');
+  } catch (e) { toast(e.message || '复制失败'); }
+});
 
 // ----- 汇率换算 -----
 async function loadFx(force = false) {
-  try { state.fx = await api('/api/fx' + (force ? '?force=1' : '')); renderFx(); } catch (e) { toast(e.message || '汇率加载失败'); }
+  if (state.fxLoading) return;
+  state.fxLoading = true;
+  try {
+    state.fx = await api('/api/fx' + (force ? '?force=1' : ''));
+    const ed = $('#docEditor');
+    if (ed && !ed.classList.contains('hidden')) {
+      const cur = $('#docCurrency')?.value || 'USD';
+      const inp = $('#docFxRate');
+      if (inp && !(Number(inp.value) > 0) && !state.docFxSavedRate) {
+        const r = docFxRateOf(cur, state.fx);
+        if (r > 0) { inp.value = String(round4(r)); state.docFxSource = state.fx.source || ''; state.docFxTs = state.fx.ts || Date.now(); }
+      }
+    }
+    renderFx();
+    const ed2 = $('#docEditor');
+    if (ed2 && !ed2.classList.contains('hidden')) recalcDocTotals();
+  } catch (e) { toast(e.message || '汇率加载失败'); }
+  finally { state.fxLoading = false; }
 }
 function fxConvert() {
   const fx = state.fx; const out = $('#fxResult');
@@ -2992,9 +3344,9 @@ fillCurSelects();
 (function syncComposerPlaceholder() {
   const el = $('#msgInput'); if (!el) return;
   const small = window.matchMedia('(max-width: 900px)').matches;
-  el.placeholder = small ? '输入消息，原样发送' : '输入消息原样发送，需要时点「立即翻译」';
+  el.placeholder = small ? '输入中文自动翻译发送；原样发请点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」';
   window.addEventListener('resize', () => {
-    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入消息，原样发送' : '输入消息原样发送，需要时点「立即翻译」';
+    el.placeholder = window.matchMedia('(max-width: 900px)').matches ? '输入中文自动翻译发送；原样发请点「直接发送」' : '输入中文自动翻译成客户语言发送；要原样发中文请点「直接发送」';
   });
 })();
 

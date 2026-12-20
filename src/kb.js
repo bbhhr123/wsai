@@ -28,9 +28,11 @@ export function salesPlaybookStats() {
     'objections', 'negotiation', 'trade_terms', 'trust', 'followup', 'whatsapp',
     'market_notes', 'scenarios', 'compliance', 'do_not', 'soho_playbook', 'pain_points', 'discovery_spin',
     'negotiation_playbook', 'buyer_psychology', 'objection_frameworks', 'followup_angles', 'moq_policy',
+    'sample_policy', 'discovery_advanced', 'negotiation_tactics_v7', 'objection_playbook_v7', 'whatsapp_sales_v7',
+    'closing_playbook', 'followup_cadence', 'cross_culture_v7', 'soho_advanced_v7', 'sales_mindset_v7',
   ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
-  return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
+  return { loaded: !!pb.version, version: pb.version || '', updatedAt: pb.updatedAt || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
 }
 
 const OBJECTION_TRIGGERS = {
@@ -87,9 +89,16 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
   for (const line of (pb.core || []).slice(0, 8)) out.push(`- ${line}`);
   for (const line of (pb.do_not || []).slice(0, 4)) out.push(`- 红线：${line}`);
+  // 样品硬规则优先判断：客户提到样品/打样/索样时绝不注入/强调 MOQ（除非客户逐字问 MOQ）
+  const sampleMentioned = /sample|sampling|proof|打样|样品|寄样|索样|muestra|échantillon|образец|عينة/i.test(hay);
+  const asksMoqExplicit = /\bmoq\b|minimum\s*(?:order|quantity)|起订量|起订/i.test(hay);
+  pushUnique(out, '- 心态：', pb.sales_mindset_v7, 1);
+  if (sampleMentioned) {
+    for (const line of (pb.sample_policy || []).slice(0, 5)) out.push(`- 样品硬规则：${line}`);
+  }
   // MOQ 硬规则：客户数量/款式组合明显达到或超过起订量时，不再重复强调 MOQ
   const moqPol = pb.moq_policy || [];
-  if (moqPol.length) {
+  if (moqPol.length && (!sampleMentioned || asksMoqExplicit)) {
     out.push(`- MOQ 硬规则：${moqPol[0]}`);
     const moqHay = `${hay} ${Number(slots?.qty_num) > 0 ? 'quantity ' + slots.qty_num : ''}`;
     if (/\bmoq\b|minimum\s*(?:order|quantity|\d)|\d+\s*(?:pcs|pc|pieces|units?|bags?|designs?|styles?)|qty|quantity|起订|数量|多少件|每款|订购/i.test(moqHay)) {
@@ -137,11 +146,28 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   if (disc.order && disc.order.length) out.push(`需求诊断顺序：${disc.order.join(' → ')}（一次只问一个最关键的）`);
 
   const asksCatalog = /catalog|cat[aá]logo|目录|brochure|design|dise[nñ]o|设计|website|photo|picture|image|图|款式|oem|odm|logo/i.test(hay);
+  // v7 谈判/异议模块优先注入（避免被后面的报价纪律长段挤出 4200 字预算）
+  if (/price|expensive|cheap|discount|budget|how much|cost|best price|quote|quotation|cheaper|competitor|other supplier|贵|价格|报价|优惠|折扣|预算|比价|压价|最低价/i.test(hay)) {
+    const nt = pb.negotiation_tactics_v7 || [];
+    if (nt.length) {
+      const seed = (String(text || '').length + Number(slots?.qty_num || 0)) % nt.length;
+      out.push(`- 谈判战术：${nt[seed]}`);
+      if (nt.length > 1) out.push(`- 谈判战术：${nt[(seed + 5) % nt.length]}`);
+    }
+  }
+  if (/objection|but\b|worried|concern|afraid|scam|not sure|think about|consider|already have|supplier|cheaper|expensive|too much|考虑|担心|怕|犹豫|但是|不过|嫌贵|太贵|已读不回|不理|不回复/i.test(hay)) {
+    const op = pb.objection_playbook_v7 || [];
+    if (op.length) out.push(`- 异议应对话术：${op[(String(text || '').length + 3) % op.length]}`);
+  }
   if (asksCatalog || stage === 'new') pushUnique(out, '', (pb.catalog_policy || []).slice(0, 4), 4);
   if (/quote|quotation|price|pricing|cost|how much|rate|offer|fob|cif|报价|价格|单价|多少钱|出厂价|运费/i.test(s)) {
     for (const line of (pb.quote_policy || []).slice(0, 7)) out.push(`- 报价纪律：${line}`);
   }
   if (disc.rules && disc.rules.length) pushUnique(out, '- ', disc.rules, 4);
+  if (stage === 'new' || /catalog|more info|interested|details|first time|new supplier|目录|了解|详情|第一次/i.test(hay)) {
+    const da = pb.discovery_advanced || [];
+    if (da.length) out.push(`- 诊断提问：${da[(String(text || '').length + (Number(slots?.qty_num) || 0)) % da.length]}`);
+  }
 
   const matchedScenarios = pickScenarioList(pb, hay, slots || {});
   for (const key of matchedScenarios) pushUnique(out, `- 场景(${key})：`, pb.scenarios?.[key], 1);
@@ -157,6 +183,9 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   }
   if (/discount|best price|cheaper|budget|target price|negotiat|便宜|优惠|折扣|预算/i.test(s)) {
     pushUnique(out, '- 谈判：', pb.negotiation, 3);
+  }
+  if (/i'?ll (pay|order)|confirm the order|place the order|ready to (order|buy|confirm)|let'?s (go ahead|start|proceed)|how to pay|send.*(pi|invoice)|下单|确认订单|怎么付款|开票/i.test(hay)) {
+    pushUnique(out, '- 成交推进：', pb.closing_playbook, 2);
   }
   const role = String(slots?.role || '').toLowerCase();
   const bt = pb.buyer_types || {};
@@ -190,20 +219,38 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     ['russia_cis', /\b(russia|russian|kazakhstan|uzbekistan|cis|moscow)\b|俄罗斯|俄语|哈萨克/i],
     ['southeast_asia', /\b(indonesia|vietnam|thailand|malaysia|philippines|singapore|southeast asia)\b|东南亚|印尼|越南|泰国/i],
     ['africa', /\b(nigeria|kenya|south africa|ghana|ethiopia|tanzania|africa)\b|非洲|尼日利亚|肯尼亚/i],
+    ['south_asia', /\b(pakistan|india|bangladesh|nepal|sri lanka|karachi|lahore|islamabad|delhi|mumbai|dhaka)\b|巴基斯坦|印度|孟加拉|卡拉奇/i],
   ];
   let marketAdded = 0;
+  let marketKey = '';
   for (const [key, re] of marketTriggers) {
     if (marketAdded >= 1) break;
-    if (re.test(hay) && Array.isArray(mn[key])) { pushUnique(out, `- 市场(${key})：`, mn[key], 1); marketAdded++; }
+    if (re.test(hay) && Array.isArray(mn[key])) { pushUnique(out, `- 市场(${key})：`, mn[key], 1); marketAdded++; marketKey = key; }
+  }
+  // 跨文化谈判：按买家地区只注入 1 条最相关经验（避免刻板印象，仅作沟通参考）
+  if (!marketKey) {
+    for (const [key, re] of marketTriggers) { if (re.test(hay)) { marketKey = key; break; } }
+  }
+  const cc = pb.cross_culture_v7 || {};
+  if (marketKey && Array.isArray(cc[marketKey]) && cc[marketKey].length) {
+    out.push(`- 跨文化沟通(${marketKey})：${cc[marketKey][(String(text || '').length) % cc[marketKey].length]}`);
+  }
+  if (isSmallBuyer) {
+    const sa = pb.soho_advanced_v7 || [];
+    if (sa.length) out.push(`- 小SOHO进阶：${sa[(String(text || '').length + 1) % sa.length]}`);
   }
   if (Array.isArray(pb.followup) && pb.followup.length) pushUnique(out, '- 跟进：', pb.followup, 2);
   if (stage === 'followup' || /follow.?up|still waiting|no reply|later|next week|跟进|回访|没回/i.test(hay)) {
     pushUnique(out, '- 跟进角度：', pb.followup_angles, 3);
+    pushUnique(out, '- 跟进节奏：', pb.followup_cadence, 2);
   }
   const waLines = pb.whatsapp || [];
-  for (const line of waLines.slice(0, 7)) out.push(`- WhatsApp：${line}`);
+  for (const line of waLines.slice(0, 5)) out.push(`- WhatsApp：${line}`);
+  // 样品优先：客户提样品且没直接问 MOQ 时，剔除上下文里其他 MOQ/起订量表述，避免模型被带偏去说起订量
+  let rawLines = out.join('\n').split('\n');
+  if (sampleMentioned && !asksMoqExplicit) rawLines = rawLines.filter((l) => !/MOQ|起订量/.test(l) || /样品/.test(l));
   // 按整行截断，避免半句话
-  const lines = out.join('\n').split('\n');
+  const lines = rawLines;
   const kept = [];
   let len = 0;
   const LIMIT = 4200;

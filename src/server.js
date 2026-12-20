@@ -20,6 +20,8 @@ import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
+import { buildQuoteText } from './quotetext.js';
+import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
 
 // 去掉敏感字段后的设置（Key 永不下发前端）
@@ -114,6 +116,44 @@ app.use('/api/*', async (c, next) => {
   return next();
 });
 
+// ---------- SSE 实时推送：新消息 / 回执 / 译文 / 转人工 / 联系人状态 毫秒级到前端 ----------
+app.get('/api/events', (c) => {
+  const encoder = new TextEncoder();
+  let cleanup = null;
+  const stream = new ReadableStream({
+    start(controller) {
+      let closed = false;
+      const send = (chunk) => {
+        if (closed) return;
+        try { controller.enqueue(encoder.encode(chunk)); } catch { cleanup && cleanup(); }
+      };
+      const client = (payload) => send(payload);
+      const unsub = sseSubscribe(client);
+      const timer = setInterval(() => send(`event: ping\ndata: ${Date.now()}\n\n`), 25000);
+      cleanup = () => { if (closed) return; closed = true; clearInterval(timer); try { unsub(); } catch {} try { controller.close(); } catch {} };
+      send(`event: hello\ndata: ${JSON.stringify({ ts: Date.now(), clients: sseClientCount() })}\n\n`);
+    },
+    cancel() { if (cleanup) cleanup(); },
+  });
+  try { c.req.raw.signal.addEventListener('abort', () => { if (cleanup) cleanup(); }); } catch {}
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+});
+// 供路由层在状态更新后推送联系人快照（pipeline/screen 直接调用 realtime）
+function pushContact(jid, extra = {}) {
+  try {
+    const contact = db.getContact(jid);
+    if (contact) ssePublish('contact', { jid, contact, ...extra });
+  } catch {}
+}
+
 // ---------- 初始化数据 ----------
 app.get('/api/bootstrap', (c) => {
   const settings = db.allSettings();
@@ -190,7 +230,8 @@ app.get('/api/notify', (c) => {
   const now = Date.now();
   const items = since > 0 ? db.getIncomingSince(since, 20) : [];
   const followups = since > 0 ? db.getDueFollowups(since, now, 10) : [];
-  return c.json({ now, items, followups });
+  const handoffs = since > 0 ? db.getHandoffsSince(since, 10) : [];
+  return c.json({ now, items, followups, handoffs });
 });
 
 // ---------- 联系人 ----------
@@ -451,6 +492,7 @@ app.post('/api/contacts/:jid/status', async (c) => {
   if (status === 'closed') { patch.needs_human = 0; patch.ai_next_followup_at = 0; }
   db.updateContact(jid, patch);
   db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管（自动接待/跟进）' : status === 'human' ? '人工跟进' : '已结束'}`);
+  pushContact(jid);
   let aiResume = false;
   if (status === 'ai' && String(db.getSetting('ai_global')) === '1') {
     const last = resumeGuard.get(jid) || 0;
@@ -474,15 +516,16 @@ app.post('/api/contacts/:jid/grade', async (c) => {
   if (grade === null) return c.json({ error: 'grade 不合法' }, 400);
   db.updateContact(jid, { grade });
   db.addEvent(jid, 'grade', `等级手动改为：${grade || '未评'}`);
+  pushContact(jid);
   return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
-// ---------- 人工发送（文本，原样发送；需要时前端手动点「立即翻译」） ----------
+// ---------- 人工发送（文本：中文默认翻译成客户语言后发送，翻译失败/异常绝不直出中文；direct=true 才原样发送） ----------
 app.post('/api/send', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
   try {
-    const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '' });
+    const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '', direct: body.direct === true || body.direct === '1' });
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message }, 400);
@@ -505,6 +548,7 @@ app.post('/api/send-media', async (c) => {
     const res = await humanSendMedia(String(fd.get('jid') || ''), {
       buffer: buf, mimetype: mime, fileName: f.name || '', kind,
       caption: String(fd.get('caption') || ''), replyTo: String(fd.get('replyTo') || ''),
+      direct: String(fd.get('direct') || '') === '1' || String(fd.get('direct') || '') === 'true',
     });
     return c.json({ ok: true, ...res });
   } catch (e) {
@@ -528,6 +572,7 @@ app.post('/api/messages/:id/star', async (c) => {
   if (!m) return c.json({ error: '消息不存在' }, 404);
   const val = body.starred === undefined ? (m.starred ? 0 : 1) : (body.starred ? 1 : 0);
   db.updateMessage(m.id, { starred: val });
+  ssePublish('refresh', { jid: m.jid, kind: 'star' });
   return c.json({ ok: true, id: m.id, starred: val });
 });
 app.post('/api/messages/:id/pin', async (c) => {
@@ -537,12 +582,14 @@ app.post('/api/messages/:id/pin', async (c) => {
   if (!m) return c.json({ error: '消息不存在' }, 404);
   const val = body.pinned === undefined ? (m.pinned ? 0 : 1) : (body.pinned ? 1 : 0);
   db.updateMessage(m.id, { pinned: val });
+  ssePublish('refresh', { jid: m.jid, kind: 'pin' });
   return c.json({ ok: true, id: m.id, pinned: val });
 });
 app.delete('/api/messages/:id', (c) => {
   const m = db.getMessage(c.req.param('id'));
   if (!m) return c.json({ error: '消息不存在' }, 404);
   db.updateMessage(m.id, { deleted: 1, pinned: 0, starred: 0 });
+  ssePublish('refresh', { jid: m.jid, kind: 'delete' });
   return c.json({ ok: true, id: m.id });
 });
 app.post('/api/messages/:id/forward', async (c) => {
@@ -831,11 +878,42 @@ app.post('/api/docs', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
   try {
+    // 新版报价单：人民币录入 → 按汇率折算报价币种；客户端没带汇率/汇率无效时由服务端补实时汇率
+    if (body && body.base_currency === 'CNY') {
+      const cur = String(body.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
+      body.currency = cur;
+      let rate = Number(body.fx_rate) || 0;
+      if (cur === 'CNY') {
+        body.fx_rate = 1;
+        body.fx_source = 'CNY';
+        body.fx_ts = Date.now();
+      } else if (!(rate > 0) || !Number.isFinite(rate)) {
+        try {
+          const fx = await getFx(false);
+          const rc = Number(fx?.rates?.[cur] || 0);
+          const rn = Number(fx?.rates?.CNY || 0);
+          if (rc > 0 && rn > 0) {
+            body.fx_rate = rn / rc;
+            body.fx_source = fx.source || '';
+            body.fx_ts = fx.ts || Date.now();
+          }
+        } catch {}
+      }
+    }
     const doc = db.saveDoc(body || {});
     return c.json({ ok: true, doc });
   } catch (e) {
     return c.json({ error: `保存失败：${e.message}` }, 400);
   }
+});
+
+// 一键复制用：返回排版好的文字版报价单（WhatsApp/微信/邮件可直接粘贴）
+app.get('/api/docs/:id/text', (c) => {
+  const doc = db.getDoc(c.req.param('id'));
+  if (!doc) return c.json({ error: '单证不存在' }, 404);
+  let company = {};
+  try { company = JSON.parse(db.getSetting('company') || '{}'); } catch {}
+  return c.json({ text: buildQuoteText(doc, company) });
 });
 
 app.post('/api/docs/:id/status', async (c) => {

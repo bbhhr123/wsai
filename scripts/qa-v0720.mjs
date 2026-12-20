@@ -45,7 +45,7 @@ add('JSON 完整性 kb.json / sales_playbook.json / image_index.json', () => {
   pb = readJson('data/kb/sales_playbook.json');
   imgIdx = readJson('data/kb/image_index.json');
   assert(kb.categories?.length === 13 && kb.faq?.length >= 200, 'KB 分类或 FAQ 数量异常');
-  assert(pb.version === '2026-12-20-v6', '销售手册版本不是 v6');
+  assert(/^2026-12-(20|21)-v[67]$/.test(pb.version), '销售手册版本不是 v6/v7');
 });
 
 // 9-16 知识库 / 销售手册
@@ -191,7 +191,7 @@ add('前端 HTML：无输入框立即翻译按钮，输入框原样发送文案�
   html = read('public/index.html');
   assert(!html.includes('btnTranslateInput'), '仍存在 btnTranslateInput');
   assert(!/composer[\s\S]{0,400}<button[^>]*>[^<]*翻译/.test(html), '输入区仍有翻译按钮');
-  assert(/<textarea id="msgInput"[^>]*placeholder="[^"]*原样发送[^"]*不自动翻译/.test(html), '输入框占位文案未更新');
+  assert(/<textarea id="msgInput"[^>]*placeholder="[^"]*自动翻译成客户语言发送[^"]*"/.test(html), '输入框占位文案未更新');
   const vers = [...html.matchAll(/\?v=(\d+)/g)].map((m) => Number(m[1]));
   assert(vers.length >= 2 && vers.every((v) => v >= 25), `静态资源版本过低 ${vers.join(',')}`);
 });
@@ -259,13 +259,14 @@ add('服务端：/api/send 与 /api/send-media 存在，未误删报价/发送�
 });
 
 // 35-40 后端逻辑 / 数据库
-add('humanSend：原样发送、不调用翻译模型，保存原文与 meta=orig', () => {
+add('humanSend：默认走翻译守卫（中文自动翻译/失败拦截），仅 direct=true 原样发送', () => {
   pipelineJs = read('src/pipeline.js');
   const block = pipelineJs.match(/export async function humanSend\(jid, text, opts = \{\}\) \{[\s\S]*?\n\}/)?.[0] || '';
-  assert(block && !/translate(ToLang|ToZh|Inbound)?\(/.test(block), 'humanSend 仍调用翻译');
-  assert(/const out = t;/.test(block), 'humanSend 未原样发送');
-  assert(/text: out, translated: t/.test(block) && /meta: 'orig'/.test(block), 'humanSend 落库字段异常');
-  assert(/translated: false/.test(block), 'humanSend 返回值 translated 应为 false');
+  assert(block && block.includes('translateOutgoingText(jid, t, { direct: !!opts.direct })'), 'humanSend 未走翻译守卫');
+  assert(block.includes('const out = tr.out;'), 'humanSend 未使用翻译结果');
+  assert(/text: out, translated: t/.test(block) && block.includes("meta = tr.translated ? JSON.stringify({ human: 1, translated: 1, srcLang: 'zh', tgtLang: tr.tgtLang }) : 'orig'"), 'humanSend 落库字段异常');
+  assert(/translated: tr\.translated/.test(block), 'humanSend 返回值 translated 异常');
+  assert(pipelineJs.includes('if (HAN_RE.test(out)) throw new Error('), '译文含中文未拦截');
 });
 
 add('translateMessageById：人工外发消息直接返回原文，不调翻译模型', () => {

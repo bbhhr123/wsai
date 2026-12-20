@@ -448,6 +448,12 @@ input, textarea, select { font: inherit; color: inherit; }
 .doc-items th { text-align: left; padding: 10px 8px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line-strong); background: #101a2e; font-size: 13px; white-space: nowrap; }
 .doc-items td { padding: 7px 6px; border-bottom: 1px solid rgba(255, 255, 255, .05); }
 .doc-items input { width: 100%; }
+.term-hint { display: block; margin-top: 4px; font-size: 12px; line-height: 1.55; color: var(--muted); background: rgba(255,255,255,.04); border-left: 3px solid var(--accent); padding: 6px 9px; border-radius: 5px; white-space: normal; }
+.fx-inline { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12.5px; color: var(--txt); flex-wrap: wrap; }
+.fx-inline input { width: 92px; padding: 4px 7px; height: 29px; text-align: right; }
+.doc-cny { display: inline-block; margin-left: 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.di-sub .muted { font-size: 11px; margin-top: 1px; }
+.doc-items-head .muted { font-weight: 400; margin: 0 auto 0 10px; }
 .doc-items .di-qty, .doc-items .di-price { text-align: right; }
 .doc-items .di-del { padding: 4px 8px; }
 .df-foot { display: flex; gap: 24px; margin-top: 18px; align-items: flex-start; }
@@ -1196,3 +1202,10 @@ body { overflow: hidden; }
 .img-rec { margin-top: 5px; padding: 4px 8px; border-radius: 8px; background: rgba(0, 128, 105, .10); color: #075e54; font-size: 12px; line-height: 1.35; word-break: break-word; }
 .img-rec.muted { background: rgba(120, 130, 140, .10); color: #667; }
 .img-rec-tag { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 5px; background: #128c7e; color: #fff; font-size: 11px; font-weight: 600; }
+
+/* v0.7.22 人工发送：中文默认翻译，直接发送按钮 + 上传说明直发勾选 */
+.cmp-btn.send-direct { width: auto; padding: 0 10px; font-size: 12.5px; color: #b8c7d1; border: 1px solid rgba(255, 255, 255, .16); border-radius: 9px; white-space: nowrap; }
+.cmp-btn.send-direct:hover { color: #ffd166; border-color: rgba(255, 209, 102, .45); background: rgba(255, 209, 102, .08); }
+.cmp-btn.send-direct:disabled { opacity: .5; cursor: not-allowed; }
+.pf-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--txt2); margin: 6px 0 2px; cursor: pointer; }
+.pf-check input { width: auto; margin: 0; }
