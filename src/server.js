@@ -11,7 +11,7 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber } from './wa.js';
-import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia } from './pipeline.js';
+import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
@@ -269,7 +269,7 @@ app.get('/api/contacts/:jid/about', async (c) => {
   return c.json({ about });
 });
 
-// 「添加好友 / 添加为客户」：WhatsApp 协议不支持改对方手机通讯录，这里做本地客户库（已保存联系人 + 姓名 + 备注 + 标签），并同步协议层能拿到的头像/签名
+// 「添加联系人 / 加好友」：真正写入 WhatsApp 通讯录（协议层 addOrEditContact + saveOnPrimaryAddressbook=true），同时保存本地客户库（昵称/备注/标签）
 app.post('/api/contacts/:jid/add', async (c) => {
   const jid = c.req.param('jid');
   const old = db.getContact(jid);
@@ -284,14 +284,25 @@ app.post('/api/contacts/:jid/add', async (c) => {
   patch.tags = tags.slice(0, 16).join(',');
   const first = String(body.first_name || '').trim().slice(0, 40);
   const last = String(body.last_name || '').trim().slice(0, 40);
-  const name = String(body.name || '').trim().slice(0, 80);
+  const nameArg = String(body.name || '').trim().slice(0, 80);
+  let name = '';
   if (first || last) {
     patch.first_name = first; patch.last_name = last;
-    patch.name = `${first} ${last}`.trim();
-  } else if (name && (!old.name || db.isNumericName(old.name))) {
-    patch.name = name;
-  } else if (!name && (!old.name || db.isNumericName(old.name)) && (old.first_name || old.last_name)) {
-    patch.name = `${old.first_name || ''} ${old.last_name || ''}`.trim();
+    name = `${first} ${last}`.trim();
+  } else if (nameArg && !db.isNumericName(nameArg)) {
+    name = nameArg;
+  } else if (old.first_name || old.last_name) {
+    name = `${old.first_name || ''} ${old.last_name || ''}`.trim();
+  } else if (old.name && !db.isNumericName(old.name)) {
+    name = old.name;
+  }
+  // 还没有真实昵称：先快速查一次 WhatsApp 用户名（USync），有就用真实昵称写入通讯录
+  if (!name || db.isNumericName(name)) {
+    const quick = await resolveQuickName(jid);
+    if (quick) name = quick;
+  }
+  if (name && !db.isNumericName(name)) {
+    if (first || last || nameArg || !old.name || db.isNumericName(old.name)) patch.name = name;
   }
   const note = typeof body.note === 'string' ? body.note.slice(0, 1500) : '';
   if (note && note !== (old.note || '')) { patch.note = note; patch.note_manual = 1; }
@@ -300,14 +311,19 @@ app.post('/api/contacts/:jid/add', async (c) => {
     if (country && country !== (old.country || '')) patch.country = country;
   }
   db.updateContact(jid, patch);
+  // 真正写入 WhatsApp 通讯录：有昵称用昵称，实在拿不到按用户要求写手机号
+  const wa = await saveContactToWa(jid);
   const saved = db.getContact(jid);
-  const hasNick = saved.name && !db.isNumericName(saved.name);
-  db.addEvent(jid, 'note', hasNick ? `已添加为联系人：${saved.name}` : '已添加为联系人（暂未获取到昵称，自动显示手机号）');
-  // 点击添加时如果还没昵称，后台低频尝试从 WhatsApp 补一次（不阻塞添加响应，成功后前端轮询自动更新）
-  if (!old.saved && !hasNick) {
-    setTimeout(() => { refreshContactName(jid).catch(() => {}); }, 120);
+  const hasNick = !!saved.name && !db.isNumericName(saved.name);
+  const shown = hasNick ? saved.name : (saved.phone ? `+${String(saved.phone).replace(/\D/g, '')}` : '');
+  db.addEvent(jid, 'note', wa.ok
+    ? `已写入 WhatsApp 通讯录${shown ? `：${shown}` : ''}`
+    : `已保存到客户库，但写入 WhatsApp 通讯录失败：${wa.error || '未知错误'}`);
+  // 仍没有昵称：后台低频再试一次（用户名 + 按需历史同步）；拿到后会自动把 WhatsApp 通讯录里的名字改成真实昵称
+  if (!hasNick) {
+    setTimeout(() => { refreshContactName(jid, { skipQuick: true }).catch(() => {}); }, 150);
   }
-  return c.json({ ok: true, contact: saved, events: db.listEvents(jid, 80) });
+  return c.json({ ok: true, waSaved: !!wa.ok, waError: wa.ok ? '' : (wa.error || '未知错误'), contact: saved, events: db.listEvents(jid, 80) });
 });
 
 // 客户资料管理：昵称/名字/姓氏 / 备注 / 标签 / 跟进计划 / 销售阶段 / 意向金额 / 自动翻译开关（只改人工字段，不碰 AI 槽位）

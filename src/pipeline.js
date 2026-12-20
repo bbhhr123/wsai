@@ -9,6 +9,11 @@ import { aiRespond, setSendFn } from './screen.js';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function withTimeout(promise, ms, message) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message || '操作超时')), ms); });
+  return Promise.race([promise, timeout]).finally(() => { if (timer) clearTimeout(timer); });
+}
 
 // 本进程发出的消息 id（AI + 网页人工），用于区分“手机手动发的 fromMe”
 const sentIds = new Set();
@@ -53,12 +58,12 @@ export function bindSocket(sock) { sockRef = sock; }
 
 // 按需向手机端补拉某个会话的历史消息（只用于回填历史图片/文件等缺失媒体；每会话 5 分钟最多 1 次）
 const chatHistorySyncAt = new Map();
-export async function requestChatHistoryForMedia(jid) {
+export async function requestChatHistoryForMedia(jid, opts = {}) {
   if (!jid) return { ok: false, error: '缺少会话' };
   if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
   if (typeof sockRef.fetchMessageHistory !== 'function') return { ok: false, error: '当前协议版本不支持按需历史同步' };
   const now = Date.now();
-  if (now - (chatHistorySyncAt.get(jid) || 0) < 5 * 60000) return { ok: true, throttled: true };
+  if (!opts.force && now - (chatHistorySyncAt.get(jid) || 0) < 5 * 60000) return { ok: true, throttled: true };
   const recent = db.getRecentMessages(jid, 8);
   if (!recent.length) return { ok: false, error: '该会话没有消息' };
   const anchor = recent[recent.length - 1];
@@ -223,40 +228,121 @@ export function updateContactsFromSync(list = []) {
   if (updated || savedMarked) log(`[contacts] 通讯录同步：补全 ${updated} 个客户昵称，标记 ${savedMarked} 个手机通讯录已保存联系人`);
 }
 
-/** 按需补全单个客户昵称：先查 WhatsApp 用户名（USync），再向手机请求该会话的按需历史同步（带会话显示名） */
-export async function refreshContactName(jid) {
+/** 解析一位客户在 WhatsApp 里的手机号 JID 与 LID 用户号（用于写通讯录 / 拉昵称） */
+function waTargets(jid) {
+  const pn = pnJid(jid) || (isLidUser(jid) ? lidLookup(lidUserOf(jid)) : '');
+  let lid = lidUserOf(jid);
+  if (!lid && pn) {
+    for (const [l, p] of lidMap) { if (p === pn) { lid = bareUser(l); break; } }
+  }
+  return { pn, lid: lid ? bareUser(lid) : '' };
+}
+
+/** 把真实昵称写入本地联系人（只替换空/号码占位名，不覆盖人工昵称） */
+function applyContactName(jid, name) {
+  const clean = db.bestName(name);
+  if (!clean || db.isNumericName(clean)) return false;
+  const t = waTargets(jid);
+  const targets = new Set([jid, t.pn, t.lid ? `${t.lid}@lid` : '', t.lid ? `${t.lid}@hosted.lid` : ''].filter(Boolean));
+  let changed = false;
+  for (const j of targets) { if (db.setNameIfPlaceholder(j, clean)) changed = true; }
+  return changed;
+}
+
+const contactSaveQueues = new Map();
+/** 真正写入 WhatsApp 通讯录：协议层 addOrEditContact + saveOnPrimaryAddressbook=true（同步到手机通讯录） */
+export async function saveContactToWa(jid, nameOverride) {
+  const c = db.getContact(jid);
+  if (!c) return { ok: false, error: '联系人不存在' };
+  if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
+  if (typeof sockRef.addOrEditContact !== 'function') return { ok: false, error: '当前协议版本不支持写入通讯录' };
+  const t = waTargets(jid);
+  const targetJid = t.pn || jid;
+  let fullName = String(nameOverride ?? c.name ?? '').trim().replace(/^~+\s*/, '');
+  if (!fullName || db.isNumericName(fullName)) {
+    // 实在拿不到昵称时按用户要求回退为手机号
+    const phone = String(c.phone || (t.pn ? bareUser(t.pn) : '')).replace(/\D/g, '');
+    fullName = phone ? `+${phone}` : '';
+  }
+  if (!fullName) return { ok: false, error: '缺少联系人昵称和手机号' };
+  const run = async () => {
+    const contact = { fullName: fullName.slice(0, 80), saveOnPrimaryAddressbook: true };
+    if (t.pn) contact.pnJid = t.pn;
+    if (t.lid) contact.lidJid = `${t.lid}@lid`;
+    try {
+      await withTimeout(sockRef.addOrEditContact(targetJid, contact), 10000, '写入 WhatsApp 通讯录超时');
+      try { db.updateContact(jid, { wa_saved: 1 }); } catch {}
+      log(`[contacts] 已写入 WhatsApp 通讯录: ${jid} -> ${targetJid} (${fullName})`);
+      return { ok: true, waJid: targetJid, name: fullName };
+    } catch (e) {
+      const msg = String(e?.message || e).slice(0, 160);
+      console.warn('[contacts] 写入 WhatsApp 通讯录失败:', jid, msg);
+      return { ok: false, error: msg };
+    }
+  };
+  // 同一客户的写入串行排队：避免并发修改 WhatsApp 通讯录导致旧名字覆盖新名字
+  const prev = contactSaveQueues.get(targetJid) || Promise.resolve();
+  const task = prev.catch(() => {}).then(run);
+  contactSaveQueues.set(targetJid, task);
+  try { return await task; } finally { if (contactSaveQueues.get(targetJid) === task) contactSaveQueues.delete(targetJid); }
+}
+
+/** 只查一次 WhatsApp 用户名（USync），快速补昵称，不请求历史同步 */
+export async function resolveQuickName(jid) {
+  if (!waReady() || typeof sockRef.fetchUsernames !== 'function') return '';
+  try {
+    const t = waTargets(jid);
+    const list = await withTimeout(sockRef.fetchUsernames(t.pn || jid), 4000, '查询 WhatsApp 用户名超时');
+    for (const item of list || []) {
+      const uname = String(item?.username || '').replace(/^@+/, '').trim();
+      if (uname && !db.isNumericName(uname)) {
+        const targets = [item?.id, jid, t.pn, t.lid ? `${t.lid}@lid` : ''].filter(Boolean);
+        for (const j of targets) applyContactName(j, uname);
+        return uname;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+const nameRefreshAt = new Map();
+let nameRefreshActive = 0;
+const NAME_REFRESH_MAX_ACTIVE = 2;
+/** 按需补全单个客户昵称：先查 WhatsApp 用户名（USync），再按 LID 请求该会话按需历史同步（带会话显示名） */
+export async function refreshContactName(jid, opts = {}) {
   const before = db.getContact(jid);
   if (!before) return { ok: false, error: '联系人不存在' };
   if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
   let updated = false;
-  const apply = (name) => {
-    if (!name || db.isNumericName(name)) return;
-    if (db.setNameIfPlaceholder(jid, name)) updated = true;
-    const lid = lidUserOf(jid); const p = lid ? lidLookup(lid) : '';
-    if (p && db.setNameIfPlaceholder(p, name)) updated = true;
-    if (!lid) { const l = pnToLid.get(jid); if (l && db.setNameIfPlaceholder(`${l}@lid`, name)) updated = true; }
-  };
-  if (typeof sockRef.fetchUsernames === 'function') {
-    try {
-      const list = await sockRef.fetchUsernames(jid);
-      for (const item of list || []) apply(String(item?.username || '').replace(/^@+/, '').trim());
-    } catch {}
+  if (!opts.skipQuick) {
+    const quick = await resolveQuickName(jid);
+    if (quick) updated = true;
   }
-  if (!updated && typeof sockRef.fetchMessageHistory === 'function') {
-    const last = db.getRecentMessages(jid, 1)[0];
-    if (last) {
-      try {
-        await sockRef.fetchMessageHistory(1, { remoteJid: jid, fromMe: last.dir === 'out', id: last.id }, Number(last.wa_ts || last.ts) || Date.now());
-        for (let i = 0; i < 14; i++) {
-          await sleep(500);
+  const lastTry = nameRefreshAt.get(jid) || 0;
+  if (!updated && typeof sockRef.fetchMessageHistory === 'function' && Date.now() - lastTry > 60000 && nameRefreshActive < NAME_REFRESH_MAX_ACTIVE) {
+    nameRefreshAt.set(jid, Date.now());
+    if (nameRefreshAt.size > 500) nameRefreshAt.delete(nameRefreshAt.keys().next().value);
+    nameRefreshActive++;
+    try {
+      const r = await requestChatHistoryForMedia(jid, { force: true });
+      if (r.ok && !r.throttled) {
+        for (let i = 0; i < 10; i++) {
+          await sleep(600);
           const nowC = db.getContact(jid);
-          if (nowC && !db.isNumericName(nowC.name) && nowC.name !== before.name) { updated = true; break; }
+          if (nowC && !db.isNumericName(nowC.name)) { updated = true; break; }
         }
-      } catch (e) { console.warn('[name] 按需历史同步失败:', String(e.message || e).slice(0, 100)); }
-    }
+      }
+    } catch (e) { console.warn('[name] 按需历史同步失败:', String(e.message || e).slice(0, 100)); }
+    finally { nameRefreshActive = Math.max(0, nameRefreshActive - 1); }
   }
   const after = db.getContact(jid);
-  return { ok: true, updated: updated || (after.name !== before.name), name: after.name, numeric: db.isNumericName(after.name) };
+  const hasReal = !!after?.name && !db.isNumericName(after.name);
+  let waSaved = null;
+  // 只有之前确实由本工作台写入过 WhatsApp 通讯录（wa_saved=1）才自动更新通讯录名字，避免把未添加的老客户误写进手机通讯录
+  if (after?.wa_saved && hasReal && (!before.saved || before.name !== after.name)) {
+    waSaved = await saveContactToWa(jid, after.name);
+  }
+  return { ok: true, updated: updated || after.name !== before.name, name: after.name, numeric: !hasReal, waSaved };
 }
 
 /** 用协议层 USync 批量补全占位名客户（没有昵称/名字是号码）：拿对方 WhatsApp 用户名，低频率、每批最多 25 个 */

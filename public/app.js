@@ -97,12 +97,12 @@ async function api(path, opts = {}) {
 }
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, duration = 2600) {
   const el = $('#toast');
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
 }
 
 function fmtTime(ts, withDate = true) {
@@ -777,8 +777,8 @@ function renderAddContactBar() {
   const nm = displayName(c);
   const phone = c.phone ? fmtPhone(c.phone) : '';
   const sub = hasRealName(c)
-    ? `将保存为联系人：${nm}${phone ? ' · ' + phone : ''}`
-    : `WhatsApp 暂未返回昵称，将自动用手机号 ${phone || '号码'} 显示，稍后可再同步昵称`;
+    ? `将写入 WhatsApp 通讯录（同步到手机通讯录）：${nm}${phone ? ' · ' + phone : ''}`
+    : `WhatsApp 暂未公开昵称，将先用手机号 ${phone || '号码'} 写入通讯录；之后拿到昵称会自动更新`;
   bar.innerHTML = `
     <div class="add-contact-ic">👤</div>
     <div class="add-contact-txt">
@@ -798,40 +798,47 @@ function renderAddContactBar() {
   });
 }
 
+function mergeContactUpdate(jid, contact, events) {
+  const base = state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || {};
+  const c = { ...base, ...(contact || {}) };
+  const mergeList = (arr) => { const i = arr.findIndex((x) => x.jid === jid); if (i >= 0) arr[i] = { ...arr[i], ...c }; };
+  mergeList(state.contacts); mergeList(state.customers);
+  const tc = state.threadCache.get(jid);
+  if (tc) { tc.contact = { ...(tc.contact || {}), ...c }; tc.etag = ''; tc.infoSig = ''; }
+  if (state.currentJid === jid) {
+    state.contact = { ...(state.contact || {}), ...c };
+    if (events) state.events = events;
+    state.threadEtag = '';
+    state.headerSig = '';
+    state.infoSig = '';
+    state.addBarSig = '';
+    state.threadSig = '';
+    renderChatHeader();
+    renderAddContactBar();
+    if (state.infoOpen) renderInfoPanel();
+  }
+  renderContacts();
+  saveContactsCache();
+  return c;
+}
+
 let quickAdding = false;
 async function quickAddContact(jid) {
   if (quickAdding) return;
   quickAdding = true;
   const btn = $('#btnQuickAddContact');
-  if (btn) { btn.disabled = true; btn.textContent = '添加中…'; }
+  if (btn) { btn.disabled = true; btn.textContent = '写入中…'; }
   try {
     const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: {} });
-    const base = state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || {};
-    const c = { ...base, ...(r.contact || {}) };
-    const mergeList = (arr) => { const i = arr.findIndex((x) => x.jid === jid); if (i >= 0) arr[i] = { ...arr[i], ...c }; };
-    mergeList(state.contacts); mergeList(state.customers);
-    const tc = state.threadCache.get(jid);
-    if (tc) { tc.contact = { ...(tc.contact || {}), ...c }; tc.etag = ''; tc.infoSig = ''; }
-    if (state.currentJid === jid) {
-      state.contact = { ...(state.contact || {}), ...c };
-      state.events = r.events || state.events;
-      state.threadEtag = '';
-      state.headerSig = '';
-      state.infoSig = '';
-      state.threadSig = '';
-      renderChatHeader();
-      if (state.infoOpen) renderInfoPanel();
-    }
-    renderContacts();
-    saveContactsCache();
-    const real = hasRealName(c);
-    toast(real ? `已添加联系人：${c.name}` : '已添加联系人，暂用手机号显示；正在后台同步 WhatsApp 昵称');
+    const c = mergeContactUpdate(jid, r.contact, r.events);
+    const nm = displayName(c);
+    if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${nm}`, 4200);
+    else toast(`已保存到客户库，但写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
     setTimeout(() => { if (!state.contactsBusy) loadContacts(true); }, 400);
     if (state.view === 'customers') { state.customersEtag = ''; loadCustomers(); }
-    if (!real) {
-      for (const delay of [3500, 11000]) {
-        setTimeout(() => { if (state.currentJid === jid) loadThread(false); }, delay);
-      }
+    // 昵称异步补全后自动刷新页面显示（无需手动刷新）
+    for (const delay of [3500, 8000, 16000]) {
+      setTimeout(() => { if (state.currentJid === jid) loadThread(false); }, delay);
     }
   } catch (e) {
     toast(e.message || '添加联系人失败');
@@ -839,6 +846,7 @@ async function quickAddContact(jid) {
     renderAddContactBar();
   } finally {
     quickAdding = false;
+    if (btn) { btn.disabled = false; btn.textContent = '添加联系人'; }
   }
 }
 
@@ -905,7 +913,7 @@ function renderInfoPanel() {
       <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${c.saved ? '<span class="tag saved">已保存联系人</span>' : ''}</div>
       <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || c.status)}</div>
       <div class="info-hero-actions">
-        ${c.saved ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 添加为联系人 / 加好友</button>`}
+        ${c.saved ? '' : `<button class="btn sm primary" id="infoAddContact">＋ 写入 WhatsApp 通讯录</button>`}
       </div>
     </div>
   </div>`;
@@ -977,7 +985,8 @@ function renderInfoPanel() {
     </div>
     <label class="pf-row"><span>昵称</span><input id="pfName" maxlength="80" placeholder="WhatsApp 昵称或自定义称呼" value="${esc(hasRealName(c) ? c.name : '')}"></label>
     <div class="pf-top-actions">
-      <button class="btn sm ${c.saved ? 'primary-ghost' : 'primary'}" id="pfAddContact">${c.saved ? '✓ 已加为联系人（编辑资料）' : '＋ 添加为联系人 / 加好友'}</button>
+      <button class="btn sm ${c.saved ? 'primary-ghost' : 'primary'}" id="pfAddContact">${c.wa_saved ? '✓ 已写入 WhatsApp 通讯录（编辑资料）' : c.saved ? '✓ 已加为联系人（编辑资料）' : '＋ 写入 WhatsApp 通讯录'}</button>
+      ${c.saved ? `<button class="btn sm" id="pfSyncWa" title="把已保存的昵称写入 WhatsApp 通讯录">${c.wa_saved ? '更新 WhatsApp 通讯录' : '写入 WhatsApp 通讯录'}</button>` : ''}
       ${c.phone ? `<span class="muted sm">${esc(fmtPhone(c.phone))}</span>` : ''}
     </div>
 
@@ -1027,6 +1036,26 @@ function renderInfoPanel() {
   panel.querySelector('.info-hero .avatar')?.addEventListener('click', () => openProfileModal(c.jid));
   $('#infoAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
   $('#pfAddContact')?.addEventListener('click', () => openContactAdd(c.jid));
+  $('#pfSyncWa')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!btn || btn.disabled) return;
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '写入中…';
+    const body = {
+      first_name: $('#pfFirstName')?.value || '',
+      last_name: $('#pfLastName')?.value || '',
+      name: $('#pfName')?.value || '',
+    };
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/add`, { method: 'POST', body });
+      mergeContactUpdate(c.jid, r.contact, r.events);
+      if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${displayName(r.contact)}`, 4200);
+      else toast(`写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
+    } catch (err) {
+      toast(err.message || '写入失败');
+      btn.disabled = false; btn.textContent = oldTxt;
+    }
+  });
 
   // 自动翻译开关
   $('#autoTrans')?.addEventListener('change', async (e) => {
@@ -1860,15 +1889,25 @@ function openContactAdd(jid, pre = {}) {
   const c = (state.contact && state.contact.jid === jid) ? state.contact
     : (state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || state.profileContact);
   if (!c) return toast('客户不存在');
-  const first = c.first_name || '';
-  const last = c.last_name || '';
+  let first = c.first_name || '';
+  let last = c.last_name || '';
+  if (!first && !last && hasRealName(c)) {
+    const parts = String(c.name || '').trim().split(/\s+/).filter(Boolean);
+    first = parts[0] || '';
+    last = parts.slice(1).join(' ');
+  }
+  if (!first && pre.name && !c.saved) {
+    const parts = String(pre.name || '').trim().split(/\s+/).filter(Boolean);
+    first = parts[0] || '';
+    if (!last) last = parts.slice(1).join(' ');
+  }
   const cc = countryChip(c);
   const body = $('#contactAddBody');
   body.innerHTML = `
     <div class="ca-hero">${avatarHtml(c, 'lg')}<div><div class="ca-name">${esc(displayName(c))}</div><div class="muted sm">${codeChip(c)} ${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}${cc ? ' · ' + cc : ''}</div></div></div>
     <div class="pf-grid2">
-      <label class="pf-row col"><span>名字 First name</span><input id="caFirst" maxlength="40" placeholder="如 Rubina" value="${esc(first || (pre.name && !c.saved ? pre.name : ''))}"></label>
-      <label class="pf-row col"><span>姓氏 Last name</span><input id="caLast" maxlength="40" placeholder="如 Nazir" value="${esc(last)}"></label>
+      <label class="pf-row col"><span>名字 First name</span><input id="caFirst" maxlength="40" placeholder="WhatsApp 昵称或自定义称呼" value="${esc(first)}"></label>
+      <label class="pf-row col"><span>姓氏 Last name</span><input id="caLast" maxlength="40" placeholder="可选" value="${esc(last)}"></label>
     </div>
     <div class="pf-grid2">
       <label class="pf-row col"><span>手机号（WhatsApp 号码）</span><input id="caPhone" value="${esc(c.phone ? fmtPhone(c.phone) : '号码待同步（匿名号）')}" readonly></label>
@@ -1879,11 +1918,11 @@ function openContactAdd(jid, pre = {}) {
       <span id="caVerifyMsg" class="muted sm">${c.phone ? '' : '匿名号无法验证'}</span>
     </div>
     <label class="pf-row col"><span>客户备注（可选）</span><textarea id="caNote" rows="2" maxlength="1500" placeholder="客户需求、来源、注意事项…">${esc(pre.note ?? c.note ?? '')}</textarea></label>
-    <p class="muted sm ca-tip">说明：WhatsApp 协议无法直接修改你手机通讯录里的联系人；这里会把对方保存到本工作台客户库（标记「已加好友」、保存名字/备注/标签，可随时查看资料、备注和跟进）。</p>
+    <p class="muted sm ca-tip">保存后会真正写入你的 WhatsApp 通讯录（同步到手机通讯录）：有昵称时用昵称写入；暂时拿不到昵称时先用手机号写入，之后获取到真实昵称会自动更新。昵称和姓名为空时点保存也会用手机号写入。</p>
     <div class="modal-foot">
       <span id="caMsg" class="muted sm"></span>
       <button class="btn" id="caCancel">取消</button>
-      <button class="btn primary" id="caSave">保存联系人</button>
+      <button class="btn primary" id="caSave">保存并写入 WhatsApp 通讯录</button>
     </div>`;
   showModal('contactAddModal');
   $('#caCancel').onclick = () => hideModal('contactAddModal');
@@ -1899,20 +1938,34 @@ function openContactAdd(jid, pre = {}) {
     } catch (e) { msg.textContent = e.message || '验证失败'; }
   };
   $('#caSave').onclick = async () => {
+    const btn = $('#caSave');
+    if (btn.disabled) return;
     const firstV = ($('#caFirst')?.value || '').trim();
     const lastV = ($('#caLast')?.value || '').trim();
     const country = ($('#caCountry')?.value || '').trim();
     const note = $('#caNote')?.value || '';
+    btn.disabled = true; btn.textContent = '写入中…';
+    $('#caMsg').textContent = '';
     try {
       const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: { first_name: firstV, last_name: lastV, country, note } });
-      state.profileContact = r.contact;
-      if (state.contact && state.contact.jid === jid) { state.contact = r.contact; state.events = r.events || state.events; }
+      const merged = mergeContactUpdate(jid, r.contact, r.events);
+      state.profileContact = merged;
       hideModal('contactAddModal');
-      toast('已添加为客户并保存联系人资料');
+      if (r.waSaved) toast(`已写入 WhatsApp 通讯录：${displayName(merged)}`, 4200);
+      else toast(`已保存到客户库，但写入 WhatsApp 通讯录失败：${r.waError || '请检查 WhatsApp 连接'}`, 5200);
       state.threadSig = ''; state.infoSig = '';
-      renderContacts();
+      renderChatHeader();
+      renderAddContactBar();
+      if (state.infoOpen) renderInfoPanel();
       if (state.currentJid === jid) loadThread(true);
-    } catch (e) { $('#caMsg').textContent = e.message || '保存失败'; }
+      if (state.profileJid === jid) { state.profileContact = merged; renderProfileModal(); }
+      for (const delay of [3500, 8000, 16000]) {
+        setTimeout(() => { if (state.currentJid === jid) loadThread(false); }, delay);
+      }
+    } catch (e) {
+      $('#caMsg').textContent = e.message || '保存失败';
+      btn.disabled = false; btn.textContent = '保存并写入 WhatsApp 通讯录';
+    }
   };
 }
 

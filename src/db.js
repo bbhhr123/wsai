@@ -108,6 +108,7 @@ const NEW_CONTACT_COLS = [
   ['first_name', "TEXT DEFAULT ''"],     // 名字（WhatsApp 联系人表单）
   ['last_name', "TEXT DEFAULT ''"],      // 姓氏
   ['saved', 'INTEGER DEFAULT 0'],        // 是否已「添加为联系人 / 加好友」
+  ['wa_saved', 'INTEGER DEFAULT 0'],     // 是否已真正写入 WhatsApp 通讯录（1=已写入手机通讯录）
   ['auto_translate', 'INTEGER DEFAULT 1'], // 该客户是否自动翻译（1 开 0 关）
   ['stage', "TEXT DEFAULT 'new'"],       // 销售阶段：new / contacted / quoted / sampling / won / lost
   ['deal_value', 'REAL DEFAULT 0'],      // 意向金额（USD）
@@ -425,6 +426,7 @@ export function mergeContactJid(fromJid, toJid) {
           first_name: b.first_name || a.first_name || '',
           last_name: b.last_name || a.last_name || '',
           saved: Math.max(Number(b.saved) || 0, Number(a.saved) || 0),
+          wa_saved: Math.max(Number(b.wa_saved) || 0, Number(a.wa_saved) || 0),
           auto_translate: b.auto_translate === 0 || a.auto_translate === 0 ? 0 : 1,
           stage: (b.stage && b.stage !== 'new') ? b.stage : (a.stage || b.stage || 'new'),
           deal_value: Math.max(Number(b.deal_value) || 0, Number(a.deal_value) || 0),
@@ -487,7 +489,7 @@ export function contactsVersion() {
 /** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
 export function threadVersion(jid) {
   try {
-    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
+    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
