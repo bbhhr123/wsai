@@ -45,7 +45,7 @@ add('JSON 完整性 kb.json / sales_playbook.json / image_index.json', () => {
   pb = readJson('data/kb/sales_playbook.json');
   imgIdx = readJson('data/kb/image_index.json');
   assert(kb.categories?.length === 13 && kb.faq?.length >= 200, 'KB 分类或 FAQ 数量异常');
-  assert(pb.version === '2026-12-20-v5', '销售手册版本不是 v5');
+  assert(pb.version === '2026-12-20-v6', '销售手册版本不是 v6');
 });
 
 // 9-16 知识库 / 销售手册
@@ -95,9 +95,9 @@ add('KB 每个分类都有 sample 且带图', () => {
   }
 });
 
-add('销售手册 v5：23 章节、25 来源、新增模块齐全', () => {
+add('销售手册 v6：24 章节、25 来源、新增模块齐全', () => {
   pb = readJson('data/kb/sales_playbook.json');
-  const sections = ['core','discovery','buyer_types','catalog_policy','quote_policy','oem_custom','objections','negotiation','trade_terms','trust','followup','whatsapp','market_notes','scenarios','compliance','do_not','soho_playbook','pain_points','discovery_spin','negotiation_playbook','buyer_psychology','objection_frameworks','followup_angles'];
+  const sections = ['core','discovery','buyer_types','catalog_policy','quote_policy','oem_custom','objections','negotiation','trade_terms','trust','followup','whatsapp','market_notes','scenarios','compliance','do_not','soho_playbook','pain_points','discovery_spin','negotiation_playbook','buyer_psychology','objection_frameworks','followup_angles','moq_policy'];
   for (const k of sections) assert(pb[k] && Object.keys(pb[k]).length, `缺少章节 ${k}`);
   assert(pb.sources.length >= 25, '来源不足 25');
   for (const k of ['pain_points','discovery_spin','negotiation_playbook','buyer_psychology','objection_frameworks','followup_angles']) {
@@ -160,7 +160,7 @@ add('图片索引完整（>=1400 条，字段齐全）', () => {
 add('销售手册注入：价格/谈判场景含痛点+谈判策略且不超长', async () => {
   const { buildSalesPlaybookContext } = await loadKbModule();
   const c = buildSalesPlaybookContext('too expensive, other supplier cheaper, can you discount?', {}, 'contacted');
-  assert(c.length <= 3800, `上下文过长 ${c.length}`);
+  assert(c.length <= 4200, `上下文过长 ${c.length}`);
   assert(c.includes('痛点雷达') || c.includes('痛点('), '未注入痛点');
   assert(c.includes('谈判策略') || c.includes('谈判：'), '未注入谈判策略');
 });
@@ -168,7 +168,7 @@ add('销售手册注入：价格/谈判场景含痛点+谈判策略且不超长'
 add('销售手册注入：目录/设计场景含红线与 WhatsApp 原则', async () => {
   const { buildSalesPlaybookContext } = await loadKbModule();
   const c = buildSalesPlaybookContext('hello, can I get your catalog and design?', {}, 'new');
-  assert(c.length <= 3800, `上下文过长 ${c.length}`);
+  assert(c.length <= 4200, `上下文过长 ${c.length}`);
   assert(c.includes('WhatsApp'), '未注入 WhatsApp 原则');
   assert(c.includes('先诊断') || c.includes('目录'), '未注入目录政策');
 });

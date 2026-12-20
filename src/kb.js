@@ -27,7 +27,7 @@ export function salesPlaybookStats() {
     'core', 'discovery', 'buyer_types', 'catalog_policy', 'quote_policy', 'oem_custom',
     'objections', 'negotiation', 'trade_terms', 'trust', 'followup', 'whatsapp',
     'market_notes', 'scenarios', 'compliance', 'do_not', 'soho_playbook', 'pain_points', 'discovery_spin',
-    'negotiation_playbook', 'buyer_psychology', 'objection_frameworks', 'followup_angles',
+    'negotiation_playbook', 'buyer_psychology', 'objection_frameworks', 'followup_angles', 'moq_policy',
   ].filter((k) => pb[k] && Object.keys(pb[k]).length).length;
   let bytes = 0; try { bytes = fs.statSync(PLAYBOOK_FILE).size; } catch {}
   return { loaded: !!pb.version, version: pb.version || '', title: pb.title || '', sections, bytes, sources: (pb.sources || []).length };
@@ -87,6 +87,15 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
   for (const line of (pb.core || []).slice(0, 8)) out.push(`- ${line}`);
   for (const line of (pb.do_not || []).slice(0, 4)) out.push(`- 红线：${line}`);
+  // MOQ 硬规则：客户数量/款式组合明显达到或超过起订量时，不再重复强调 MOQ
+  const moqPol = pb.moq_policy || [];
+  if (moqPol.length) {
+    out.push(`- MOQ 硬规则：${moqPol[0]}`);
+    const moqHay = `${hay} ${Number(slots?.qty_num) > 0 ? 'quantity ' + slots.qty_num : ''}`;
+    if (/\bmoq\b|minimum\s*(?:order|quantity|\d)|\d+\s*(?:pcs|pc|pieces|units?|bags?|designs?|styles?)|qty|quantity|起订|数量|多少件|每款|订购/i.test(moqHay)) {
+      for (const line of moqPol.slice(1, 5)) out.push(`- MOQ 规则：${line}`);
+    }
+  }
   // 客户痛点雷达与谈判/心理学：先抓住客户真正关心的风险，再推进
   const pp = pb.pain_points || {};
   pushUnique(out, '- 痛点雷达：', pp.core, 2);
@@ -197,7 +206,7 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   const lines = out.join('\n').split('\n');
   const kept = [];
   let len = 0;
-  const LIMIT = 3800;
+  const LIMIT = 4200;
   for (const line of lines) {
     if (len + line.length + 1 > LIMIT) {
       if (!kept.length) kept.push(line.slice(0, LIMIT));
