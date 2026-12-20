@@ -126,16 +126,84 @@ export function migrateLidContacts() {
 /** 实时通讯录同步（contacts.upsert / contacts.update）：补昵称、补 LID→手机号映射 */
 export function updateContactsFromSync(list = []) {
   if (!Array.isArray(list)) return;
+  let updated = 0;
   for (const c of list) {
     if (!c) continue;
     const pn = pnJid(c.phoneNumber) || pnJid(c.id);
     const lid = lidUserOf(c.lid) || lidUserOf(c.id);
-    if (lid && pn) learnLidPair(lid, pn);
     const name = db.bestName(c.name, c.notify, c.verifiedName, c.username, c.pushName);
-    if (!name) continue;
-    if (pn) db.setNameIfPlaceholder(pn, name);
-    if (lid) db.setNameIfPlaceholder(`${lid}@lid`, name);
+    if (lid && pn) learnLidPair(lid, pn);
+    if (!name || db.isNumericName(name)) continue;
+    if (pn && db.setNameIfPlaceholder(pn, name)) updated++;
+    if (lid && db.setNameIfPlaceholder(`${lid}@lid`, name)) updated++;
+    if (lid && db.setNameIfPlaceholder(`${lid}@hosted.lid`, name)) updated++;
   }
+  if (updated) log(`[contacts] 通讯录同步补全 ${updated} 个客户昵称`);
+}
+
+/** 按需补全单个客户昵称：先查 WhatsApp 用户名（USync），再向手机请求该会话的按需历史同步（带会话显示名） */
+export async function refreshContactName(jid) {
+  const before = db.getContact(jid);
+  if (!before) return { ok: false, error: '联系人不存在' };
+  if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
+  let updated = false;
+  const apply = (name) => {
+    if (!name || db.isNumericName(name)) return;
+    if (db.setNameIfPlaceholder(jid, name)) updated = true;
+    const lid = lidUserOf(jid); const p = lid ? lidLookup(lid) : '';
+    if (p && db.setNameIfPlaceholder(p, name)) updated = true;
+    if (!lid) { const l = pnToLid.get(jid); if (l && db.setNameIfPlaceholder(`${l}@lid`, name)) updated = true; }
+  };
+  if (typeof sockRef.fetchUsernames === 'function') {
+    try {
+      const list = await sockRef.fetchUsernames(jid);
+      for (const item of list || []) apply(String(item?.username || '').replace(/^@+/, '').trim());
+    } catch {}
+  }
+  if (!updated && typeof sockRef.fetchMessageHistory === 'function') {
+    const last = db.getRecentMessages(jid, 1)[0];
+    if (last) {
+      try {
+        await sockRef.fetchMessageHistory(1, { remoteJid: jid, fromMe: last.dir === 'out', id: last.id }, Number(last.wa_ts || last.ts) || Date.now());
+        for (let i = 0; i < 14; i++) {
+          await sleep(500);
+          const nowC = db.getContact(jid);
+          if (nowC && !db.isNumericName(nowC.name) && nowC.name !== before.name) { updated = true; break; }
+        }
+      } catch (e) { console.warn('[name] 按需历史同步失败:', String(e.message || e).slice(0, 100)); }
+    }
+  }
+  const after = db.getContact(jid);
+  return { ok: true, updated: updated || (after.name !== before.name), name: after.name, numeric: db.isNumericName(after.name) };
+}
+
+/** 用协议层 USync 批量补全占位名客户（没有昵称/名字是号码）：拿对方 WhatsApp 用户名，低频率、每批最多 25 个 */
+let enrichingNames = false;
+export async function enrichPlaceholderNames(sock) {
+  if (enrichingNames || !sock || typeof sock.fetchUsernames !== 'function' || !waReady()) return 0;
+  const rows = db.placeholderNameContacts(25);
+  if (!rows.length) return 0;
+  enrichingNames = true;
+  let updated = 0;
+  try {
+    for (let i = 0; i < rows.length; i += 10) {
+      const chunk = rows.slice(i, i + 10);
+      try {
+        const list = await sock.fetchUsernames(...chunk.map((r) => r.jid));
+        for (const item of list || []) {
+          const uname = String(item?.username || '').trim().replace(/^@+/, '');
+          if (!uname || !item?.id) continue;
+          const jid = String(item.id);
+          if (db.setNameIfPlaceholder(jid, uname)) updated++;
+          const lid = lidUserOf(jid);
+          if (lid) { const p = lidLookup(lid); if (p && db.setNameIfPlaceholder(p, uname)) updated++; }
+        }
+      } catch (e) { console.warn('[name] USync 用户名补全失败:', String(e.message || e).slice(0, 100)); }
+      await sleep(600); // 温和限速，避免触发 WhatsApp 风控
+    }
+  } finally { enrichingNames = false; }
+  if (updated) log(`[name] 协议层补全 ${updated} 个客户昵称/用户名`);
+  return updated;
 }
 
 /** 从消息 key 解析客户手机号 JID：优先手机号，其次 @lid 映射，再其次保留 @lid 地址（不丢消息） */
@@ -512,6 +580,27 @@ export async function importHistory(ev = {}) {
     const j = resolveDirectoryJid(ch.id, ch.lidJid || ch.accountLid, ch.pnJid);
     putAll(j, db.bestName(ch.name, ch.displayName, ch.username));
   }
+  // 历史同步里单独一批 PUSH_NAME 联系人（只有 id + notify）以前只写进临时 nameMap 就丢了：
+  // 这里立即回填到数据库已有联系人（只替换空/号码占位名，不覆盖真实昵称/人工修改）
+  for (const [l, p] of lidMap) { if (p && !pnToLid.has(p)) pnToLid.set(p, l); }
+  const applyNameMap = () => {
+    let n = 0;
+    for (const [j, name] of nameMap) {
+      if (!j || !name || db.isNumericName(name)) continue;
+      if (db.setNameIfPlaceholder(j, name)) n++;
+      const lid = lidUserOf(j);
+      if (lid) {
+        const p = lidLookup(lid);
+        if (p && db.setNameIfPlaceholder(p, name)) n++;
+      } else {
+        const l = pnToLid.get(j);
+        if (l && db.setNameIfPlaceholder(`${l}@lid`, name)) n++;
+      }
+    }
+    return n;
+  };
+  const nameBackfilled = applyNameMap();
+  if (nameBackfilled) log(`[history] 通讯录/推送名回填 ${nameBackfilled} 个客户昵称`);
 
   let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0;
   const lastByJid = new Map();
@@ -552,6 +641,8 @@ export async function importHistory(ev = {}) {
     for (const jid of lastByJid.keys()) recalc.run(jid, jid);
   });
   migrateLidContacts();
+  const backfilled2 = applyNameMap();
+  if (backfilled2) log(`[history] 合并后再次回填 ${backfilled2} 个客户昵称`);
   for (const jid of historyNewContacts) log(`[history] 导入历史客户 ${jid} (${nameMap.get(jid) || '-'})`);
   if (added) {
     console.log(new Date().toISOString(), `[history] 本批导入 ${added} 条消息，累计 ${historyImported} 条，涉及 ${lastByJid.size} 个会话（跳过: 无JID ${skippedNoJid} / 超期 ${skippedOld} / 空内容 ${skippedEmpty}）`);
@@ -574,6 +665,13 @@ const trActive = new Set();    // 正在翻译的 jid
 const trFailedAt = new Map();  // 消息 id -> 失败时间（冷却）
 const trCalls = [];            // 最近 60 秒的模型调用时间戳（滑窗限速）
 let trTimer = null;
+// 人工点「立即翻译」单独限速（60 次/分钟），不被后台历史翻译额度挤占，点一下就能翻
+const manualCalls = [];
+function manualCanCall(perMinute = 60) {
+  const cut = Date.now() - 60000;
+  while (manualCalls.length && manualCalls[0] < cut) manualCalls.shift();
+  return manualCalls.length < perMinute;
+}
 
 function trPrune() {
   const cut = Date.now() - 60000;
@@ -681,15 +779,22 @@ export async function humanSend(jid, text, opts = {}) {
   const lang = (c.lang || 'en').toLowerCase();
   let out = t;
   try {
-    const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 9000);
+    const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 12000);
     const r = await Promise.race([
       translateToLang(t, lang, { priority: true }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
     ]);
     if (r) out = r;
   } catch (e) {
-    console.warn('[send] 翻译失败/超时，原样发送:', e.message);
+    console.warn('[send] 翻译失败/超时:', e.message);
+    // 中文消息翻译失败时绝不把中文原样发给外国客户；直接报错让用户重试，宁可慢一点也不丢专业度
+    if (/[\u4e00-\u9fff]/.test(t) && lang !== 'zh') {
+      throw new Error(`翻译服务暂时不可用，消息未发送（${String(e.message || '请稍后重试').slice(0, 60)}）`);
+    }
     out = t;
+  }
+  if (out === t && /[\u4e00-\u9fff]/.test(t) && lang !== 'zh') {
+    throw new Error('翻译服务暂时不可用，消息未发送，请稍后重试');
   }
   const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
   const sentId = await sendNow(jid, out, { quoted }); // 不再等待模拟打字延迟
@@ -742,16 +847,21 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   // 说明文字与真人发消息一致：中文自动翻成客户语言（优先队列 + 超时兜底），避免把中文说明直接发给客户
   let outCap = cap;
   let capTranslated = false;
-  if (cap && /[\u4e00-\u9fff]/.test(cap)) {
+  const targetLang = (c.lang || 'en').toLowerCase();
+  if (cap && /[\u4e00-\u9fff]/.test(cap) && targetLang !== 'zh') {
     try {
-      const lang = (c.lang || 'en').toLowerCase();
-      const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 9000);
+      const timeoutMs = Number(process.env.SEND_TR_TIMEOUT_MS || 12000);
       const tr = await Promise.race([
-        translateToLang(cap, lang, { priority: true }),
+        translateToLang(cap, targetLang, { priority: true }),
         new Promise((_, rej) => setTimeout(() => rej(new Error('翻译超时')), timeoutMs)),
       ]);
-      if (tr && tr !== cap) { outCap = tr; capTranslated = true; }
-    } catch (e) { console.warn('[send-media] 说明翻译失败/超时，原样发送:', e.message); }
+      if (tr && tr !== cap && !/[\u4e00-\u9fff]/.test(tr)) { outCap = tr; capTranslated = true; }
+      else throw new Error('翻译结果异常');
+    } catch (e) {
+      console.warn('[send-media] 说明翻译失败:', e.message);
+      try { fs.unlinkSync(filePath); } catch {}
+      throw new Error(`说明文字翻译失败，未发送（${String(e.message || '请稍后重试').slice(0, 60)}）`);
+    }
   }
   const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap }
     : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap }
@@ -856,19 +966,26 @@ export async function translateMessageById(id) {
   if (m.translated) return { translated: m.translated, cached: true };
   const text = String(m.text || '').trim();
   if (!text || text.length < 2 || text.startsWith('[')) throw new Error('该消息无需翻译');
-  if (!trCanCall()) throw new Error('翻译请求太频繁，请稍后再试');
-  trCalls.push(Date.now());
+  if (!manualCanCall(60)) throw new Error('翻译请求太频繁，请稍后再试');
+  manualCalls.push(Date.now());
   const t = text.length > TR.maxTextLen ? text.slice(0, TR.maxTextLen) : text;
   let zh = '';
-  if (m.dir === 'in') {
-    const r = await translateInbound(t, { priority: true });
-    zh = r.zh || '';
-    if (r.lang && r.lang !== 'zh') {
-      const c = db.getContact(m.jid);
-      if (c && (c.bot_turns || 0) === 0 && c.lang !== r.lang) db.updateContact(m.jid, { lang: r.lang });
+  try {
+    if (m.dir === 'in') {
+      const r = await translateInbound(t, { priority: true });
+      zh = r.zh || '';
+      if (r.lang && r.lang !== 'zh') {
+        const c = db.getContact(m.jid);
+        if (c && (c.bot_turns || 0) === 0 && c.lang !== r.lang) db.updateContact(m.jid, { lang: r.lang });
+      }
+    } else {
+      zh = await translateToZh(t, { priority: true });
     }
-  } else {
-    zh = await translateToZh(t, { priority: true });
+  } catch (e) {
+    console.warn('[translate] 单条翻译失败:', e.message);
+    const msg = String(e.message || '');
+    if (/认证|API Key|未配置/i.test(msg)) throw new Error(msg);
+    throw new Error('翻译失败，请稍后重试');
   }
   zh = String(zh || '').trim();
   if (!zh) throw new Error('翻译失败，请稍后重试');

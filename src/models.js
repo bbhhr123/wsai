@@ -84,6 +84,50 @@ export function getKeys() {
   return parseJsonSetting('llm_keys', {});
 }
 
+/** 校验 API Key 是否明显是误填（例如把后台登录密码贴进了 Key 输入框） */
+export function isSaneKey(id, raw) {
+  const k = String(raw || '').trim();
+  if (!k || /\s/.test(k)) return false;
+  if (k === String(config.adminPassword || '')) return false;
+  if (k.length < 12) return false;
+  if (id === 'zhipu' && k.length < 20) return false; // 智谱 Key 实际为 30~60 位
+  return true;
+}
+
+function envKeyOf(p) {
+  if (!p) return '';
+  if (p.id === 'zhipu') return String(process.env.LLM_API_KEY || config.llm.apiKey || '').trim();
+  return String(process.env[p.envKey] || '').trim();
+}
+
+/** 某供应商可用的全部候选 Key（去重；DB 中误填/异常 Key 会被忽略并回退 .env） */
+export function keyCandidates(p) {
+  if (!p) return [];
+  const out = [];
+  const add = (k) => { const s = String(k || '').trim(); if (s && isSaneKey(p.id, s) && !out.includes(s)) out.push(s); };
+  const dbKey = getKeys()[p.id];
+  if (dbKey && isSaneKey(p.id, dbKey)) add(dbKey);
+  add(envKeyOf(p));
+  return out;
+}
+
+/** 启动自愈：清掉 DB 里明显错误的自定义 Key（等于管理员密码/过短），让系统回退到 .env 的合法 Key */
+export function sanitizeStoredKeys() {
+  const keys = getKeys();
+  let changed = false;
+  for (const [pid, val] of Object.entries(keys)) {
+    if (typeof val !== 'string') { delete keys[pid]; changed = true; continue; }
+    if (!isSaneKey(pid, val)) {
+      console.warn(`[models] 已忽略异常的自定义 Key（${pid}，长度 ${String(val).length}），回退到服务器 .env 配置`);
+      delete keys[pid]; changed = true;
+    }
+  }
+  if (changed) {
+    try { db.setSetting('llm_keys', JSON.stringify(keys)); } catch {}
+  }
+  return changed;
+}
+
 export function getCustom() {
   const c = parseJsonSetting('llm_custom', {});
   return {
@@ -98,11 +142,7 @@ export function getProvider(id) {
 
 export function providerKey(p) {
   if (!p) return '';
-  const keys = getKeys();
-  const k = String(keys[p.id] || '').trim();
-  if (k) return k;
-  if (p.id === 'zhipu') return String(process.env.LLM_API_KEY || config.llm.apiKey || '').trim();
-  return String(process.env[p.envKey] || '').trim();
+  return keyCandidates(p)[0] || '';
 }
 
 export function providerBase(p) {
@@ -126,16 +166,21 @@ function mask(k) {
 
 /** 给前端用的目录（绝不含明文 Key） */
 export function catalog() {
+  const keys = getKeys();
   return PROVIDERS.map((p) => {
     const key = providerKey(p);
     const custom = p.id === 'custom' ? getCustom() : null;
+    const dbRaw = keys[p.id];
+    const dbInvalid = !!dbRaw && !isSaneKey(p.id, dbRaw);
+    const envManaged = !dbRaw || dbInvalid;
     return {
       id: p.id,
       name: p.name,
       baseUrl: providerBase(p),
       hasKey: !!key,
       keyHint: mask(key),
-      envManaged: p.id === 'zhipu' ? !getKeys().zhipu && !!key : !getKeys()[p.id] && !!key,
+      envManaged: envManaged && !!key,
+      keyWarning: dbInvalid ? '已忽略自定义 Key（格式异常或误填了后台密码），当前使用服务器 .env 中的 Key' : '',
       keyUrl: p.keyUrl || '',
       models: providerModels(p),
       custom: custom ? { baseUrl: custom.baseUrl, models: custom.models.join(', ') } : undefined,
@@ -166,16 +211,16 @@ export function resolveSpec(spec) {
   const p = getProvider(pid);
   if (!p || !model) return null;
   const baseUrl = providerBase(p);
-  const apiKey = providerKey(p);
-  if (!baseUrl || !apiKey) return null;
-  return { spec: `${pid}|${model}`, providerId: pid, providerName: p.name, model, baseUrl, apiKey };
+  const keys = keyCandidates(p);
+  if (!baseUrl || !keys.length) return null;
+  return { spec: `${pid}|${model}`, providerId: pid, providerName: p.name, model, baseUrl, apiKey: keys[0], apiKeys: keys };
 }
 
 /** 主模型失败时的兜底：智谱备用模型（Key/地址与智谱供应商一致，后台填的 Key 也能兜底） */
 export function fallbackSpec() {
   const fb = config.llm.fallbackModel;
   const p = getProvider('zhipu');
-  const key = providerKey(p);
-  if (!fb || !key) return null;
-  return { spec: `zhipu|${fb}`, providerId: 'zhipu', providerName: p.name, model: fb, baseUrl: p.baseUrl || config.llm.baseUrl, apiKey: key };
+  const keys = keyCandidates(p);
+  if (!fb || !keys.length) return null;
+  return { spec: `zhipu|${fb}`, providerId: 'zhipu', providerName: p.name, model: fb, baseUrl: config.llm.baseUrl || p.baseUrl, apiKey: keys[0], apiKeys: keys };
 }

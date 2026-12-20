@@ -423,6 +423,21 @@ export async function aiRespond(jid, sendWithPacing) {
   return { grade, score, action, status, replies: sentList.map((s) => s.text), reply: sentList[0]?.text || '' };
 }
 
+const fuFailCount = new Map(); // jid -> 连续失败次数（LLM 认证/超时/坏 JSON），失败后退避，避免每分钟空转烧资源
+let lastLlmFailAt = 0;
+function followupBackoff(jid, reason) {
+  if (reason === 'llm' || reason === 'auth') lastLlmFailAt = Date.now();
+  const n = (fuFailCount.get(jid) || 0) + 1;
+  fuFailCount.set(jid, n);
+  if (fuFailCount.size > 500) fuFailCount.clear();
+  const delayMin = Math.min(120, 10 * Math.pow(2, Math.min(4, n - 1))); // 10 / 20 / 40 / 80 / 120 分钟
+  try {
+    const c = db.getContact(jid);
+    if (c && c.status === 'ai') db.updateContact(jid, { ai_next_followup_at: Date.now() + delayMin * 60000 });
+  } catch {}
+  return delayMin;
+}
+
 /** AI 主动跟进：客户沉默后，由 AI 根据上下文决定发什么、发几条、下次什么时候再跟进 */
 export async function aiFollowup(jid, sendWithPacing) {
   const settings = db.allSettings();
@@ -438,8 +453,13 @@ export async function aiFollowup(jid, sendWithPacing) {
   if (!last || last.dir !== 'out') return { skipped: 'awaiting_reply' };
   const history = db.getRecentMessages(jid, 24);
   let parsed = null;
-  try { parsed = await requestAiTurn(contact, history, settings, 'followup'); } catch (e) { console.warn('[ai-fu] LLM 失败:', e.message); return { error: 'llm' }; }
-  if (!parsed) return { skipped: 'bad_json' };
+  try { parsed = await requestAiTurn(contact, history, settings, 'followup'); }
+  catch (e) {
+    const delayMin = followupBackoff(jid, /认证|API Key/i.test(String(e.message || '')) ? 'auth' : 'llm');
+    console.warn(`[ai-fu] LLM 失败（${delayMin} 分钟后重试该客户）:`, e.message);
+    return { error: 'llm' };
+  }
+  if (!parsed) { followupBackoff(jid, 'bad_json'); return { skipped: 'bad_json' }; }
   // LLM 期间客户可能刚回信
   const check = db.getRecentMessages(jid, 1);
   const cNow = db.getContact(jid);
@@ -447,7 +467,7 @@ export async function aiFollowup(jid, sendWithPacing) {
 
   const lang = String(parsed.lang || contact.lang || 'en').toLowerCase().slice(0, 5) || 'en';
   let replies = normReplies(parsed).slice(0, 2);
-  if (!replies.length) return { skipped: 'empty' };
+  if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
   for (const r of replies) {
     const rl = redlineCheck(r.t);
     if (!rl.ok) { r.t = pickT('price_safe', lang); r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？'; }
@@ -462,7 +482,11 @@ export async function aiFollowup(jid, sendWithPacing) {
       db.addMessage({ id: sentId || `ai-${ts}-${Math.random().toString(36).slice(2, 8)}`, jid, dir: 'out', sender: 'ai', type: 'text', text: r.t, translated: r.zh || '', ts, wa_ts: ts, meta: JSON.stringify({ grade: cNow.grade || '', score: cNow.score || 0, action: 'followup', followup: 1 }) });
       sent.push(sentId);
     }
-  } catch (e) { console.warn('[ai-fu] 发送失败:', e.message); if (!sent.length) return { error: 'send' }; }
+  } catch (e) {
+    console.warn('[ai-fu] 发送失败:', e.message);
+    if (!sent.length) { followupBackoff(jid, 'send'); return { error: 'send' }; }
+  }
+  fuFailCount.delete(jid);
   const now = Date.now();
   const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
   const patch = applyAiProfile(jid, cNow, parsed, lead);
@@ -492,6 +516,8 @@ export async function runAiFollowups(sendWithPacing) {
     const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
     const minIdle = Math.max(10, Number(settings.ai_followup_after_min) || 45) * 60000;
     const now = Date.now();
+    // LLM 刚批量失败时先冷却 2 分钟，避免每 60 秒继续打模型接口
+    if (lastLlmFailAt && now - lastLlmFailAt < 2 * 60000) return { done: 0, cooldown: true };
     const rows = db.listAiFollowupCandidates(now, 30);
     let done = 0;
     for (const r of rows) {
@@ -508,6 +534,7 @@ export async function runAiFollowups(sendWithPacing) {
       if (!due && (c.ai_followups || 0) > 0) continue; // 已跟进完且未安排下一次
       const res = await aiFollowup(c.jid, sendWithPacing);
       if (res && (res.ok || res.error)) done++;
+      if (res?.error === 'llm') break; // LLM 异常立即停本轮，等全局冷却
       if (done >= 5) break; // 每轮最多 5 个，避免瞬时资源占用
     }
     return { done };
@@ -543,11 +570,15 @@ ${conv || '（暂无）'}
 示例：确认需求|您好，请问您需要哪种款式、数量和定制要求？我马上为您准备正式报价单。|Hello, could you tell me the style, quantity and customization you need? I will prepare a formal quotation for you.
 不要编号、不要 JSON、不要 markdown、不要解释，不要照抄说明文字。`;
 
+  const cnCount = (s) => (String(s || '').match(/[\u4e00-\u9fff]/g) || []).length;
   const cleanSug = (label, zh, target) => {
     zh = String(zh || '').trim().slice(0, 300);
     target = String(target || '').trim().slice(0, 600);
     label = String(label || '').trim().replace(/^[\d.、)\s]+/, '').slice(0, 12) || '建议';
-    if (!zh) return null;
+    if (cnCount(zh) < 8) return null; // 第二列必须是完整中文建议，过滤模型把英文/标签/表头写串列的情况
+    if (/^(策略标签|中文回复建议|回复建议|中文建议|建议|标签|中文|译文)$/.test(zh)) return null;
+    if (target && cnCount(target) >= 4) target = ''; // 译文列不能还是中文
+    if (label === '建议' && cnCount(label) < 2) label = '建议';
     // 红线过滤：智能替换金额/价格表述，而不是整条丢弃（避免问价场景全部被过滤导致无建议）
     if (PRICE_RE.test(zh)) zh = zh.replace(PRICE_RE, '具体报价').replace(DEPOSIT_RE, '全款');
     if (PRICE_RE.test(target)) target = target.replace(PRICE_RE, 'a formal quote').replace(DEPOSIT_RE, 'full payment');
@@ -561,18 +592,34 @@ ${conv || '（暂无）'}
     // 主格式：每行「标签|中文|译文」
     if (!/^\s*\{/.test(text)) {
       for (const line of text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
-        const parts = line.replace(/^\s*(?:\d+\s*[.、)]|[-*•])\s*/, '').split(/[|｜]/).map((s) => s.trim());
+        const parts = line.replace(/^\s*(?:\d+\s*[.、)]|[-*•])\s*/, '').split(/[|｜]/).map((s) => s.trim()).filter(Boolean);
         if (parts.length < 2) continue;
-        const item = cleanSug(parts[0], parts[1], parts[2] || '');
-        // 校验：第二列必须像中文建议（含中文且长度足够），否则尝试纠正模型把列顺序写乱的情况
-        if (item && item.zh.replace(/[^\u4e00-\u9fff]/g, '').length < 6 && parts.length >= 3 && parts[2].replace(/[^\u4e00-\u9fff]/g, '').length >= 6) {
-          // 模型输出成了 标签|短词|中文|译文 或类似：重新从后续列中取中文建议
-          const zhIdx = parts.findIndex((p, idx) => idx >= 2 && p.replace(/[^\u4e00-\u9fff]/g, '').length >= 6);
-          if (zhIdx > 0) {
-            const fixed = cleanSug(parts[0], parts[zhIdx], parts[zhIdx + 1] || parts[1] || '');
-            if (fixed) out.push(fixed);
-          }
-        } else if (item) out.push(item);
+        // 模型偶尔把「标签/中文/译文」列顺序写乱：取整行里最长且含足够中文的片段作为建议正文，短中文片段作标签，最长英文片段作译文
+        let zhIdx = -1, bestCn = 0;
+        for (let idx = 0; idx < parts.length; idx++) {
+          const c = cnCount(parts[idx]);
+          if (idx >= 1 && c > bestCn) { bestCn = c; zhIdx = idx; }
+        }
+        if (zhIdx < 0 || bestCn < 8) continue;
+        const zhPart = parts[zhIdx];
+        if (/^(策略标签|中文回复建议|回复建议|中文建议|建议|标签|中文|译文)$/.test(zhPart)) continue;
+        let label = '';
+        for (let idx = 0; idx < parts.length; idx++) {
+          if (idx === zhIdx) continue;
+          const c = cnCount(parts[idx]);
+          if (c >= 2 && c < bestCn && parts[idx].length <= 12) { label = parts[idx]; break; }
+        }
+        if (!label) {
+          const p0 = parts[0];
+          if (p0 && cnCount(p0) < 2 && p0.length <= 12 && !/^(策略|标签|建议\d*)$/i.test(p0)) label = p0;
+        }
+        let targetPart = '';
+        for (const p of parts) {
+          if (p === zhPart || p === label) continue;
+          if (cnCount(p) < 4 && p.length >= 8 && p.length > targetPart.length) targetPart = p;
+        }
+        const item = cleanSug(label || '建议', zhPart, targetPart);
+        if (item) out.push(item);
         if (out.length >= 3) break;
       }
     }

@@ -10,7 +10,7 @@ import makeWASocket, {
 } from 'baileys';
 import pino from 'pino';
 import { config, ensureDirs } from './config.js';
-import { handleMessages, importHistory, bindSocket, updateContactsFromSync, learnLidMapping, resolveLidContacts } from './pipeline.js';
+import { handleMessages, importHistory, bindSocket, updateContactsFromSync, learnLidMapping, resolveLidContacts, enrichPlaceholderNames } from './pipeline.js';
 
 const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 
@@ -119,6 +119,8 @@ export async function startWa() {
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
         // 连接后读取协议层保存的 LID→手机号映射，把匿名客户归并到真实号码（不阻塞连接）
         setTimeout(() => { if (alive()) resolveLidContacts(newSock).catch(() => {}); }, 2500);
+        // 低频率用 USync 给「名字还是数字」的客户补 WhatsApp 用户名/昵称（每批最多 25 个，温和限速）
+        setTimeout(() => { if (alive()) enrichPlaceholderNames(newSock).catch(() => {}); }, 12000);
       }
       if (connection === 'close') {
         const err = lastDisconnect?.error;

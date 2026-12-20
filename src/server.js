@@ -11,12 +11,12 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import * as db from './db.js';
 import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber } from './wa.js';
-import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts } from './pipeline.js';
+import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache } from './llm.js';
 import { loadKb } from './kb.js';
 import { fixFakeLidContacts } from './db.js';
-import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
+import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey } from './models.js';
 import { chatDirect } from './llm.js';
 import { getFx } from './fx.js';
 import { renderDocHtml } from './docprint.js';
@@ -176,11 +176,21 @@ app.get('/api/notify', (c) => {
 });
 
 // ---------- 联系人 ----------
+const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 20);
+
 app.get('/api/contacts', (c) => {
   const filter = c.req.query('filter') || 'all';
   const q = c.req.query('q') || '';
   const limit = Number(c.req.query('limit') || 500);
-  return c.json({ contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats() });
+  const etag = `"${sha1(`${filter}|${q}|${limit}|${db.contactsVersion()}`)}"`;
+  if (c.req.header('if-none-match') === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
+  }
+  const payload = { contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats(), etag };
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'private, no-cache' },
+  });
 });
 
 // ---------- 客户 CSV 导出（Excel 可直接打开，带 BOM） ----------
@@ -213,13 +223,22 @@ app.get('/api/contacts/:jid', (c) => {
   const contact = db.getContact(jid);
   if (!contact) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
+  const etag = `"${sha1(db.threadVersion(jid))}"`;
+  if (c.req.header('if-none-match') === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
+  }
   // 翻译策略：历史对话默认不自动翻译，气泡里点「立即翻译」按条翻译；新来的实时消息由 pipeline 自动翻译（受客户级自动翻译开关控制）
-  return c.json({
+  const payload = {
     contact,
     messages: db.getMessages(jid, 300),
     events: db.listEvents(jid, 80),
     starred: db.listStarred(jid),
     pinned: db.listPinned(jid),
+    etag,
+  };
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'private, no-cache' },
   });
 });
 
@@ -474,6 +493,14 @@ app.post('/api/messages/:id/forward', async (c) => {
     return c.json({ ok: true, ...r });
   } catch (e) { return c.json({ error: e.message }, 400); }
 });
+app.post('/api/contacts/:jid/refresh-name', async (c) => {
+  const jid = c.req.param('jid');
+  try {
+    const r = await refreshContactName(jid);
+    return c.json(r, r.ok ? 200 : 400);
+  } catch (e) { return c.json({ ok: false, error: e.message || '补全昵称失败' }, 500); }
+});
+
 app.post('/api/contacts/:jid/suggest', async (c) => {
   const jid = c.req.param('jid');
   if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
@@ -519,11 +546,22 @@ app.get('/api/settings', (c) => c.json({ settings: publicSettings() }));
 app.post('/api/settings', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  // 先校验 Key，再保存任何设置；防止把后台登录密码/过短文本误存成 API Key（浏览器自动填充常见坑）
+  if (body.llm_keys && typeof body.llm_keys === 'object') {
+    for (const [pid, val] of Object.entries(body.llm_keys)) {
+      if (typeof val !== 'string') continue;
+      const v = val.trim();
+      if (!v || v === '__clear__') continue;
+      if (!isSaneKey(pid, v)) {
+        return c.json({ error: 'API Key 格式不正确（疑似误填了后台登录密码或内容过短），设置未保存' }, 400);
+      }
+    }
+  }
   const allow = ['ai_global', 'moq', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate'];
   for (const k of allow) {
     if (body[k] !== undefined) db.setSetting(k, typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]));
   }
-  // 各供应商 Key：留空=不改；"__clear__"=清除；否则覆盖
+  // 各供应商 Key：留空=不改；"__clear__"=清除；否则覆盖（已校验）
   if (body.llm_keys && typeof body.llm_keys === 'object') {
     const cur = getKeys();
     for (const [pid, val] of Object.entries(body.llm_keys)) {
@@ -666,6 +704,7 @@ app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
 startWa();
+try { sanitizeStoredKeys(); } catch (e) { console.warn('[models] 自愈清理失败:', e.message); }
 try { const n = fixFakeLidContacts(); if (n) console.log(new Date().toISOString(), `[lid] 清理 ${n} 条被误当成手机号的匿名号记录`); } catch {}
 try { migrateLidContacts(); } catch (e) { console.warn('[lid] 启动迁移失败:', e.message); }
 try { const n = db.backfillGeo(); if (n) console.log(new Date().toISOString(), `[geo] 为 ${n} 个老联系人补齐国家/时区`); } catch {}

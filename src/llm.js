@@ -59,11 +59,12 @@ function cacheSet(k, v) {
 
 async function callOnce(ep, messages, opts = {}) {
   const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled', priority = false } = opts;
+  const timeoutMs = Math.max(3000, Number(opts.timeoutMs) || config.llm.timeoutMs || 45000);
   await acquireSlot(30000, priority);
   try {
     for (let attempt = 0; ; attempt++) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), config.llm.timeoutMs);
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
         const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
         if (jsonMode) body.response_format = { type: 'json_object' };
@@ -85,6 +86,7 @@ async function callOnce(ep, messages, opts = {}) {
           const msg = data?.error?.message || `HTTP ${resp.status}`;
           const err = new Error(msg);
           err.status = resp.status;
+          err.auth = resp.status === 401 || resp.status === 403 || /令牌|token.*(expired|invalid)|invalid.*(api.?key|token)|unauthori[sz]ed|authentication/i.test(String(msg));
           throw err;
         }
         const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
@@ -113,29 +115,89 @@ export async function chatDirect(ep, messages, opts = {}) {
   return callOnce(ep, messages, opts);
 }
 
-/** 调模型：purpose='chat'（初筛对话，默认）或 'translate'（翻译）；主模型失败自动切智谱备用模型 */
+// 认证失败 Key 冷却表（10 分钟）：避免每次翻译/建议都拿坏 Key 先撞一次墙，拖慢全流程
+const badKeyUntil = new Map();
+const KEY_COOLDOWN_MS = 10 * 60 * 1000;
+function keyTag(ep) {
+  const k = String(ep.apiKey || '');
+  return `${ep.providerId}|${ep.model}|${k.slice(-6)}:${k.length}`;
+}
+function keyCooling(ep) {
+  const u = badKeyUntil.get(keyTag(ep)) || 0;
+  return u > Date.now();
+}
+function markBadKey(ep) {
+  const k = String(ep.apiKey || '');
+  if (k.length > 8) badKeyUntil.set(keyTag(ep), Date.now() + KEY_COOLDOWN_MS);
+  if (badKeyUntil.size > 200) badKeyUntil.clear();
+}
+
+/** 把解析好的端点展开成「模型 × 候选 Key」调用序列，自动跳过冷却中的坏 Key */
+function buildAttempts(primary, fb) {
+  const eps = [primary];
+  if (fb && fb.spec !== primary.spec) eps.push(fb);
+  const out = [];
+  for (const ep of eps) {
+    const keys = Array.isArray(ep.apiKeys) && ep.apiKeys.length ? ep.apiKeys : [ep.apiKey];
+    for (const k of keys) {
+      if (!k) continue;
+      const e = { ...ep, apiKey: k };
+      if (!keyCooling(e)) out.push(e);
+    }
+  }
+  return out;
+}
+
+/** 调模型：purpose='chat'（初筛对话，默认）或 'translate'（翻译）；主模型失败自动切备用模型/备用 Key */
 export async function chat(messages, opts = {}) {
   const { purpose = 'chat', ...rest } = opts;
   const spec = settingSpec(purpose);
   const primary = resolveSpec(spec);
-  if (!primary) throw new Error(`模型未配置或缺少 API Key：${spec || '(空)'}`);
-
-  try {
-    return await callOnce(primary, messages, rest);
-  } catch (e1) {
-    // 某些模型不支持 response_format=json_object：先按同模型去掉 json 模式再试一次
-    if (rest.jsonMode && /response_format|json_object|json mode|不支持/i.test(String(e1.message))) {
-      try {
-        return await callOnce(primary, messages, { ...rest, jsonMode: false });
-      } catch (e1b) {
-        console.warn(`[llm] ${primary.spec} 去掉 json 模式重试仍失败(${e1b.message})`);
+  if (!primary) {
+    const err = new Error(`模型未配置或缺少 API Key：${spec || '(空)'}`);
+    err.fatal = true;
+    throw err;
+  }
+  const fb = fallbackSpec();
+  const attempts = buildAttempts(primary, fb);
+  if (!attempts.length) {
+    const err = new Error('模型服务认证失败，请检查设置中的 API Key');
+    err.fatal = true;
+    throw err;
+  }
+  const isTranslate = purpose === 'translate';
+  const callOpts = isTranslate ? { timeoutMs: 16000, ...rest } : rest;
+  let lastErr = null;
+  let authFailed = false;
+  for (let i = 0; i < attempts.length; i++) {
+    const ep = attempts[i];
+    try {
+      return await callOnce(ep, messages, callOpts);
+    } catch (e) {
+      lastErr = e;
+      // 某些模型不支持 response_format=json_object：先按同模型去掉 json 模式再试一次
+      if (rest.jsonMode && /response_format|json_object|json mode|不支持/i.test(String(e.message || ''))) {
+        try {
+          return await callOnce(ep, messages, { ...callOpts, jsonMode: false });
+        } catch (e1b) { lastErr = e1b; }
+      }
+      if (lastErr?.auth) {
+        authFailed = true;
+        markBadKey(ep);
+        console.warn(`[llm] ${ep.spec} Key 尾号 ${String(ep.apiKey).slice(-4)} 认证失败，自动切换下一个 Key/模型`);
+        continue;
+      }
+      if (i + 1 < attempts.length) {
+        console.warn(`[llm] ${ep.spec} 失败(${String(lastErr?.message || '').slice(0, 80)})，自动切换备用`);
       }
     }
-    const fb = fallbackSpec();
-    if (!fb || fb.spec === primary.spec) throw e1;
-    console.warn(`[llm] 主模型 ${primary.spec} 失败(${e1.message})，切备用 ${fb.spec}`);
-    return await callOnce(fb, messages, rest);
   }
+  const finalErr = new Error(authFailed
+    ? '模型服务认证失败，请检查设置中的 API Key'
+    : (isTranslate ? '翻译服务暂时不可用，请稍后重试' : String(lastErr?.message || '模型服务暂时不可用，请稍后重试')));
+  finalErr.fatal = true;
+  finalErr.cause = lastErr;
+  throw finalErr;
 }
 
 /** 从模型文本里抠出第一个 JSON 对象 */
@@ -192,6 +254,8 @@ export async function translateInbound(text, opts = {}) {
     if (j && j.zh) res = { zh: String(j.zh).trim(), lang: String(j.lang || '').toLowerCase().slice(0, 5) };
     else res = { zh: out.trim(), lang: '' };
   } catch (e) {
+    // 认证/未配置类错误切普通翻译也一样会失败，直接抛出真实原因，避免双倍等待
+    if (e?.fatal || e?.auth) throw e;
     const zh = await translateToZh(t, opts).catch(() => '');
     res = { zh, lang: '' };
   }

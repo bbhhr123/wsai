@@ -305,11 +305,12 @@ export function touchContact(jid, pushName, sourceAd) {
   const geo = geoFieldsFromPhone(phone);
   const pn = bestName(pushName);
   const isPn = !!pn && !isNumericName(pn);
+  const realName = isPn ? pn : '';
   if (!exists) {
     db.prepare(
       `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
        VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
-    ).run(jid, nextContactCode(), phone, pn || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0);
+    ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0);
     return { contact: getContact(jid), isNew: true };
   }
   // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）
@@ -321,7 +322,7 @@ export function touchContact(jid, pushName, sourceAd) {
   }
   // 昵称：只在「还没有名字 / 名字是号码式默认值」时用真实 WhatsApp 昵称补上，绝不覆盖人工改过的昵称
   if (isPn && isNumericName(exists.name)) {
-    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pn, jid);
+    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(realName, jid);
   }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
   // 注意：last_ts（最近联系时间）由消息落库时间决定，这里不再写"当前时间"，避免把老客户顶到最上面
@@ -429,6 +430,39 @@ export function fixFakeLidContacts() {
     }
   } catch (e) { console.warn('[db] fixFakeLidContacts:', e.message); }
   return n;
+}
+
+/** 名字仍是空/纯数字占位的客户（用于按需从 WhatsApp 协议补昵称/用户名） */
+export function placeholderNameContacts(limit = 40) {
+  try {
+    const rows = db.prepare("SELECT jid, name, saved FROM contacts WHERE jid NOT LIKE '%@g.us' ORDER BY last_ts DESC LIMIT 800").all();
+    return rows.filter((r) => isNumericName(r.name)).slice(0, limit);
+  } catch { return []; }
+}
+
+/** 联系人列表轻量版本号（用于 HTTP ETag，内容没变时前端直接 304 不传数据） */
+export function contactsVersion() {
+  try {
+    const r = db.prepare(`SELECT COUNT(*) c, COALESCE(MAX(last_ts),0) m, COALESCE(SUM(unread),0) u,
+      COALESCE(SUM(COALESCE(bot_turns,0)+COALESCE(ai_followups,0)+COALESCE(needs_human,0)+COALESCE(saved,0)),0) n,
+      COALESCE(SUM(COALESCE(deal_value,0)+COALESCE(score,0)+COALESCE(note_manual,0)+COALESCE(auto_translate,0)+COALESCE(follow_up_at,0)+COALESCE(ai_next_followup_at,0)),0) v,
+      COALESCE(SUM(length(COALESCE(name,''))+length(COALESCE(first_name,''))+length(COALESCE(last_name,''))+length(COALESCE(summary,''))+length(COALESCE(note,''))+length(COALESCE(tags,''))+length(COALESCE(grade,''))+length(COALESCE(status,''))+length(COALESCE(stage,''))+length(COALESCE(source_ad,''))+length(COALESCE(country,''))+length(COALESCE(country_code,''))+length(COALESCE(tz,''))+length(COALESCE(phone,''))+length(COALESCE(lang,''))+length(COALESCE(code,''))+length(COALESCE(follow_up_note,''))+length(COALESCE(slots,''))),0) l
+      FROM contacts`).get();
+    return `${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}`;
+  } catch { return String(Date.now()); }
+}
+
+/** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
+export function threadVersion(jid) {
+  try {
+    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,auto_translate,stage,deal_value,note,note_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
+    const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
+      COALESCE(SUM(length(COALESCE(reaction,''))),0) rl, COALESCE(SUM(COALESCE(starred,0)),0) st, COALESCE(SUM(COALESCE(pinned,0)),0) pn,
+      COALESCE(SUM(COALESCE(deleted,0)),0) dl, COALESCE(SUM(length(COALESCE(reply_to,''))),0) rp FROM messages WHERE jid = ?`).get(jid);
+    const e = db.prepare('SELECT COUNT(*) n, COALESCE(MAX(id),0) mid FROM customer_events WHERE jid = ?').get(jid);
+    const s = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(length(COALESCE(text,''))),0) sl FROM messages WHERE jid = ? AND deleted = 0 AND (starred = 1 OR pinned = 1)`).get(jid);
+    return JSON.stringify([c || {}, m || {}, e || {}, s || {}]);
+  } catch { return String(Date.now()); }
 }
 
 export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
