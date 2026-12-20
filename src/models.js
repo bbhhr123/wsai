@@ -171,10 +171,11 @@ export function resolveSpec(spec) {
   return { spec: `${pid}|${model}`, providerId: pid, providerName: p.name, model, baseUrl, apiKey };
 }
 
-/** 主模型失败时的兜底：智谱备用模型（与原逻辑一致） */
+/** 主模型失败时的兜底：智谱备用模型（Key/地址与智谱供应商一致，后台填的 Key 也能兜底） */
 export function fallbackSpec() {
   const fb = config.llm.fallbackModel;
-  const key = String(process.env.LLM_API_KEY || config.llm.apiKey || '').trim();
+  const p = getProvider('zhipu');
+  const key = providerKey(p);
   if (!fb || !key) return null;
-  return { spec: `zhipu|${fb}`, providerId: 'zhipu', providerName: '智谱 BigModel（GLM）', model: fb, baseUrl: config.llm.baseUrl, apiKey: key };
+  return { spec: `zhipu|${fb}`, providerId: 'zhipu', providerName: p.name, model: fb, baseUrl: p.baseUrl || config.llm.baseUrl, apiKey: key };
 }

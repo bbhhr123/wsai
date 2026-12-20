@@ -25,14 +25,23 @@ const LLM_MAX_CONC = Number(process.env.LLM_MAX_CONCURRENCY || 4);
 const LLM_MAX_QUEUE = Number(process.env.LLM_MAX_QUEUE || 40);
 let llmActive = 0;
 const llmWaiters = [];
-function acquireSlot() {
+function acquireSlot(timeoutMs = 30000) {
   if (llmActive < LLM_MAX_CONC) { llmActive++; return Promise.resolve(); }
   if (llmWaiters.length >= LLM_MAX_QUEUE) return Promise.reject(new Error('模型调用排队已满，请稍后再试'));
-  return new Promise((resolve) => llmWaiters.push(resolve));
+  return new Promise((resolve, reject) => {
+    const w = { resolve: null, timer: null };
+    w.timer = setTimeout(() => {
+      const i = llmWaiters.indexOf(w);
+      if (i >= 0) llmWaiters.splice(i, 1); // 超时后把自己从队列移除，释放名额不丢
+      reject(new Error('模型调用排队超时，请稍后再试'));
+    }, timeoutMs);
+    w.resolve = () => { clearTimeout(w.timer); resolve(); };
+    llmWaiters.push(w);
+  });
 }
 function releaseSlot() {
   const next = llmWaiters.shift();
-  if (next) next(); else llmActive = Math.max(0, llmActive - 1);
+  if (next) next.resolve(); else llmActive = Math.max(0, llmActive - 1);
 }
 
 // —— 翻译内存缓存（LRU，最多 2000 条，约 1~2MB）：同一句话不重复调模型；持久译文仍以数据库 messages.translated 为准 ——
@@ -47,42 +56,53 @@ function cacheSet(k, v) {
   trCache.set(k, v);
 }
 
-async function callOnce(ep, messages, { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled' } = {}) {
+async function callOnce(ep, messages, opts = {}) {
+  const { temperature = 0.3, maxTokens = 900, jsonMode = false, thinking = 'disabled' } = opts;
   await acquireSlot();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), config.llm.timeoutMs);
   try {
-    const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
-    if (jsonMode) body.response_format = { type: 'json_object' };
-    // 智谱 GLM-4.5 及以上默认开启深度思考：会先消耗大量 token 再输出（翻译/初筛只要快而稳），默认关闭；需要时可传 thinking:'enabled'
-    if (ep.providerId === 'zhipu' && /^glm-4\.(5|6|7)/i.test(ep.model) && !/v$/i.test(ep.model) && thinking) {
-      body.thinking = { type: thinking };
+    for (let attempt = 0; ; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), config.llm.timeoutMs);
+      try {
+        const body = { model: ep.model, messages, temperature, max_tokens: maxTokens };
+        if (jsonMode) body.response_format = { type: 'json_object' };
+        // 智谱 GLM-4.5 及以上默认开启深度思考：会先消耗大量 token 再输出（翻译/初筛只要快而稳），默认关闭；需要时可传 thinking:'enabled'
+        if (ep.providerId === 'zhipu' && /^glm-4\.(5|6|7)/i.test(ep.model) && !/v$/i.test(ep.model) && thinking) {
+          body.thinking = { type: thinking };
+        }
+        const resp = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${ep.apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          const msg = data?.error?.message || `HTTP ${resp.status}`;
+          const err = new Error(msg);
+          err.status = resp.status;
+          throw err;
+        }
+        const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
+        if (!content) {
+          const err = new Error('模型返回空内容');
+          err.empty = true;
+          throw err;
+        }
+        return content;
+      } catch (e) {
+        // 限流(429)/服务端 5xx 偶发失败：等 0.8 秒自动重试一次
+        const retryable = e?.status === 429 || (e?.status >= 500 && e?.status < 600);
+        if (attempt === 0 && retryable) { await new Promise((r) => setTimeout(r, 800)); continue; }
+        throw e;
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    const resp = await fetch(`${ep.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${ep.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: ctrl.signal,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const msg = data?.error?.message || `HTTP ${resp.status}`;
-      const err = new Error(msg);
-      err.status = resp.status;
-      throw err;
-    }
-    const content = stripReasoning(data?.choices?.[0]?.message?.content || '');
-    if (!content) {
-      const err = new Error('模型返回空内容');
-      err.empty = true;
-      throw err;
-    }
-    return content;
   } finally {
-    clearTimeout(timer);
     releaseSlot();
   }
 }

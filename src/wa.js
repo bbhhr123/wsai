@@ -17,6 +17,8 @@ const logger = pino({ level: process.env.WA_LOG_LEVEL || 'silent' });
 let sock = null;
 let starting = false;
 let reconnectTimer = null;
+let sockGen = 0;        // socket 代数：重连/重置后旧 socket 的事件一律忽略，防串台
+let pairingBusy = false;
 const st = { state: 'idle', qr: '', pairingCode: '', phone: '', me: '', lastError: '', since: Date.now() };
 
 export function getWaState() {
@@ -45,11 +47,20 @@ export async function startWa() {
   if (starting) return;
   starting = true;
   ensureDirs();
+  const gen = ++sockGen;
+  const alive = () => gen === sockGen;
   try {
+    // 关掉上一只 socket 并摘掉监听，避免旧连接的事件覆盖新连接状态
+    if (sock) {
+      try { sock.ev.removeAllListeners(); } catch {}
+      try { sock.end(new Error('restart')); } catch {}
+      sock = null;
+    }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     const { state: authState, saveCreds } = await useMultiFileAuthState(config.authDir);
     let version;
     try { ({ version } = await fetchLatestBaileysVersion()); } catch { version = undefined; }
-    sock = makeWASocket({
+    const newSock = makeWASocket({
       version,
       auth: { creds: authState.creds, keys: makeCacheableSignalKeyStore(authState.keys, logger) },
       logger,
@@ -60,20 +71,22 @@ export async function startWa() {
       shouldSyncHistoryMessage: () => true,
       generateHighQualityLinkPreview: false,
     });
-    bindSocket(sock);
+    sock = newSock;
+    bindSocket(newSock);
     st.state = 'connecting';
     st.lastError = '';
     st.since = Date.now();
 
-    sock.ev.on('creds.update', saveCreds);
-    sock.ev.on('connection.update', (u) => {
+    newSock.ev.on('creds.update', () => { if (alive()) saveCreds(); });
+    newSock.ev.on('connection.update', (u) => {
+      if (!alive()) return;
       const { connection, lastDisconnect, qr } = u || {};
       if (qr) { st.qr = qr; if (st.state !== 'connected') st.state = 'qr'; }
       if (connection === 'open') {
         st.state = 'connected';
         st.qr = '';
         st.pairingCode = '';
-        st.me = sock.user?.id || '';
+        st.me = newSock.user?.id || '';
         console.log(new Date().toISOString(), '[wa] 已连接:', st.me);
       }
       if (connection === 'close') {
@@ -92,27 +105,39 @@ export async function startWa() {
         }
       }
     });
-    sock.ev.on('messages.upsert', async (ev) => {
+    newSock.ev.on('messages.upsert', async (ev) => {
+      if (!alive()) return;
       try {
-        if (ev.type === 'notify') await handleMessages(sock, ev.messages);
+        if (ev.type === 'notify') await handleMessages(newSock, ev.messages);
         else if (ev.type === 'append') await importHistory({ messages: ev.messages }); // 离线期间积压/历史消息：只入库不触发 AI
       } catch (e) { console.error('[wa] upsert 处理失败:', e.message); }
     });
     // 配对时 WhatsApp 会分批推送历史会话：只导入到后台列表，不触发 AI 回复
-    sock.ev.on('messaging-history.set', async (ev) => {
+    newSock.ev.on('messaging-history.set', async (ev) => {
+      if (!alive()) return;
       try {
         console.log(new Date().toISOString(), `[wa] 收到历史同步: chats=${ev.chats?.length || 0} msgs=${ev.messages?.length || 0} contacts=${ev.contacts?.length || 0} isLatest=${ev.isLatest}`);
         await importHistory(ev);
       } catch (e) { console.error('[wa] 历史导入失败:', e.message); }
     });
   } catch (e) {
-    st.state = 'error';
-    st.lastError = e.message;
-    console.error('[wa] 启动失败:', e.message);
-    scheduleReconnect(5000);
+    if (gen === sockGen) {
+      st.state = 'error';
+      st.lastError = e.message;
+      console.error('[wa] 启动失败:', e.message);
+      scheduleReconnect(5000);
+    }
   } finally {
     starting = false;
   }
+}
+
+function clearAuthFiles() {
+  try {
+    if (fs.existsSync(config.authDir)) {
+      for (const f of fs.readdirSync(config.authDir)) fs.rmSync(path.join(config.authDir, f), { force: true, recursive: true });
+    }
+  } catch (e) { console.warn('[wa] 清理 auth 失败:', e.message); }
 }
 
 /** 用手机号要配对码：手机 WhatsApp → 已关联的设备 → 关联设备 → 用手机号码关联 → 输入 8 位码 */
@@ -120,31 +145,44 @@ export async function requestPairing(phoneRaw) {
   const phone = String(phoneRaw || '').replace(/\D/g, '');
   if (phone.length < 8) throw new Error('请输入带国家区号的手机号（只填数字）');
   if (st.state === 'connected') throw new Error('当前已连接，无需配对');
-  if (!sock) { await startWa(); }
+  if (pairingBusy) throw new Error('正在生成配对码，请稍候…');
+  pairingBusy = true;
   try {
-    await waitFor(() => (st.qr || st.state === 'connected' ? true : ''), 20000);
-  } catch (e) {
-    throw new Error('WhatsApp 通道还没准备好，请等几秒再试');
+    // 已登出(401)或没有可用通道：清掉失效登录态，重新拉起通道等二维码
+    if (!sock || st.state === 'logged_out' || st.state === 'error' || st.state === 'idle') {
+      if (st.state === 'logged_out') clearAuthFiles();
+      sockGen++; // 让旧 socket 的事件失效
+      try { sock?.ev?.removeAllListeners?.(); } catch {}
+      try { sock?.end?.(new Error('re-pair')); } catch {}
+      sock = null;
+      await startWa();
+    }
+    try {
+      await waitFor(() => (st.qr || st.state === 'connected' || st.state === 'logged_out' ? true : ''), 20000);
+    } catch (e) {
+      throw new Error('WhatsApp 通道还没准备好，请等几秒再试');
+    }
+    if (st.state === 'connected') throw new Error('当前已连接，无需配对');
+    if (st.state === 'logged_out') throw new Error('登录态已失效，请点「清除登录」后重试');
+    const code = await sock.requestPairingCode(phone);
+    st.pairingCode = code;
+    st.phone = phone;
+    console.log('[wa] 已生成配对码:', code);
+    return code;
+  } finally {
+    pairingBusy = false;
   }
-  if (st.state === 'connected') throw new Error('当前已连接，无需配对');
-  const code = await sock.requestPairingCode(phone);
-  st.pairingCode = code;
-  st.phone = phone;
-  console.log('[wa] 已生成配对码:', code);
-  return code;
 }
 
 /** 清空登录态并重启（仅当需要换号/重新配对时调用） */
 export async function resetAuth() {
-  try { if (sock) await sock.logout().catch(() => {}); } catch {}
+  sockGen++; // 旧 socket 事件全部失效
+  try { sock?.ev?.removeAllListeners?.(); } catch {}
+  try { if (sock) await Promise.race([sock.logout().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]); } catch {}
   try { sock?.end?.(new Error('reset')); } catch {}
   sock = null;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  try {
-    if (fs.existsSync(config.authDir)) {
-      for (const f of fs.readdirSync(config.authDir)) fs.rmSync(path.join(config.authDir, f), { force: true, recursive: true });
-    }
-  } catch (e) { console.warn('[wa] 清理 auth 失败:', e.message); }
+  clearAuthFiles();
   st.state = 'idle'; st.qr = ''; st.pairingCode = ''; st.phone = ''; st.me = ''; st.lastError = '';
   await startWa();
 }

@@ -252,7 +252,37 @@ const HISTORY_DAYS = Number(process.env.HISTORY_DAYS || 120);
 const HISTORY_MAX_MESSAGES = Number(process.env.HISTORY_MAX_MESSAGES || 20000);
 let historyImported = 0;
 
+// 历史同步结构快照：每个进程只在第一次收到历史包时写一份（脱敏：不含手机号/消息正文），用于远程排查格式问题
+let historySnapDone = false;
+function dumpHistorySample(ev) {
+  if (historySnapDone) return;
+  if (!(ev.messages?.length || ev.chats?.length || ev.contacts?.length)) return;
+  historySnapDone = true;
+  try {
+    const mask = (s) => String(s || '').replace(/\d{4,}/g, '***');
+    const sample = {
+      at: new Date().toISOString(),
+      counts: { chats: ev.chats?.length || 0, msgs: ev.messages?.length || 0, contacts: ev.contacts?.length || 0, lidPnMappings: ev.lidPnMappings?.length || 0 },
+      syncType: ev.syncType || '', isLatest: ev.isLatest ?? null, progress: ev.progress ?? null,
+      chat0: ev.chats?.[0] ? { keys: Object.keys(ev.chats[0]), id: mask(ev.chats[0].id), hasLidJid: !!ev.chats[0].lidJid, hasPnJid: !!ev.chats[0].pnJid } : null,
+      contact0: ev.contacts?.[0] ? { keys: Object.keys(ev.contacts[0]), id: mask(ev.contacts[0].id), hasPhoneNumber: !!ev.contacts[0].phoneNumber, hasLid: !!ev.contacts[0].lid } : null,
+      msgs0: (ev.messages || []).slice(0, 3).map((m) => ({
+        keyKeys: Object.keys(m.key || {}),
+        remoteJid: mask(m.key?.remoteJid), hasAlt: !!m.key?.remoteJidAlt, fromMe: !!m.key?.fromMe,
+        tsType: typeof m.messageTimestamp,
+        ts: m.messageTimestamp && typeof m.messageTimestamp === 'object' ? { keys: Object.keys(m.messageTimestamp), toNumber: typeof m.messageTimestamp.toNumber } : m.messageTimestamp,
+        contentKeys: Object.keys(m.message || {}).slice(0, 6),
+      })),
+      mapping0: ev.lidPnMappings?.[0] ? { keys: Object.keys(ev.lidPnMappings[0]) } : null,
+    };
+    const dir = path.join(path.dirname(config.dbFile), '..', 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'history-debug.json'), JSON.stringify(sample, null, 1));
+  } catch {}
+}
+
 export async function importHistory(ev = {}) {
+  dumpHistorySample(ev);
   const chats = ev.chats || [];
   const msgs = ev.messages || [];
   const contacts = ev.contacts || [];
@@ -369,6 +399,7 @@ function trCanCall() { trPrune(); return trCalls.length < TR.perMinute; }
 
 export function translateContactPending(jid, limit = TR.batch) {
   if (!jid || trActive.has(jid) || trQueued.has(jid)) return;
+  if (trWaiting.length >= 300) return; // 排队上限：防极端情况内存膨胀
   trQueued.add(jid);
   trWaiting.push({ jid, limit });
   pumpTranslate();
@@ -404,10 +435,12 @@ async function runTranslateJob(jid, limit) {
   });
   if (!rows.length) return;
   let c = db.getContact(jid);
-  for (const r of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
     if (!trCanCall()) {
-      // 本轮额度用完：把该会话放回队尾，稍后继续（最多再排一次，由下一次轮询接管）
-      if (!trQueued.has(jid)) { trQueued.add(jid); trWaiting.push({ jid, limit: 0 }); }
+      // 本轮额度用完：把该会话剩余未翻条数放回队尾，稍后继续
+      const remain = Math.max(1, rows.length - i);
+      if (!trQueued.has(jid)) { trQueued.add(jid); trWaiting.push({ jid, limit: remain }); }
       return;
     }
     trCalls.push(Date.now());

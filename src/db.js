@@ -61,6 +61,32 @@ CREATE TABLE IF NOT EXISTS customer_events (
   ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_jid_ts ON customer_events(jid, ts DESC);
+CREATE TABLE IF NOT EXISTS docs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  type TEXT NOT NULL DEFAULT 'quotation',       -- quotation 报价单 | pi 形式发票
+  doc_no TEXT NOT NULL,
+  customer_jid TEXT DEFAULT '',
+  customer_name TEXT DEFAULT '',                -- 联系人
+  customer_company TEXT DEFAULT '',             -- 公司名
+  customer_phone TEXT DEFAULT '',
+  customer_country TEXT DEFAULT '',
+  customer_email TEXT DEFAULT '',
+  currency TEXT NOT NULL DEFAULT 'USD',
+  incoterm TEXT DEFAULT 'FOB',
+  port TEXT DEFAULT '',                         -- 装运港 / 目的港
+  valid_until TEXT DEFAULT '',                  -- 有效期 / 付款期限说明
+  payment TEXT DEFAULT '100% before shipment',
+  lead_time TEXT DEFAULT 'To be confirmed',
+  notes TEXT DEFAULT '',
+  items_json TEXT DEFAULT '[]',
+  freight REAL DEFAULT 0,
+  subtotal REAL DEFAULT 0,
+  total REAL DEFAULT 0,
+  status TEXT DEFAULT 'draft',                  -- draft 草稿 | sent 已发客户 | confirmed 已确认
+  created_ts INTEGER NOT NULL,
+  updated_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_docs_updated ON docs(updated_ts DESC);
 `);
 
 // ---------- 轻量迁移：老库补列（幂等） ----------
@@ -154,7 +180,7 @@ function safeParse(s, fallback) {
 /** 新消息到达时创建/更新联系人；返回 { contact, isNew } */
 export function touchContact(jid, pushName, sourceAd) {
   const now = Date.now();
-  const exists = db.prepare('SELECT jid, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
+  const exists = db.prepare('SELECT jid, name, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
   const phone = phoneFromJid(jid);
   const geo = geoFieldsFromPhone(phone);
   if (!exists) {
@@ -171,7 +197,10 @@ export function touchContact(jid, pushName, sourceAd) {
     if (!exists.tz && geo.tz) patch.tz = geo.tz;
     updateContact(jid, patch);
   }
-  if (pushName) db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pushName, jid);
+  // 昵称：只在「还没有名字 / 名字就是手机号默认值」时用 WhatsApp 推送的昵称补上，绝不覆盖人工改过的昵称
+  if (pushName && (!exists.name || exists.name === phone)) {
+    db.prepare('UPDATE contacts SET name = ? WHERE jid = ?').run(pushName, jid);
+  }
   if (sourceAd) db.prepare("UPDATE contacts SET source_ad = CASE WHEN source_ad = '' THEN ? ELSE source_ad END WHERE jid = ?").run(sourceAd, jid);
   db.prepare('UPDATE contacts SET last_ts = ? WHERE jid = ?').run(now, jid);
   return { contact: getContact(jid), isNew: false };
@@ -355,4 +384,93 @@ export function bumpOutCount() {
 export function getOutCountToday() {
   const day = new Date().toISOString().slice(0, 10);
   return Number(getSetting(`out_count_${day}`) || 0);
+}
+// ---------- 外贸单证：报价单 / 形式发票（PI） ----------
+function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+export function sanitizeDocItems(items) {
+  return (Array.isArray(items) ? items : []).slice(0, 60).map((it) => ({
+    desc: String(it?.desc || '').trim().slice(0, 200),
+    spec: String(it?.spec || '').trim().slice(0, 200),
+    qty: Math.max(0, Number(it?.qty) || 0),
+    unit: String(it?.unit || 'pcs').trim().slice(0, 20) || 'pcs',
+    price: Math.max(0, Number(it?.price) || 0),
+  })).filter((it) => it.desc || it.qty || it.price);
+}
+
+function nextDocNo(type) {
+  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+  const ym = `${d.getFullYear()}${pad(d.getMonth() + 1)}`;
+  const prefix = `${type === 'pi' ? 'PI' : 'Q'}-${ym}-`;
+  const row = db.prepare('SELECT doc_no FROM docs WHERE doc_no LIKE ? ORDER BY doc_no DESC LIMIT 1').get(prefix + '%');
+  let seq = 1;
+  if (row) { const m = String(row.doc_no).slice(prefix.length).match(/^(\d+)/); if (m) seq = Number(m[1]) + 1; }
+  return prefix + String(seq).padStart(3, '0');
+}
+
+export function listDocs() {
+  return db.prepare('SELECT id, type, doc_no, customer_name, customer_company, customer_country, currency, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
+}
+
+export function getDoc(id) {
+  const row = db.prepare('SELECT * FROM docs WHERE id = ?').get(Number(id) || 0);
+  if (!row) return null;
+  let items = [];
+  try { items = JSON.parse(row.items_json || '[]'); } catch {}
+  return { ...row, items };
+}
+
+export function saveDoc(input = {}) {
+  const id = Number(input.id) || 0;
+  const old = id ? getDoc(id) : null;
+  const type = input.type === 'pi' ? 'pi' : 'quotation';
+  const items = sanitizeDocItems(input.items);
+  const subtotal = round2(items.reduce((s, it) => s + it.qty * it.price, 0));
+  const freight = Math.max(0, round2(input.freight));
+  const total = round2(subtotal + freight);
+  const now = Date.now();
+  const f = {
+    type,
+    customer_jid: String(input.customer_jid || '').slice(0, 120),
+    customer_name: String(input.customer_name || '').trim().slice(0, 120),
+    customer_company: String(input.customer_company || '').trim().slice(0, 160),
+    customer_phone: String(input.customer_phone || '').trim().slice(0, 40),
+    customer_country: String(input.customer_country || '').trim().slice(0, 80),
+    customer_email: String(input.customer_email || '').trim().slice(0, 120),
+    currency: String(input.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD',
+    incoterm: String(input.incoterm || 'FOB').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6) || 'FOB',
+    port: String(input.port || '').trim().slice(0, 120),
+    valid_until: String(input.valid_until || '').trim().slice(0, 40),
+    payment: String(input.payment || '100% before shipment').trim().slice(0, 200),
+    lead_time: String(input.lead_time || 'To be confirmed').trim().slice(0, 120),
+    notes: String(input.notes || '').trim().slice(0, 2000),
+    items_json: JSON.stringify(items),
+    freight, subtotal, total,
+    status: ['draft', 'sent', 'confirmed'].includes(input.status) ? input.status : (old?.status || 'draft'),
+    updated_ts: now,
+  };
+  if (old) {
+    db.prepare(`UPDATE docs SET type=@type, customer_jid=@customer_jid, customer_name=@customer_name, customer_company=@customer_company,
+      customer_phone=@customer_phone, customer_country=@customer_country, customer_email=@customer_email, currency=@currency,
+      incoterm=@incoterm, port=@port, valid_until=@valid_until, payment=@payment, lead_time=@lead_time, notes=@notes,
+      items_json=@items_json, freight=@freight, subtotal=@subtotal, total=@total, status=@status, updated_ts=@updated_ts WHERE id=@id`).run({ ...f, id });
+    return getDoc(id);
+  }
+  f.doc_no = nextDocNo(type);
+  f.created_ts = now;
+  const r = db.prepare(`INSERT INTO docs(type, doc_no, customer_jid, customer_name, customer_company, customer_phone, customer_country, customer_email,
+    currency, incoterm, port, valid_until, payment, lead_time, notes, items_json, freight, subtotal, total, status, created_ts, updated_ts)
+    VALUES(@type, @doc_no, @customer_jid, @customer_name, @customer_company, @customer_phone, @customer_country, @customer_email,
+    @currency, @incoterm, @port, @valid_until, @payment, @lead_time, @notes, @items_json, @freight, @subtotal, @total, @status, @created_ts, @updated_ts)`).run(f);
+  return getDoc(r.lastInsertRowid);
+}
+
+export function setDocStatus(id, status) {
+  if (!['draft', 'sent', 'confirmed'].includes(status)) return null;
+  db.prepare('UPDATE docs SET status = ?, updated_ts = ? WHERE id = ?').run(status, Date.now(), Number(id) || 0);
+  return getDoc(id);
+}
+
+export function deleteDoc(id) {
+  return db.prepare('DELETE FROM docs WHERE id = ?').run(Number(id) || 0).changes > 0;
 }

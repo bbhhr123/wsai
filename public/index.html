@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b141a">
   <title>wsai · WhatsApp 询盘初筛</title>
-  <link rel="stylesheet" href="/style.css?v=5">
+  <link rel="stylesheet" href="/style.css?v=6">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -32,8 +32,9 @@
         </div>
       </div>
       <div class="side-tabs">
-        <button id="tabChats" class="side-tab active">聊天列表</button>
-        <button id="tabCustomers" class="side-tab">客户管理</button>
+        <button id="tabChats" class="side-tab active">聊天</button>
+        <button id="tabCustomers" class="side-tab">客户</button>
+        <button id="tabDocs" class="side-tab">工作台</button>
       </div>
       <div class="search-row"><input id="searchInput" placeholder="搜索 姓名 / 号码 / 国家 / 备注 / 标签"></div>
       <div class="chips" id="chips">
@@ -50,6 +51,87 @@
       <div id="statsRow" class="stats-row"></div>
       <div id="contactList" class="contact-list"></div>
     </aside>
+
+    <!-- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 -->
+    <section id="docsView" class="docs-view hidden">
+      <div class="docs-head">
+        <div class="docs-tabs" id="docsTabs">
+          <button data-dt="quotation" class="chip active">报价单 Quotation</button>
+          <button data-dt="pi" class="chip">形式发票 PI</button>
+          <button data-dt="fx" class="chip">汇率换算</button>
+        </div>
+        <button id="btnNewDoc" class="btn primary sm">+ 新建报价单</button>
+      </div>
+
+      <div id="docsListPane" class="docs-pane">
+        <div class="cust-table-wrap">
+          <table class="cust-table">
+            <thead><tr><th>单号</th><th>类型</th><th>客户</th><th>国家</th><th>币种</th><th>合计</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody id="docsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="docEditor" class="docs-pane hidden">
+        <div class="editor-head">
+          <b id="docEditTitle">新建报价单</b><span id="docNoLabel" class="muted"></span>
+          <button id="docCancel" class="btn sm">← 返回列表</button>
+        </div>
+        <div class="doc-form">
+          <div class="df-grid">
+            <label>选择客户（自动填充）<select id="docCustomer"><option value="">— 手动填写 —</option></select></label>
+            <label>客户公司<input id="docCompany" maxlength="160"></label>
+            <label>联系人<input id="docContact" maxlength="120"></label>
+            <label>电话 / WhatsApp<input id="docPhone" maxlength="40"></label>
+            <label>国家<input id="docCountry" maxlength="80"></label>
+            <label>邮箱<input id="docEmail" maxlength="120"></label>
+            <label>币种<select id="docCurrency"></select></label>
+            <label>贸易术语<select id="docIncoterm"><option>EXW</option><option selected>FOB</option><option>CFR</option><option>CIF</option><option>DAP</option><option>DDP</option></select></label>
+            <label>装运港 / 目的地<input id="docPort" placeholder="如 Shanghai / Los Angeles"></label>
+            <label id="docValidLabel">报价有效期至<input id="docValid" type="date"></label>
+            <label>付款方式<input id="docPayment" value="100% before shipment" maxlength="200"></label>
+            <label>交期说明<input id="docLead" value="To be confirmed" maxlength="120"></label>
+          </div>
+          <div class="doc-items-head"><b>商品明细</b><button id="docAddRow" class="btn sm">+ 添加一行</button></div>
+          <div class="doc-items-wrap">
+            <table class="doc-items">
+              <thead><tr><th style="width:25%">品名 Description</th><th style="width:23%">规格 Spec</th><th>数量</th><th>单位</th><th>单价</th><th>小计</th><th></th></tr></thead>
+              <tbody id="docItems"></tbody>
+            </table>
+          </div>
+          <div class="df-foot">
+            <div class="df-left">
+              <label>运费 Freight<input id="docFreight" type="number" step="any" min="0" value="0"></label>
+              <label>备注 Remarks<textarea id="docNotes" rows="2" maxlength="2000" placeholder="如包装要求、打样说明等"></textarea></label>
+            </div>
+            <div class="df-totals">
+              <div>小计 Subtotal <b id="docSubtotal">0.00</b></div>
+              <div>运费 Freight <b id="docFreightShow">0.00</b></div>
+              <div class="grand">合计 Total <b id="docTotal">0.00</b></div>
+              <div class="muted sm" id="docTotalRef"></div>
+            </div>
+          </div>
+          <div class="pf-actions">
+            <button id="docSave" class="btn primary">保存单证</button>
+            <button id="docSavePrint" class="btn primary-ghost">保存并打印 / 导出 PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="fxPane" class="docs-pane hidden">
+        <div class="fx-card">
+          <div class="fx-row">
+            <input id="fxAmount" type="number" step="any" value="1000">
+            <select id="fxFrom"></select>
+            <button id="fxSwap" class="btn sm" title="互换">⇄</button>
+            <select id="fxTo"></select>
+          </div>
+          <div id="fxResult" class="fx-result">-</div>
+          <div class="fx-bar"><span id="fxMeta" class="muted sm"></span><button id="fxRefresh" class="btn sm">刷新汇率</button></div>
+          <div id="fxTable" class="fx-table"></div>
+        </div>
+      </div>
+    </section>
 
     <!-- 客户管理（全量客户表：国家/当地时间/标签/跟进） -->
     <section id="customersView" class="customers-view hidden">
@@ -159,6 +241,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>

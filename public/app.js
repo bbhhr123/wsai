@@ -171,12 +171,16 @@ function setView(v) {
   state.view = v;
   $('#tabChats').classList.toggle('active', v === 'chats');
   $('#tabCustomers').classList.toggle('active', v === 'customers');
+  $('#tabDocs').classList.toggle('active', v === 'docs');
   $('#customersView').classList.toggle('hidden', v !== 'customers');
-  $('#chatPane').classList.toggle('hidden', v === 'customers');
+  $('#docsView').classList.toggle('hidden', v !== 'docs');
+  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs');
   if (v === 'customers') loadCustomers();
+  if (v === 'docs') { renderDocs(); if (state.docsTab === 'fx') { if (!state.fx) loadFx(); else renderFx(); } else loadDocs(); if (!state.fx) loadFx(true).catch(() => {}); }
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
 $('#tabCustomers').addEventListener('click', () => setView('customers'));
+$('#tabDocs').addEventListener('click', () => setView('docs'));
 
 function renderCustomers() {
   const q = (state.custQ || '').toLowerCase();
@@ -342,7 +346,12 @@ async function loadThread(force = false) {
     if (!force && sig === state.threadSig && psig === state.infoSig) return;
     state.threadSig = sig;
     renderChatHeader();
-    if (force || psig !== state.infoSig) { state.infoSig = psig; renderInfoPanel(); }
+    if (force || psig !== state.infoSig) {
+      // 正在资料面板里输入（编辑备注/跟进）时不要重绘，避免打断输入；离开输入框后的下一次轮询再刷新
+      const ae = document.activeElement;
+      const busy = !force && ae && $('#infoPanel')?.contains(ae);
+      if (!busy) { state.infoSig = psig; renderInfoPanel(); }
+    }
     renderMessages();
     if (force) loadContacts();
   } catch (e) {
@@ -1004,6 +1013,314 @@ async function pollNotify() {
     }
   } catch {}
 }
+
+// ---------- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 ----------
+const DOC_CURRENCIES = ['USD', 'CNY', 'EUR', 'GBP', 'AUD', 'CAD', 'JPY', 'KRW', 'HKD', 'SGD', 'NZD', 'AED', 'SAR', 'MXN', 'BRL', 'RUB', 'INR', 'IDR', 'MYR', 'THB', 'VND', 'PHP', 'TRY', 'ZAR', 'NGN', 'PLN', 'SEK', 'CHF', 'ARS', 'CLP', 'COP', 'PEN', 'EGP', 'ILS', 'PKR', 'BDT', 'KZT', 'UAH', 'CZK', 'HUF', 'RON', 'DKK', 'NOK'];
+const DOC_CUR_SYM = { USD: '$', EUR: '€', GBP: '£', CNY: '¥', JPY: '¥', HKD: 'HK$', AUD: 'A$', CAD: 'C$', SGD: 'S$' };
+const DOC_STATUS = { draft: '草稿', sent: '已发客户', confirmed: '已确认' };
+state.docs = [];
+state.docsTab = 'quotation';
+state.editingDocId = 0;
+state.docCustomers = [];
+
+function docMoney(n, cur) {
+  const sym = DOC_CUR_SYM[cur] || '';
+  const v = (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return sym ? `${sym}${v}` : `${cur} ${v}`;
+}
+function fillCurSelects() {
+  const opts = DOC_CURRENCIES.map((c) => `<option value="${c}">${c}</option>`).join('');
+  const dc = $('#docCurrency'); if (dc) { dc.innerHTML = opts; dc.value = 'USD'; }
+  const ff = $('#fxFrom'); if (ff) { ff.innerHTML = opts; ff.value = 'USD'; }
+  const ft = $('#fxTo'); if (ft) { ft.innerHTML = opts; ft.value = 'CNY'; }
+}
+
+async function loadDocs() {
+  try { const d = await api('/api/docs'); state.docs = d.docs || []; state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || []; renderDocs(); fillDocCustomerSelect(); } catch {}
+}
+
+function fillDocCustomerSelect() {
+  const sel = $('#docCustomer'); if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">— 手动填写 / 不关联 —</option>' + (state.docCustomers || []).map((c) => {
+    const label = `${c.name || c.phone}${c.country ? ' · ' + c.country : ''}${c.phone ? ' · ' + c.phone : ''}`;
+    return `<option value="${esc(c.jid)}">${esc(label)}</option>`;
+  }).join('');
+  sel.value = cur || '';
+}
+
+function renderDocs() {
+  const body = $('#docsBody'); if (!body) return;
+  const isFx = state.docsTab === 'fx';
+  $('#docsListPane').classList.toggle('hidden', isFx || !$('#docEditor').classList.contains('hidden'));
+  $('#fxPane').classList.toggle('hidden', !isFx);
+  $('#btnNewDoc').classList.toggle('hidden', isFx);
+  document.querySelectorAll('#docsTabs .chip').forEach((b) => b.classList.toggle('active', b.dataset.dt === state.docsTab));
+  if (isFx) return;
+  const list = (state.docs || []).filter((d) => (d.type === 'pi' ? 'pi' : 'quotation') === state.docsTab);
+  const typeLabel = state.docsTab === 'pi' ? '形式发票 PI' : '报价单';
+  $('#btnNewDoc').textContent = `+ 新建${typeLabel}`;
+  if (!list.length) {
+    body.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:30px">还没有${typeLabel}，点右上角「+ 新建」开始</td></tr>`;
+    return;
+  }
+  body.innerHTML = list.map((d) => `<tr data-id="${d.id}">
+    <td><b>${esc(d.doc_no)}</b></td>
+    <td>${d.type === 'pi' ? '<span class="tag human">PI</span>' : '<span class="tag ai">报价单</span>'}</td>
+    <td>${esc(d.customer_company || d.customer_name || '-')}</td>
+    <td>${esc(d.customer_country || '-')}</td>
+    <td>${esc(d.currency)}</td>
+    <td><b>${docMoney(d.total, d.currency)}</b></td>
+    <td><select class="doc-status-sel" data-id="${d.id}">${Object.entries(DOC_STATUS).map(([k, v]) => `<option value="${k}" ${d.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+    <td>${fmtDateTime(d.updated_ts)}</td>
+    <td class="doc-ops">
+      <button class="btn sm" data-dact="edit" data-id="${d.id}">编辑</button>
+      <button class="btn sm" data-dact="print" data-id="${d.id}">打印</button>
+      <button class="btn sm" data-dact="del" data-id="${d.id}">删除</button>
+    </td>
+  </tr>`).join('');
+}
+
+function setDocsTab(dt) {
+  state.docsTab = dt;
+  closeDocEditor(true);
+  renderDocs();
+  if (dt === 'fx') { if (!state.fx) loadFx(); else renderFx(); }
+  else loadDocs();
+}
+
+$('#docsTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  setDocsTab(b.dataset.dt);
+});
+
+$('#docsBody').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-dact]'); if (!b) return;
+  const id = Number(b.dataset.id);
+  if (b.dataset.dact === 'edit') editDoc(id);
+  else if (b.dataset.dact === 'print') window.open(`/api/docs/${id}/print`, '_blank');
+  else if (b.dataset.dact === 'del') {
+    if (!confirm('确定删除这张单证吗？删除后不可恢复。')) return;
+    try { await api(`/api/docs/${id}`, { method: 'DELETE' }); toast('已删除'); loadDocs(); } catch (err) { toast(err.message); }
+  }
+});
+$('#docsBody').addEventListener('change', async (e) => {
+  const sel = e.target.closest('.doc-status-sel'); if (!sel) return;
+  try {
+    await api(`/api/docs/${sel.dataset.id}/status`, { method: 'POST', body: { status: sel.value } });
+    toast('状态已更新'); loadDocs();
+  } catch (err) { toast(err.message); loadDocs(); }
+});
+
+// ----- 单证编辑器 -----
+function openDocEditorShell(title) {
+  closeDocEditor(true);
+  state.editingDocId = 0;
+  $('#docEditTitle').textContent = title;
+  $('#docNoLabel').textContent = '保存后自动生成单号';
+  $('#docsListPane').classList.add('hidden');
+  $('#fxPane').classList.add('hidden');
+  $('#docEditor').classList.remove('hidden');
+  $('#btnNewDoc').classList.add('hidden');
+  $('#docItems').innerHTML = '';
+  addDocItemRow({ unit: 'pcs' });
+}
+
+function closeDocEditor(silent) {
+  const ed = $('#docEditor'); if (!ed) return;
+  if (!ed.classList.contains('hidden')) {
+    ed.classList.add('hidden');
+    if (!silent) renderDocs();
+    else { $('#docsListPane').classList.toggle('hidden', state.docsTab === 'fx'); $('#btnNewDoc').classList.toggle('hidden', state.docsTab === 'fx'); }
+  }
+}
+
+function newDoc() {
+  const isPI = state.docsTab === 'pi';
+  openDocEditorShell(isPI ? '新建形式发票 PROFORMA INVOICE' : '新建报价单 QUOTATION');
+  $('#docCustomer').value = '';
+  $('#docCompany').value = ''; $('#docContact').value = ''; $('#docPhone').value = ''; $('#docCountry').value = ''; $('#docEmail').value = '';
+  $('#docCurrency').value = 'USD'; $('#docIncoterm').value = 'FOB'; $('#docPort').value = '';
+  const d = new Date(); d.setDate(d.getDate() + 15);
+  $('#docValid').value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  $('#docValidLabel').firstChild.textContent = isPI ? '有效期 / 付款期限说明' : '报价有效期至';
+  $('#docPayment').value = '100% before shipment';
+  $('#docLead').value = 'To be confirmed';
+  $('#docFreight').value = '0'; $('#docNotes').value = '';
+  recalcDocTotals();
+}
+
+async function editDoc(id) {
+  try {
+    const { doc } = await api(`/api/docs/${id}`);
+    openDocEditorShell(doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION');
+    state.editingDocId = doc.id;
+    $('#docEditTitle').textContent = doc.type === 'pi' ? '编辑形式发票 PROFORMA INVOICE' : '编辑报价单 QUOTATION';
+    $('#docNoLabel').textContent = `单号 ${doc.doc_no}`;
+    fillDocCustomerSelect();
+    $('#docCustomer').value = doc.customer_jid || '';
+    $('#docCompany').value = doc.customer_company || '';
+    $('#docContact').value = doc.customer_name || '';
+    $('#docPhone').value = doc.customer_phone || '';
+    $('#docCountry').value = doc.customer_country || '';
+    $('#docEmail').value = doc.customer_email || '';
+    $('#docCurrency').value = doc.currency || 'USD';
+    $('#docIncoterm').value = doc.incoterm || 'FOB';
+    $('#docPort').value = doc.port || '';
+    $('#docValid').value = /^\d{4}-\d{2}-\d{2}$/.test(doc.valid_until || '') ? doc.valid_until : '';
+    $('#docValidLabel').firstChild.textContent = doc.type === 'pi' ? '有效期 / 付款期限说明' : '报价有效期至';
+    $('#docPayment').value = doc.payment || '100% before shipment';
+    $('#docLead').value = doc.lead_time || 'To be confirmed';
+    $('#docFreight').value = doc.freight || 0;
+    $('#docNotes').value = doc.notes || '';
+    $('#docItems').innerHTML = '';
+    (doc.items && doc.items.length ? doc.items : [{ unit: 'pcs' }]).forEach((it) => addDocItemRow(it));
+    recalcDocTotals();
+  } catch (e) { toast(e.message || '加载失败'); }
+}
+
+function addDocItemRow(it = {}) {
+  const tb = $('#docItems'); if (!tb) return;
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td><input class="di-desc" maxlength="200" placeholder="如：Custom Laptop Bag" value="${esc(it.desc || '')}"></td>
+    <td><input class="di-spec" maxlength="200" placeholder="材质 / 尺寸 / 颜色" value="${esc(it.spec || '')}"></td>
+    <td><input class="di-qty" type="number" min="0" step="any" value="${it.qty ?? 0}"></td>
+    <td><input class="di-unit" maxlength="20" value="${esc(it.unit || 'pcs')}"></td>
+    <td><input class="di-price" type="number" min="0" step="any" value="${it.price ?? 0}"></td>
+    <td class="di-sub r">0.00</td>
+    <td><button class="btn sm di-del" title="删除该行">✕</button></td>`;
+  tr.querySelector('.di-del').addEventListener('click', () => { tr.remove(); if (!tb.children.length) addDocItemRow({ unit: 'pcs' }); recalcDocTotals(); });
+  tb.appendChild(tr);
+  recalcDocTotals();
+}
+
+$('#docItems').addEventListener('input', recalcDocTotals);
+$('#docFreight').addEventListener('input', recalcDocTotals);
+$('#docCurrency').addEventListener('change', recalcDocTotals);
+$('#docAddRow').addEventListener('click', () => addDocItemRow({ unit: 'pcs' }));
+$('#btnNewDoc').addEventListener('click', newDoc);
+$('#docCancel').addEventListener('click', () => { closeDocEditor(false); });
+
+$('#docCustomer').addEventListener('change', () => {
+  const jid = $('#docCustomer').value;
+  const c = (state.docCustomers || []).find((x) => x.jid === jid);
+  if (!c) return;
+  $('#docContact').value = c.name || '';
+  $('#docPhone').value = c.phone || '';
+  $('#docCountry').value = c.country || '';
+});
+
+function readDocItems() {
+  return [...document.querySelectorAll('#docItems tr')].map((tr) => ({
+    desc: tr.querySelector('.di-desc')?.value.trim() || '',
+    spec: tr.querySelector('.di-spec')?.value.trim() || '',
+    qty: Number(tr.querySelector('.di-qty')?.value) || 0,
+    unit: tr.querySelector('.di-unit')?.value.trim() || 'pcs',
+    price: Number(tr.querySelector('.di-price')?.value) || 0,
+  })).filter((it) => it.desc || it.qty || it.price);
+}
+
+function recalcDocTotals() {
+  const cur = $('#docCurrency')?.value || 'USD';
+  let subtotal = 0;
+  document.querySelectorAll('#docItems tr').forEach((tr) => {
+    const qty = Number(tr.querySelector('.di-qty')?.value) || 0;
+    const price = Number(tr.querySelector('.di-price')?.value) || 0;
+    const sub = qty * price;
+    subtotal += sub;
+    const cell = tr.querySelector('.di-sub'); if (cell) cell.textContent = sub.toFixed(2);
+  });
+  const freight = Number($('#docFreight')?.value) || 0;
+  const total = subtotal + freight;
+  $('#docSubtotal').textContent = docMoney(subtotal, cur);
+  $('#docFreightShow').textContent = docMoney(freight, cur);
+  $('#docTotal').textContent = docMoney(total, cur);
+  // 汇率参考行
+  const ref = $('#docTotalRef');
+  const fx = state.fx;
+  if (ref && fx && fx.rates && fx.rates[cur]) {
+    const usd = total / fx.rates[cur];
+    if (cur === 'CNY') ref.textContent = `≈ ${docMoney(usd, 'USD')} USD（按当前汇率）`;
+    else ref.textContent = `≈ ${docMoney(usd, 'USD')} USD · ${docMoney(usd * (fx.rates.CNY || 0), 'CNY')} CNY（按当前汇率）`;
+  } else if (ref) ref.textContent = '';
+}
+
+async function saveDoc(printAfter) {
+  const items = readDocItems();
+  if (!items.length) return toast('请至少填写一行商品（品名、数量、单价）');
+  if (!state.fx) { try { await loadFx(); } catch {} }
+  const payload = {
+    id: state.editingDocId || undefined,
+    type: state.docsTab === 'pi' ? 'pi' : 'quotation',
+    customer_jid: $('#docCustomer').value || '',
+    customer_company: $('#docCompany').value.trim(),
+    customer_name: $('#docContact').value.trim(),
+    customer_phone: $('#docPhone').value.trim(),
+    customer_country: $('#docCountry').value.trim(),
+    customer_email: $('#docEmail').value.trim(),
+    currency: $('#docCurrency').value,
+    incoterm: $('#docIncoterm').value,
+    port: $('#docPort').value.trim(),
+    valid_until: $('#docValid').value,
+    payment: $('#docPayment').value.trim(),
+    lead_time: $('#docLead').value.trim(),
+    notes: $('#docNotes').value.trim(),
+    freight: Number($('#docFreight').value) || 0,
+    items,
+  };
+  try {
+    const r = await api('/api/docs', { method: 'POST', body: payload });
+    const doc = r.doc;
+    state.editingDocId = doc.id;
+    $('#docNoLabel').textContent = `单号 ${doc.doc_no}`;
+    toast(`已保存：${doc.doc_no}`);
+    await loadDocs();
+    // 保持编辑器打开
+    $('#docEditor').classList.remove('hidden'); $('#docsListPane').classList.add('hidden'); $('#btnNewDoc').classList.add('hidden');
+    recalcDocTotals();
+    if (printAfter) window.open(`/api/docs/${doc.id}/print`, '_blank');
+  } catch (e) { toast(e.message || '保存失败'); }
+}
+$('#docSave').addEventListener('click', () => saveDoc(false));
+$('#docSavePrint').addEventListener('click', () => saveDoc(true));
+
+// ----- 汇率换算 -----
+async function loadFx(force = false) {
+  try { state.fx = await api('/api/fx' + (force ? '?force=1' : '')); renderFx(); } catch (e) { toast(e.message || '汇率加载失败'); }
+}
+function fxConvert() {
+  const fx = state.fx; const out = $('#fxResult');
+  if (!fx || !fx.rates) { out.textContent = '-'; return; }
+  const amt = Number($('#fxAmount')?.value) || 0;
+  const from = $('#fxFrom').value, to = $('#fxTo').value;
+  const rf = fx.rates[from], rt = fx.rates[to];
+  if (!rf || !rt) { out.textContent = '无该币种汇率'; return; }
+  const val = amt / rf * rt;
+  out.innerHTML = `<span class="muted">${amt.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${from} =</span> <b>${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${to}</b>
+    <div class="muted sm">1 ${from} = ${(rt / rf).toFixed(4)} ${to} · 1 ${to} = ${(rf / rt).toFixed(4)} ${from}</div>`;
+}
+function renderFx() {
+  const fx = state.fx; if (!fx) return;
+  if (!state.fx.rates.CNY) { /* 无 */ }
+  const meta = $('#fxMeta');
+  const t = new Date(fx.ts || Date.now());
+  const src = fx.source === 'fallback' ? '内置备用汇率（接口暂不可用）' : fx.source;
+  if (meta) meta.textContent = `来源：${src}${fx.updated ? ' · 官方更新 ' + fx.updated : ''} · 获取于 ${fmtDateTime(t.getTime())}`;
+  fxConvert();
+  const tb = $('#fxTable'); if (!tb || !fx.rates) return;
+  const list = ['USD', 'CNY', 'EUR', 'GBP', 'AUD', 'CAD', 'JPY', 'KRW', 'HKD', 'SGD', 'AED', 'SAR', 'MXN', 'BRL', 'RUB', 'INR', 'IDR', 'THB', 'VND', 'TRY', 'ZAR'];
+  tb.innerHTML = `<table class="fx-tab"><thead><tr><th>币种</th><th>1 USD =</th><th>1 单位 = USD</th><th>1 单位 = CNY</th></tr></thead><tbody>` +
+    list.filter((c) => fx.rates[c]).map((c) => `<tr><td><b>${c}</b></td><td>${fx.rates[c].toFixed(4)}</td><td>${(1 / fx.rates[c]).toFixed(5)}</td><td>${((1 / fx.rates[c]) * (fx.rates.CNY || 0)).toFixed(4)}</td></tr>`).join('') +
+    '</tbody></table>';
+}
+['fxAmount'].forEach((id) => $('#' + id)?.addEventListener('input', fxConvert));
+['fxFrom', 'fxTo'].forEach((id) => $('#' + id)?.addEventListener('change', fxConvert));
+$('#fxSwap')?.addEventListener('click', () => { const a = $('#fxFrom'), b = $('#fxTo'); const t = a.value; a.value = b.value; b.value = t; fxConvert(); });
+$('#fxRefresh')?.addEventListener('click', async () => { toast('正在刷新汇率…'); await loadFx(true); toast('汇率已刷新'); });
+
+// 进入工作台时初始化下拉与汇率（后续 setView 会再刷新数据）
+fillCurSelects();
 
 // ---------- 弹窗关闭 ----------
 document.querySelectorAll('.modal-close').forEach((b) => b.addEventListener('click', () => {

@@ -14,6 +14,8 @@ import { getWaState, getQr, startWa, requestPairing, resetAuth } from './wa.js';
 import { humanSend, translateContactPending, cleanupMedia } from './pipeline.js';
 import { catalog, getKeys, resolveSpec, settingSpec } from './models.js';
 import { chatDirect } from './llm.js';
+import { getFx } from './fx.js';
+import { renderDocHtml } from './docprint.js';
 
 // 去掉敏感字段后的设置（Key 永不下发前端）
 function publicSettings() {
@@ -26,22 +28,58 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 process.chdir(ROOT);
 
-const tokens = new Set();
+const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
+const tokens = new Map(); // token -> 过期时间戳（服务端也做 30 天过期，防 token 永久有效）
+const loginFails = new Map(); // ip -> { n, until } 登录失败限速
 const app = new Hono();
+
+app.onError((err, c) => {
+  console.error('[http] 未捕获异常:', err?.message || err);
+  return c.json({ error: '服务器内部错误，请稍后重试' }, 500);
+});
+
+// 基础安全响应头 + 请求体大小限制（防止超大 JSON 打爆内存）
+app.use('*', async (c, next) => {
+  await next();
+  try {
+    c.res.headers.set('X-Content-Type-Options', 'nosniff');
+    c.res.headers.set('X-Frame-Options', 'SAMEORIGIN');
+    c.res.headers.set('Referrer-Policy', 'same-origin');
+  } catch {}
+});
+app.use('/api/*', async (c, next) => {
+  const cl = Number(c.req.header('content-length') || 0);
+  if (cl > 1024 * 1024) return c.json({ error: '请求内容过大' }, 413);
+  return next();
+});
 
 app.get('/health', (c) => c.json({ ok: true, ts: Date.now() }));
 
 // ---------- 登录 ----------
 app.post('/api/login', async (c) => {
+  const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || 'local';
+  const now = Date.now();
+  const fail = loginFails.get(ip);
+  if (fail && fail.until > now) return c.json({ error: `密码错误次数过多，请 ${Math.ceil((fail.until - now) / 60000)} 分钟后再试` }, 429);
   let body = {};
   try { body = await c.req.json(); } catch {}
   const pw = String(body.password || '');
   const a = Buffer.from(pw), b = Buffer.from(config.adminPassword);
   const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
-  if (!ok) return c.json({ error: '密码错误' }, 401);
+  if (!ok) {
+    const n = (fail && fail.until <= now ? 0 : fail?.n || 0) + 1;
+    loginFails.set(ip, { n, until: n >= 8 ? now + 10 * 60 * 1000 : 0 });
+    if (loginFails.size > 2000) loginFails.clear();
+    return c.json({ error: '密码错误' }, 401);
+  }
+  loginFails.delete(ip);
   const token = crypto.randomBytes(24).toString('hex');
-  tokens.add(token);
-  setCookie(c, 'wsai_token', token, { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 30 });
+  tokens.set(token, now + TOKEN_TTL_MS);
+  if (tokens.size > 500) { for (const [t, exp] of tokens) if (exp <= now) tokens.delete(t); }
+  setCookie(c, 'wsai_token', token, {
+    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: Math.floor(TOKEN_TTL_MS / 1000),
+    secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
+  });
   return c.json({ ok: true });
 });
 
@@ -56,7 +94,8 @@ app.post('/api/logout', (c) => {
 app.use('/api/*', async (c, next) => {
   if (c.req.path === '/api/login') return next();
   const t = getCookie(c, 'wsai_token');
-  if (!t || !tokens.has(t)) return c.json({ error: '未登录' }, 401);
+  const exp = t ? tokens.get(t) : 0;
+  if (!t || !exp || exp <= Date.now()) { if (t) tokens.delete(t); return c.json({ error: '未登录' }, 401); }
   return next();
 });
 
@@ -192,25 +231,25 @@ app.post('/api/contacts/:jid/event', async (c) => {
   return c.json({ ok: true, events: db.listEvents(jid, 80) });
 });
 
-app.post('/api/contacts/:jid/status', (c) => {
-  return (async () => {
-    const jid = c.req.param('jid');
-    let body = {};
-    try { body = await c.req.json(); } catch {}
-    const status = ['ai', 'human', 'closed'].includes(body.status) ? body.status : null;
-    if (!status) return c.json({ error: 'status 不合法' }, 400);
-    const patch = { status };
-    if (status === 'ai') { patch.bot_turns = 0; patch.needs_human = 0; }
-    if (status === 'human') patch.needs_human = 1;
-    if (status === 'closed') patch.needs_human = 0;
-    db.updateContact(jid, patch);
-    db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管' : status === 'human' ? '人工跟进' : '已结束'}`);
-    return c.json({ ok: true, contact: db.getContact(jid) });
-  })();
+app.post('/api/contacts/:jid/status', async (c) => {
+  const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const status = ['ai', 'human', 'closed'].includes(body.status) ? body.status : null;
+  if (!status) return c.json({ error: 'status 不合法' }, 400);
+  const patch = { status };
+  if (status === 'ai') { patch.bot_turns = 0; patch.needs_human = 0; }
+  if (status === 'human') patch.needs_human = 1;
+  if (status === 'closed') patch.needs_human = 0;
+  db.updateContact(jid, patch);
+  db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管' : status === 'human' ? '人工跟进' : '已结束'}`);
+  return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
 app.post('/api/contacts/:jid/grade', async (c) => {
   const jid = c.req.param('jid');
+  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
   try { body = await c.req.json(); } catch {}
   const grade = ['A', 'B', 'C', ''].includes(body.grade) ? body.grade : null;
@@ -290,13 +329,58 @@ app.post('/api/llm/test', async (c) => {
   }
 });
 
+// ---------- 外贸工作台：汇率 + 单证（报价单 / 形式发票 PI） ----------
+app.get('/api/fx', async (c) => {
+  const fx = await getFx(c.req.query('force') === '1');
+  return c.json(fx);
+});
+
+app.get('/api/docs', (c) => c.json({ docs: db.listDocs() }));
+
+app.get('/api/docs/:id', (c) => {
+  const doc = db.getDoc(c.req.param('id'));
+  if (!doc) return c.json({ error: '单证不存在' }, 404);
+  return c.json({ doc });
+});
+
+app.post('/api/docs', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  try {
+    const doc = db.saveDoc(body || {});
+    return c.json({ ok: true, doc });
+  } catch (e) {
+    return c.json({ error: `保存失败：${e.message}` }, 400);
+  }
+});
+
+app.post('/api/docs/:id/status', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const doc = db.setDocStatus(c.req.param('id'), body.status);
+  if (!doc) return c.json({ error: '状态或单证不合法' }, 400);
+  return c.json({ ok: true, doc });
+});
+
+app.delete('/api/docs/:id', (c) => {
+  return db.deleteDoc(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '单证不存在' }, 404);
+});
+
+app.get('/api/docs/:id/print', (c) => {
+  const doc = db.getDoc(c.req.param('id'));
+  if (!doc) return c.text('Doc not found', 404);
+  let company = {};
+  try { company = JSON.parse(db.getSetting('company') || '{}'); } catch {}
+  return c.html(renderDocHtml(doc, company));
+});
+
 // ---------- 媒体文件（需登录） ----------
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', pdf: 'application/pdf', mp4: 'video/mp4', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 app.get('/api/media/:name', (c) => {
   const name = c.req.param('name');
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) return c.json({ error: 'bad name' }, 400);
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || name.includes('..') || name.startsWith('.')) return c.json({ error: 'bad name' }, 400);
   const fp = path.join(config.mediaDir, name);
-  if (!fs.existsSync(fp)) return c.json({ error: 'not found' }, 404);
+  if (!fp.startsWith(config.mediaDir + path.sep) || !fs.existsSync(fp)) return c.json({ error: 'not found' }, 404);
   const buf = fs.readFileSync(fp);
   const ext = name.split('.').pop().toLowerCase();
   return new Response(buf, { headers: { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=86400' } });
@@ -333,5 +417,6 @@ serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => 
   console.log(`[wsai] 服务已启动 http://${config.host}:${info.port}`);
 });
 
-process.on('SIGINT', () => { console.log('[wsai] 退出'); process.exit(0); });
-process.on('SIGTERM', () => { console.log('[wsai] 退出'); process.exit(0); });
+function shutdown() { console.log('[wsai] 退出'); try { db.optimizeDb(); } catch {} process.exit(0); }
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
