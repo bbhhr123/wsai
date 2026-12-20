@@ -1,10 +1,11 @@
 {
   "schema": 1,
   "project": "wsai",
+  "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 04:35",
-  "reason": "kb-notes",
-  "reasonLabel": "知识库补充资料与提示词更新",
+  "generatedAt": "2026-12-21 04:49",
+  "reason": "manual",
+  "reasonLabel": "手动同步",
   "libraries": [
     {
       "id": "general",
