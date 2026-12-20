@@ -297,8 +297,9 @@ export function getMessage(id) {
   try { return db.prepare('SELECT * FROM messages WHERE id = ?').get(id) || null; } catch { return null; }
 }
 
-/** 新消息到达时创建/更新联系人；返回 { contact, isNew } */
-export function touchContact(jid, pushName, sourceAd) {
+/** 新消息到达时创建/更新联系人；返回 { contact, isNew }
+ *  实时新会话默认自动保存到联系人（saved=1 + 已加好友标签）；历史批量导入传 { autoSaved: false } 保留手动确认提示 */
+export function touchContact(jid, pushName, sourceAd, opts = {}) {
   const now = Date.now();
   const exists = db.prepare('SELECT jid, name, phone, country_code, tz, country FROM contacts WHERE jid = ?').get(jid);
   const phone = phoneFromJid(jid);
@@ -307,10 +308,12 @@ export function touchContact(jid, pushName, sourceAd) {
   const isPn = !!pn && !isNumericName(pn);
   const realName = isPn ? pn : '';
   if (!exists) {
+    const autoSaved = opts.autoSaved === false ? 0 : 1;
     db.prepare(
-      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts)
-       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?)`
-    ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0);
+      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts, saved, tags)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, ?)`
+    ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0,
+      autoSaved, autoSaved ? '已加好友' : '');
     return { contact: getContact(jid), isNew: true };
   }
   // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）

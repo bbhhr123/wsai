@@ -282,6 +282,8 @@ app.post('/api/contacts/:jid/add', async (c) => {
     patch.name = `${first} ${last}`.trim();
   } else if (name && (!old.name || db.isNumericName(old.name))) {
     patch.name = name;
+  } else if (!name && (!old.name || db.isNumericName(old.name)) && (old.first_name || old.last_name)) {
+    patch.name = `${old.first_name || ''} ${old.last_name || ''}`.trim();
   }
   const note = typeof body.note === 'string' ? body.note.slice(0, 1500) : '';
   if (note && note !== (old.note || '')) { patch.note = note; patch.note_manual = 1; }
@@ -290,8 +292,14 @@ app.post('/api/contacts/:jid/add', async (c) => {
     if (country && country !== (old.country || '')) patch.country = country;
   }
   db.updateContact(jid, patch);
-  db.addEvent(jid, 'note', `已添加为客户${patch.name ? '：' + patch.name : ''}`);
-  return c.json({ ok: true, contact: db.getContact(jid), events: db.listEvents(jid, 80) });
+  const saved = db.getContact(jid);
+  const hasNick = saved.name && !db.isNumericName(saved.name);
+  db.addEvent(jid, 'note', hasNick ? `已添加为联系人：${saved.name}` : '已添加为联系人（暂未获取到昵称，自动显示手机号）');
+  // 点击添加时如果还没昵称，后台低频尝试从 WhatsApp 补一次（不阻塞添加响应，成功后前端轮询自动更新）
+  if (!old.saved && !hasNick) {
+    setTimeout(() => { refreshContactName(jid).catch(() => {}); }, 120);
+  }
+  return c.json({ ok: true, contact: saved, events: db.listEvents(jid, 80) });
 });
 
 // 客户资料管理：昵称/名字/姓氏 / 备注 / 标签 / 跟进计划 / 销售阶段 / 意向金额 / 自动翻译开关（只改人工字段，不碰 AI 槽位）

@@ -434,7 +434,7 @@ async function handleOne(sock, m) {
     db.updateContact(jid, { status: 'ai', bot_turns: 0 });
     log(`[reopen] 已关闭客户再次来信，重新启用 AI: ${jid}`);
   }
-  if (isNew) log(`[new] 新客户 ${jid} (${pushName || '-'})`);
+  if (isNew) log(`[new] 新客户 ${jid} (${pushName || '-'})，已自动添加到联系人`);
 
   enqueue(jid, async () => {
     // 翻译成中文 与 AI 初筛/回复 并行执行（AI 用客户原话，不依赖译文），少等一次模型时间
@@ -623,7 +623,8 @@ export async function importHistory(ev = {}) {
       // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
       if (!text && !media) { skippedEmpty++; continue; }
       const name = (!fromMe && db.bestName(nameMap.get(jid), m.pushName)) || nameMap.get(jid) || '';
-      const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '');
+      // 历史会话不自动保存，留到用户在对话页点击「添加联系人」确认；实时新会话才自动保存
+      const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '', { autoSaved: false });
       if (isNew) {
         db.updateContact(jid, { status: 'human', needs_human: 0, unread: 0, last_ts: waTs });
         historyNewContacts.push(jid);

@@ -62,6 +62,8 @@ const state = {
   customersBusy: false,
   customersEtag: '',
   copiedHint: false,
+  addPromptDismissed: new Set(),
+  addBarSig: '',
 };
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
@@ -697,8 +699,8 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const idx = state.contacts.findIndex((x) => x.jid === jid);
     if (idx >= 0) {
       const old = state.contacts[idx];
-      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage) {
-        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code };
+      if (old.last_ts !== c.last_ts || old.name !== c.name || old.grade !== c.grade || old.status !== c.status || old.unread !== c.unread || old.stage !== c.stage || old.saved !== c.saved || old.tags !== c.tags || old.code !== c.code || old.auto_translate !== c.auto_translate) {
+        state.contacts[idx] = { ...old, name: c.name, grade: c.grade, status: c.status, stage: c.stage, last_ts: c.last_ts, unread: c.unread, code: c.code, saved: c.saved, tags: c.tags, auto_translate: c.auto_translate };
         renderContacts();
         saveContactsCache();
       }
@@ -713,6 +715,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
 function renderChatHeader() {
   const c = state.contact;
   if (!c) return;
+  renderAddContactBar();
   const lt = localTimeStr(c.tz);
   const ct = countryLabel(c);
   const parts = [];
@@ -739,6 +742,84 @@ function renderChatHeader() {
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
   const fav = $('#btnFavContact'); if (fav) fav.classList.toggle('on', !!c.saved);
+}
+
+// 对话页默认提示：未保存为联系人的会话显示「是否添加此联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
+function renderAddContactBar() {
+  const bar = $('#addContactBar');
+  if (!bar) return;
+  const c = state.contact;
+  const show = !!(c && c.jid && !c.saved && !state.threadLoading && !state.addPromptDismissed.has(c.jid));
+  const sig = `${c?.jid || ''}|${show ? 1 : 0}|${c?.name || ''}|${c?.phone || ''}|${c?.code || ''}|${c?.country || ''}`;
+  if (sig === state.addBarSig) return;
+  state.addBarSig = sig;
+  if (!show) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+  const nm = displayName(c);
+  const phone = c.phone ? fmtPhone(c.phone) : '';
+  const sub = hasRealName(c)
+    ? `将保存为联系人：${nm}${phone ? ' · ' + phone : ''}`
+    : `WhatsApp 暂未返回昵称，将自动用手机号 ${phone || '号码'} 显示，稍后可再同步昵称`;
+  bar.innerHTML = `
+    <div class="add-contact-ic">👤</div>
+    <div class="add-contact-txt">
+      <div class="add-contact-title">是否添加此联系人？</div>
+      <div class="add-contact-sub">${esc(sub)}</div>
+    </div>
+    <div class="add-contact-actions">
+      <button type="button" class="btn sm primary" id="btnQuickAddContact">添加联系人</button>
+      <button type="button" class="btn sm" id="btnDismissAddContact">暂不添加</button>
+    </div>`;
+  bar.classList.remove('hidden');
+  $('#btnQuickAddContact')?.addEventListener('click', () => quickAddContact(c.jid));
+  $('#btnDismissAddContact')?.addEventListener('click', () => {
+    state.addPromptDismissed.add(c.jid);
+    state.addBarSig = '';
+    renderAddContactBar();
+  });
+}
+
+let quickAdding = false;
+async function quickAddContact(jid) {
+  if (quickAdding) return;
+  quickAdding = true;
+  const btn = $('#btnQuickAddContact');
+  if (btn) { btn.disabled = true; btn.textContent = '添加中…'; }
+  try {
+    const r = await api(`/api/contacts/${encodeURIComponent(jid)}/add`, { method: 'POST', body: {} });
+    const base = state.contacts.find((x) => x.jid === jid) || state.customers.find((x) => x.jid === jid) || {};
+    const c = { ...base, ...(r.contact || {}) };
+    const mergeList = (arr) => { const i = arr.findIndex((x) => x.jid === jid); if (i >= 0) arr[i] = { ...arr[i], ...c }; };
+    mergeList(state.contacts); mergeList(state.customers);
+    const tc = state.threadCache.get(jid);
+    if (tc) { tc.contact = { ...(tc.contact || {}), ...c }; tc.etag = ''; tc.infoSig = ''; }
+    if (state.currentJid === jid) {
+      state.contact = { ...(state.contact || {}), ...c };
+      state.events = r.events || state.events;
+      state.threadEtag = '';
+      state.headerSig = '';
+      state.infoSig = '';
+      state.threadSig = '';
+      renderChatHeader();
+      if (state.infoOpen) renderInfoPanel();
+    }
+    renderContacts();
+    saveContactsCache();
+    const real = hasRealName(c);
+    toast(real ? `已添加联系人：${c.name}` : '已添加联系人，暂用手机号显示；正在后台同步 WhatsApp 昵称');
+    setTimeout(() => { if (!state.contactsBusy) loadContacts(true); }, 400);
+    if (state.view === 'customers') { state.customersEtag = ''; loadCustomers(); }
+    if (!real) {
+      for (const delay of [3500, 11000]) {
+        setTimeout(() => { if (state.currentJid === jid) loadThread(false); }, delay);
+      }
+    }
+  } catch (e) {
+    toast(e.message || '添加联系人失败');
+    state.addBarSig = '';
+    renderAddContactBar();
+  } finally {
+    quickAdding = false;
+  }
 }
 
 function parseAd(c, messages) {
