@@ -25,10 +25,81 @@ function enqueue(jid, fn) {
 let sockRef = null;
 export function bindSocket(sock) { sockRef = sock; }
 
-/** 从消息 key 解析出客户手机号 JID（兼容新版 WhatsApp 的 @lid 寻址：优先 remoteJid，其次 remoteJidAlt） */
+// ---------- JID 解析：新版 WhatsApp 大量会话改用 @lid 地址，需要映射回手机号 @s.whatsapp.net ----------
+// 映射来源：历史同步里的 lidPnMappings / contacts.phoneNumber / chats.pnJid，及实时消息的 remoteJidAlt。
+// 映射表落盘到 data/lidmap.json（上限 2 万条），重启后实时消息也能继续用。
+const LID_FILE = path.join(path.dirname(config.dbFile), 'lidmap.json');
+const LID_MAP_MAX = 20000;
+const lidMap = new Map();
+try {
+  const saved = JSON.parse(fs.readFileSync(LID_FILE, 'utf8'));
+  if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) lidMap.set(k, v);
+} catch {}
+let lidSaveTimer = null;
+function saveLidMapSoon() {
+  if (lidSaveTimer) return;
+  lidSaveTimer = setTimeout(() => {
+    lidSaveTimer = null;
+    try {
+      while (lidMap.size > LID_MAP_MAX) lidMap.delete(lidMap.keys().next().value);
+      fs.writeFileSync(LID_FILE, JSON.stringify(Object.fromEntries(lidMap)));
+    } catch (e) { console.warn('[lid] 保存映射失败:', e.message); }
+  }, 1500);
+  lidSaveTimer.unref?.();
+}
+function bareUser(j) { return String(j || '').split('@')[0].split(':')[0]; }
+/** 归一化为 @s.whatsapp.net；不是手机号 JID 返回 '' */
+function pnJid(j) {
+  const s = String(j || '');
+  if (!/@(s\.whatsapp\.net|c\.us)$/i.test(s)) return '';
+  const u = bareUser(s);
+  return /^\d{5,}$/.test(u) ? `${u}@s.whatsapp.net` : '';
+}
+/** 取 @lid 的用户号；不是 lid 返回 '' */
+function lidUserOf(j) {
+  const s = String(j || '');
+  return /@(lid|hosted\.lid)$/i.test(s) ? bareUser(s) : '';
+}
+function lidLookup(lid) {
+  return lidMap.get(lid) || '';
+}
+function learnLidPair(lid, pn) {
+  if (!lid || !pn) return;
+  if (lidMap.get(lid) !== pn) { lidMap.set(lid, pn); saveLidMapSoon(); }
+}
+
+/** 从消息 key 解析客户手机号 JID：优先手机号，其次 @lid 映射，再其次保留 @lid 地址（不丢消息） */
 function resolveJid(key) {
-  const pick = (j) => (typeof j === 'string' && j.endsWith('@s.whatsapp.net') ? j : '');
-  return pick(key?.remoteJid) || pick(key?.remoteJidAlt) || '';
+  if (!key) return '';
+  const rj = String(key.remoteJid || '');
+  if (/@(g\.us|broadcast|newsletter)$/i.test(rj)) return ''; // 群组/广播/频道一律跳过
+  const direct = pnJid(key.remoteJid);
+  if (direct) return direct;
+  for (const alt of [key.remoteJidAlt, key.senderPn, key.participantAlt]) {
+    const p = pnJid(alt);
+    if (p) {
+      const lid = lidUserOf(key.remoteJid) || lidUserOf(key.participant);
+      if (lid) learnLidPair(lid, p);
+      return p;
+    }
+  }
+  const lid = lidUserOf(key.remoteJid);
+  if (lid) return lidLookup(lid) || `${lid}@lid`;
+  return '';
+}
+
+/** 把 WhatsApp 的 int64 时间戳（Long 对象 / number / string，单位秒）转成毫秒；解析不了返回 0 */
+function waTsMs(v) {
+  let sec = 0;
+  if (typeof v === 'number') sec = v;
+  else if (typeof v === 'string') sec = Number(v) || 0;
+  else if (v && typeof v === 'object') {
+    if (typeof v.toNumber === 'function') { try { sec = v.toNumber(); } catch {} }
+    if (!sec && typeof v.low === 'number') sec = v.low + (Number(v.high) || 0) * 4294967296;
+  }
+  if (!Number.isFinite(sec) || sec <= 0) return 0;
+  if (sec < 1e12) sec *= 1000; // 秒 → 毫秒（已是毫秒则不动）
+  return Math.round(sec);
 }
 
 function unwrap(msg) {
@@ -113,11 +184,12 @@ async function handleOne(sock, m) {
   const jid = resolveJid(m.key);
   if (!jid) return; // 跳过群组/频道/状态/无法映射到手机号的 @lid
   const id = m.key.id || `${Date.now()}`;
-  const waTs = Number(m.messageTimestamp || 0) * 1000 || Date.now();
+  const waTs = waTsMs(m.messageTimestamp) || Date.now();
   const fromMe = !!m.key.fromMe;
   const ex = extract(m.message);
   if (!ex) return;
   const { text, type, media, ad } = ex;
+  if (!fromMe && !text && !media) return; // 协议/空内容消息不建会话
 
   if (fromMe) {
     if (sentIds.has(id) || db.hasMessage(id)) return; // 自己程序发的回声
@@ -186,36 +258,68 @@ export async function importHistory(ev = {}) {
   const contacts = ev.contacts || [];
   const cutoff = Date.now() - HISTORY_DAYS * 86400 * 1000;
 
-  const nameMap = new Map();
+  // 1) 先收集 LID→手机号 映射（Baileys 会把历史同步里的 lidPnMappings 一起给出）
+  let learned = 0;
+  const learn = (lid, pnRaw) => {
+    const l = lidUserOf(lid);
+    const p = pnJid(pnRaw);
+    if (l && p && lidMap.get(l) !== p) { lidMap.set(l, p); learned++; }
+  };
+  for (const p of ev.lidPnMappings || []) learn(p.lid, p.pn);
   for (const c of contacts) {
-    const j = resolveJid({ remoteJid: c.id, remoteJidAlt: c.id });
-    const n = c.name || c.notify || c.verifiedName || '';
-    if (j && n) nameMap.set(j, n);
+    learn(c.lid, c.phoneNumber);
+    learn(c.id, c.phoneNumber);
+    learn(c.lid || c.id, c.id);
   }
   for (const ch of chats) {
-    const j = resolveJid({ remoteJid: ch.id });
-    const n = ch.name || '';
-    if (j && n && !nameMap.has(j)) nameMap.set(j, n);
+    learn(ch.lidJid || ch.accountLid, ch.pnJid);
+    learn(ch.id, ch.pnJid);
+    learn(ch.lidJid || ch.accountLid || ch.id, ch.id);
+  }
+  if (learned) {
+    while (lidMap.size > LID_MAP_MAX) lidMap.delete(lidMap.keys().next().value);
+    try { fs.writeFileSync(LID_FILE, JSON.stringify(Object.fromEntries(lidMap))); } catch {}
   }
 
-  let added = 0;
+  // 2) 昵称表：按解析后的手机号 JID 存昵称
+  const nameMap = new Map();
+  const putName = (j, n) => { if (j && n && !nameMap.has(j)) nameMap.set(j, n); };
+  const resolveDirectoryJid = (idRaw, lidRaw, pnRaw) => {
+    const p = pnJid(pnRaw) || pnJid(idRaw);
+    if (p) return p;
+    const l = (lidUserOf(lidRaw) || lidUserOf(idRaw));
+    if (l) return lidLookup(l) || `${l}@lid`;
+    return '';
+  };
+  for (const c of contacts) {
+    const j = resolveDirectoryJid(c.id, c.lid, c.phoneNumber);
+    putName(j, c.name || c.notify || c.verifiedName || c.username || '');
+  }
+  for (const ch of chats) {
+    const j = resolveDirectoryJid(ch.id, ch.lidJid || ch.accountLid, ch.pnJid);
+    putName(j, ch.name || ch.displayName || ch.username || '');
+  }
+
+  let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0;
   const lastByJid = new Map();
   const historyNewContacts = [];
   // 整批放进一个事务：几千条历史消息一次提交，写入快、不长时间占用数据库锁
   db.runInTransaction(() => {
     for (const m of msgs) {
       if (historyImported >= HISTORY_MAX_MESSAGES) break;
+      if (!m || !m.key) continue;
       const jid = resolveJid(m.key);
-      if (!jid) continue;
+      if (!jid) { skippedNoJid++; continue; }
       const id = m.key.id;
       if (!id || db.hasMessage(id)) continue;
-      const waTs = Number(m.messageTimestamp || 0) * 1000 || 0;
-      if (!waTs || waTs < cutoff) continue;
+      const waTs = waTsMs(m.messageTimestamp);
+      if (!waTs || waTs < cutoff) { skippedOld++; continue; }
       const ex = extract(m.message);
-      if (!ex) continue;
-      const { text, type, ad } = ex;
+      if (!ex) { skippedEmpty++; continue; }
+      const { text, type, ad, media } = ex;
       const fromMe = !!m.key.fromMe;
-      if (!text && fromMe) continue;
+      // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
+      if (!text && !media) { skippedEmpty++; continue; }
       const name = (!fromMe && m.pushName) || nameMap.get(jid) || '';
       const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '');
       if (isNew) {
@@ -236,7 +340,7 @@ export async function importHistory(ev = {}) {
   });
   for (const jid of historyNewContacts) log(`[history] 导入历史客户 ${jid} (${nameMap.get(jid) || '-'})`);
   if (added) {
-    console.log(new Date().toISOString(), `[history] 本批导入 ${added} 条消息，累计 ${historyImported} 条，涉及 ${lastByJid.size} 个会话`);
+    console.log(new Date().toISOString(), `[history] 本批导入 ${added} 条消息，累计 ${historyImported} 条，涉及 ${lastByJid.size} 个会话（跳过: 无JID ${skippedNoJid} / 超期 ${skippedOld} / 空内容 ${skippedEmpty}）`);
   }
 }
 
