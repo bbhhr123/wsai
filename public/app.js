@@ -647,7 +647,7 @@ async function saveKbEditor() {
     $('#kbEditModal').classList.add('hidden');
     state.kb.sectionId = ed.section;
     await loadKbManage();
-    toast(`${ed.action === 'add' ? '已新增条目' : '已保存修改'}，知识库更新于 ${r?.updatedAt || ''}，下一条回复生效${r?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : ''}`);
+    toast(`${ed.action === 'add' ? '已新增条目' : '已保存修改'}，知识库更新于 ${r?.updatedAt || ''}，下一条回复生效${r?.kbBackupQueued ? '，已开始备份（自动推送 GitHub）' : ''}`);
     refreshKbBackupStatusSoon();
   } catch (e) {
     msg.textContent = e.message || '保存失败';
@@ -667,7 +667,7 @@ async function deleteKbItem(index) {
   try {
     const r = await api('/api/kb/manage', { method: 'POST', body: { library: state.kb.lib, section: sec.id, action: 'delete', index: Number(index), expectHash: item.hash || '' } });
     await loadKbManage();
-    toast(`已删除，知识库更新于 ${r?.updatedAt || ''}${r?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : ''}`);
+    toast(`已删除，知识库更新于 ${r?.updatedAt || ''}${r?.kbBackupQueued ? '，已开始备份（自动推送 GitHub）' : ''}`);
     refreshKbBackupStatusSoon();
   } catch (e) { toast('删除失败：' + e.message); }
   finally { state.kb.busy = false; }
@@ -759,9 +759,9 @@ $('#btnSaveKbNotes').addEventListener('click', async () => {
     const res = await api('/api/settings', { method: 'POST', body: { kb_notes: notes, extra_prompt: extra } });
     state.settings = { ...state.settings, ...res.settings };
     state.kb.notesLoaded = true;
-    const backupNote = res?.giteeBackupQueued ? '，已开始备份（自动同步 Gitee）' : '';
+    const backupNote = res?.kbBackupQueued ? '，已开始备份（自动推送 GitHub）' : '';
     $('#kbNotesMsg').textContent = '已保存，下一条 AI 回复生效' + backupNote;
-    toast('补充资料与提示词已保存' + (res?.giteeBackupQueued ? '，已开始备份' : ''));
+    toast('补充资料与提示词已保存' + (res?.kbBackupQueued ? '，已开始备份' : ''));
     refreshKbStats();
     refreshKbBackupStatusSoon();
   } catch (e) { $('#kbNotesMsg').textContent = e.message || '保存失败'; }
@@ -3200,20 +3200,15 @@ async function refreshKbStats() {
     const pu = showU ? `${showU}${pb.version ? '（' + pb.version + '）' : ''}` : (pb.version || '未记录');
     const ind = pb.industry || {};
     const indText = ind.name ? ` · 行业技能库 ${ind.name}${ind.version ? '（' + ind.version + '）' : ''} · 行业复盘规则 ${ind.reviewRules || 0} 条` : '';
-    const gb = state.kb.data?.giteeBackup;
+    const gb = state.kb.data?.kbBackup || state.kb.data?.giteeBackup;
     let gbText = '';
     if (gb) {
-      if (!gb.enabled) gbText = ' · Gitee 备份未启用';
-      else if (gb.mode === 'bridge') {
-        if (gb.lastError) gbText = ' · 知识库备份失败（已保留上一次备份）';
-        else if (gb.lastCommit) {
-          const synced = gb.lastGiteeCommit && (gb.lastCommit.startsWith(gb.lastGiteeCommit) || gb.lastGiteeCommit.startsWith(gb.lastCommit));
-          gbText = ` · 知识库已备份 ${gb.lastSuccessAt || gb.lastAttemptAt || ''}（${gb.lastCommit}）` + (synced ? ` · Gitee 已同步 ${gb.lastGiteeSyncAt || ''}` : ' · 等待自动同步 Gitee');
-        } else gbText = ' · 知识库备份等待首次同步';
-      }
-      else if (gb.lastError) gbText = ` · Gitee 备份失败（已保留本地备份）`;
-      else if (gb.lastSuccessAt) gbText = ` · Gitee 备份 ${gb.lastSuccessAt}${gb.lastCommit ? '（' + gb.lastCommit + '）' : ''}`;
-      else gbText = ' · Gitee 备份等待首次同步';
+      if (!gb.enabled) gbText = ' · GitHub 备份未启用';
+      else if (gb.lastError) gbText = ' · GitHub 备份失败（已保留本地备份）';
+      else if (gb.lastCommit) {
+        const synced = gb.lastGithubCommit && (gb.lastCommit.startsWith(gb.lastGithubCommit) || gb.lastGithubCommit.startsWith(gb.lastCommit));
+        gbText = ` · 知识库已备份 ${gb.lastSuccessAt || gb.lastAttemptAt || ''}（${gb.lastCommit}）` + (synced ? ` · GitHub 已同步 ${gb.lastGithubSyncAt || ''}` : ' · 等待推送 GitHub');
+      } else gbText = ' · GitHub 备份等待首次同步';
     }
     const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}${gbText}`;
     const shortText = `通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）${gbText}`;

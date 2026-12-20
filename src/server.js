@@ -18,7 +18,7 @@ import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { getKbManageData, mutateKb, exportKbDownload } from './kbmanage.js';
-import { getKbGiteeBackupStatus, scheduleKbGiteeBackup } from './kbbackup.js';
+import { getKbBackupStatus, scheduleKbBackup } from './kbbackup.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
 import { getFx } from './fx.js';
@@ -672,7 +672,7 @@ app.get('/api/kb/stats', (c) => {
 
 // ---------- 知识库分类管理（网页端独立选项卡：查看 + 增删改） ----------
 app.get('/api/kb/manage', (c) => {
-  try { return c.json({ ...getKbManageData(), giteeBackup: getKbGiteeBackupStatus() }); }
+  try { const kbBackup = getKbBackupStatus(); return c.json({ ...getKbManageData(), kbBackup, giteeBackup: kbBackup }); }
   catch (e) { return c.json({ error: e.message || '知识库读取失败' }, 500); }
 });
 
@@ -705,10 +705,10 @@ app.post('/api/kb/manage', async (c) => {
       library: body.library, section: body.section, action: body.action,
       index: body.index, text: body.text, expectHash: body.expectHash,
     });
-    // 每次知识库更新后异步排队备份到 Gitee（失败不影响本次保存，状态记录在 giteeBackup）
-    scheduleKbGiteeBackup('kb-edit');
-    const gb = getKbGiteeBackupStatus();
-    return c.json({ ...r, giteeBackupQueued: gb.enabled, giteeBackup: gb });
+    // 每次知识库更新后异步排队直接备份到 GitHub（失败不影响本次保存，状态记录在 kbBackup）
+    scheduleKbBackup('kb-edit');
+    const kbBackup = getKbBackupStatus();
+    return c.json({ ...r, kbBackupQueued: kbBackup.enabled, kbBackup, giteeBackupQueued: kbBackup.enabled, giteeBackup: kbBackup });
   } catch (e) {
     return c.json({ error: e.message || '知识库保存失败' }, Number(e.status) || 400);
   }
@@ -840,11 +840,11 @@ app.post('/api/settings', async (c) => {
   if (body.moq_style !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
   else if (body.moq !== undefined) db.setSetting('moq_style', db.getSetting('moq'));
   else if (body.moq_order !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
-  // 知识库「补充资料与提示词」也属于知识库内容：每次网页保存后自动备份到 Gitee kb-backup（异步排队，不阻塞保存）
+  // 知识库「补充资料与提示词」也属于知识库内容：每次网页保存后异步排队直接备份到 GitHub kb-backup（不阻塞保存）
   const kbNotesChanged = body.kb_notes !== undefined || body.extra_prompt !== undefined;
-  if (kbNotesChanged) scheduleKbGiteeBackup('kb-notes');
-  const gb = kbNotesChanged ? getKbGiteeBackupStatus() : null;
-  return c.json({ ok: true, settings: publicSettings(), ...(gb ? { giteeBackupQueued: !!gb.enabled, giteeBackup: gb } : {}) });
+  if (kbNotesChanged) scheduleKbBackup('kb-notes');
+  const kbBackup = kbNotesChanged ? getKbBackupStatus() : null;
+  return c.json({ ok: true, settings: publicSettings(), ...(kbBackup ? { kbBackupQueued: !!kbBackup.enabled, kbBackup, giteeBackupQueued: !!kbBackup.enabled, giteeBackup: kbBackup } : {}) });
 });
 
 // ---------- 模型服务：目录 / 测试 ----------

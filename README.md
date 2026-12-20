@@ -1,7 +1,7 @@
 # wsai · WhatsApp 询盘 AI 初筛与接待台
 
 > 独立项目（独立进程 `wsai`、独立端口 `4400`、独立目录 `/opt/wsai`、独立 SQLite `data/wsai.db`、独立日志），不触碰箱包站与 tmbot 任何进程、数据库和文件。
-> 仓库：`https://gitee.com/a-whirlwind-of-joy-and-wonder/wsai.git`　域名：`wsai.tmbot.asia`
+> 仓库：`https://gitee.com/a-whirlwind-of-joy-and-wonder/wsai.git`（Gitee 代码镜像） / `https://github.com/bbhhr123/wsai.git`（GitHub 代码双备份 + 知识库备份分支 `kb-backup`）　域名：`wsai.tmbot.asia`
 
 ## 它是什么
 
@@ -47,6 +47,16 @@ npm start                   # http://127.0.0.1:4400
 - Nginx 站点 `/etc/nginx/sites-available/wsai`：`wsai.tmbot.asia` → `http://127.0.0.1:4400`，证书 certbot 单独申请
 - 数据只在 `/opt/wsai/data/`：`wsai.db`（SQLite）、`auth/`（WhatsApp 登录态）、`media/`（客户图片/文件）
 - 备份：每日拷贝 `data/wsai.db` + `data/auth/` 到 `/opt/wsai/backups/`，保留 7 天
+
+## 备份策略（v0.7.31）
+
+- **项目代码双备份**：每次发布同时推送到 Gitee（`origin`）与 GitHub（`github`），使用同一个 annotated tag（版本号、标签名、更新说明一致）。`package.json` 版本号必须与标签一致，发布时先打标签再执行：
+  ```bash
+  git tag -a v0.7.31 -m "v0.7.31: 更新说明"
+  npm run push:dual          # 推送 main + 标签到 Gitee 与 GitHub，并校验两端引用一致
+  ```
+- **知识库备份（只在 GitHub）**：服务器每次知识库更新（网页增删改 / 补充资料与提示词 / 天贸复盘回灌）后，自动按分类拆分生成 `README.md`、`manifest.json`、分类 JSON、补充资料原文，并由服务器**直接推送**到 GitHub 的 `kb-backup` 分支；Gitee 不再备份知识库。服务器 `.env` 需要 `KB_BACKUP_REPO_URL` 与 `KB_GITHUB_TOKEN`（权限仅限该仓库），凭据只保存在服务器 `.env`（600 权限），不会写入 git config 或日志。
+- 不依赖本机定时任务或桥接脚本；本机关机不影响服务器知识库自动备份。
 
 ## 接入 WhatsApp
 

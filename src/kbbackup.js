@@ -1,4 +1,5 @@
-// 知识库 Gitee 自动备份：每次知识库更新（网页增删改 / 复盘回灌）后，生成按分类拆分的备份并推送到 Gitee 的 kb-backup 分支
+// 知识库 GitHub 自动备份：每次知识库更新（网页增删改 / 补充资料与提示词 / 天贸复盘回灌）后，
+// 生成按分类拆分的备份并由服务器直接推送到 GitHub 的 kb-backup 分支（Gitee 仅保存项目代码，不再备份知识库）。
 // 目录结构：
 //   README.md                 中文说明 + 分类清单（分类名 / 分类ID / 条数 / 对应文件）
 //   manifest.json             机器可读清单（各库、各分类、文件路径、条数、版本、更新时间）
@@ -6,6 +7,8 @@
 //   general/categories/<分类>.json       通用库单分类文件（含分类信息 + items 原始条目）
 //   industry/<行业>.json                 行业技能库整库原文件
 //   industry/categories/<分类>.json      行业库单分类文件
+//   notes/kb_notes.md                    知识库「补充知识库资料」原文
+//   notes/extra_prompt.md                知识库「补充规则（追加 AI 提示词）」原文
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,13 +21,16 @@ import { getKbManageData, getKbRawFiles } from './kbmanage.js';
 
 const execFileP = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const STATUS_FILE = path.join(DATA_DIR, 'kb', '.gitee-backup-status.json');
+const STATUS_FILE = path.join(DATA_DIR, 'kb', '.kb-backup-status.json');
+const LEGACY_STATUS_FILE = path.join(DATA_DIR, 'kb', '.gitee-backup-status.json');
 const DEFAULT_REPO = path.join(ROOT, 'kb-backup-repo');
+const DEFAULT_REMOTE_URL = 'https://github.com/bbhhr123/wsai.git';
 
-function repoDir() { return process.env.KB_GITEE_REPO_DIR || DEFAULT_REPO; }
-function branchName() { return process.env.KB_GITEE_BRANCH || 'kb-backup'; }
-// 服务器无法直连 Gitee 时用 bridge 模式：服务器只在本机 git 生成分类备份提交，由本机同步助手推送 Gitee 的 kb-backup 分支
-function pushMode() { return process.env.KB_GITEE_PUSH_MODE === 'bridge' ? 'bridge' : 'direct'; }
+function repoDir() { return process.env.KB_BACKUP_REPO_DIR || process.env.KB_GITEE_REPO_DIR || DEFAULT_REPO; }
+function branchName() { return process.env.KB_BACKUP_BRANCH || process.env.KB_GITEE_BRANCH || 'kb-backup'; }
+// 显式配置远端时（线上 .env 配置 GitHub 地址）每次同步前校正 origin；未配置时沿用仓库现有 origin，便于测试与迁移
+function configuredRemoteUrl() { return String(process.env.KB_BACKUP_REPO_URL || process.env.KB_GITEE_REMOTE || '').trim(); }
+function kbToken() { return String(process.env.KB_GITHUB_TOKEN || process.env.KB_BACKUP_TOKEN || process.env.GITHUB_TOKEN || '').trim(); }
 
 function bjMinute(ts = Date.now()) {
   try {
@@ -45,11 +51,26 @@ const REASON_LABELS = {
   init: '初始化备份',
 };
 
+function sameCommit(a, b) {
+  const x = String(a || '').trim();
+  const y = String(b || '').trim();
+  return !!x && !!y && (x === y || x.startsWith(y) || y.startsWith(x));
+}
+
 function readStatus() {
-  try {
-    const s = JSON.parse(fs.readFileSync(STATUS_FILE, 'utf8'));
-    return s && typeof s === 'object' ? s : {};
-  } catch { return {}; }
+  for (const file of [STATUS_FILE, LEGACY_STATUS_FILE]) {
+    try {
+      const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!s || typeof s !== 'object') continue;
+      return {
+        ...s,
+        // 兼容旧版 Gitee bridge 状态字段（迁移后统一写入新状态文件）
+        lastGithubCommit: s.lastGithubCommit || s.lastGiteeCommit || '',
+        lastGithubSyncAt: s.lastGithubSyncAt || s.lastGiteeSyncAt || '',
+      };
+    } catch {}
+  }
+  return {};
 }
 
 function writeStatus(patch) {
@@ -64,18 +85,19 @@ function writeStatus(patch) {
 }
 
 export function isKbGiteeBackupEnabled() {
-  if (process.env.KB_GITEE_DISABLE === '1') return false;
+  if (process.env.KB_BACKUP_DISABLE === '1' || process.env.KB_GITEE_DISABLE === '1') return false;
   try { return fs.existsSync(path.join(repoDir(), '.git')); } catch { return false; }
 }
+export const isKbBackupEnabled = isKbGiteeBackupEnabled;
 
 export function getKbGiteeBackupStatus() {
   const s = readStatus();
-  const mode = pushMode();
   const lastCommit = s.lastCommit || '';
-  const lastGiteeCommit = s.lastGiteeCommit || '';
+  const lastGithubCommit = s.lastGithubCommit || '';
   return {
     enabled: isKbGiteeBackupEnabled(),
-    mode,
+    mode: 'direct',
+    provider: 'github',
     branch: branchName(),
     lastAttemptAt: s.lastAttemptAt || '',
     lastSuccessAt: s.lastSuccessAt || '',
@@ -84,12 +106,12 @@ export function getKbGiteeBackupStatus() {
     lastError: s.lastError || '',
     lastChanged: !!s.lastChanged,
     lastCategoryFiles: Number(s.lastCategoryFiles || 0),
-    lastGiteeSyncAt: s.lastGiteeSyncAt || '',
-    lastGiteeCommit,
-    pendingGitee: mode === 'bridge' && !!lastCommit
-      && !(lastGiteeCommit && (lastGiteeCommit === lastCommit || lastCommit.startsWith(lastGiteeCommit) || lastGiteeCommit.startsWith(lastCommit))),
+    lastGithubSyncAt: s.lastGithubSyncAt || '',
+    lastGithubCommit,
+    pendingGithub: !!lastCommit && !sameCommit(lastGithubCommit, lastCommit),
   };
 }
+export const getKbBackupStatus = getKbGiteeBackupStatus;
 
 function safeBaseName(id) {
   const s = String(id || 'section').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80);
@@ -113,6 +135,17 @@ function writeFileAtomic(file, content) {
   catch { fs.writeFileSync(file, content, 'utf8'); try { fs.unlinkSync(tmp); } catch {} }
 }
 
+function sanitizeGitError(e) {
+  let msg = String(e?.stderr || e?.message || e || 'GitHub 备份失败');
+  const token = kbToken();
+  if (token) msg = msg.split(token).join('***');
+  return msg
+    .replace(/(https?:\/\/)[^\s/@]+@/g, '$1***@')
+    .replace(/AUTHORIZATION:\s*basic\s+[A-Za-z0-9+/=]+/gi, 'AUTHORIZATION: basic ***')
+    .replace(/\bbasic\s+[A-Za-z0-9+/=]{16,}/gi, 'basic ***')
+    .replace(/\s+/g, ' ').trim().slice(0, 300);
+}
+
 function buildBackupFiles(reason) {
   const data = getKbManageData();
   const paths = getKbRawFiles();
@@ -122,6 +155,7 @@ function buildBackupFiles(reason) {
   const manifest = {
     schema: 1,
     project: 'wsai',
+    provider: 'github',
     branch: branchName(),
     generatedAt,
     reason: reason || 'manual',
@@ -181,12 +215,13 @@ function buildBackupFiles(reason) {
 
   // 中文 README：分类备注 + 下载方式
   const lines = [];
-  lines.push('# wsai 知识库自动备份（Gitee 专用分支）');
+  lines.push('# wsai 知识库自动备份（GitHub 专用分支）');
   lines.push('');
   lines.push(`- 最近备份时间（北京时间）：${generatedAt}`);
   lines.push(`- 本次触发原因：${manifest.reasonLabel}`);
-  lines.push(`- 备份分支：\`${branchName()}\`（与代码分支分开，互不干扰）`);
-  lines.push('- 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，系统自动重新生成本目录并提交推送到 Gitee；每次提交都保留历史版本。');
+  lines.push(`- 备份位置：GitHub 仓库 \`bbhhr123/wsai\` 的 \`${branchName()}\` 分支（与代码分支分开，互不干扰）`);
+  lines.push('- 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，服务器自动重新生成本目录并直接推送到 GitHub；每次提交都保留历史版本。');
+  lines.push('- 项目代码仓库每次发布同步双备份到 Gitee 与 GitHub（同一版本号、同一标签、同一更新说明）；知识库只备份到 GitHub。');
   lines.push('- 目录说明：');
   lines.push('  - `manifest.json`：机器可读清单（库、分类名称、分类 ID、条数、文件路径、版本、更新时间、备注字数）');
   lines.push('  - `general/sales_playbook.json`：通用销售谈判库整库原文件');
@@ -223,12 +258,26 @@ function buildBackupFiles(reason) {
   lines.push('');
   lines.push('## 如何按分类下载');
   lines.push('');
-  lines.push('1. 在 Gitee 打开本仓库，切到 `kb-backup` 分支，按上表进入对应文件点击「原始数据 / 下载」。');
+  lines.push(`1. 在 GitHub 打开仓库 \`bbhhr123/wsai\`，切到 \`${branchName()}\` 分支，按上表进入对应文件点击「Raw / Download」。`);
   lines.push('2. 登录 wsai 网页后台 →「知识库」选项卡 → 选中分类 → 点「导出本分类」；点「导出整库」可下载整个通用库或行业库。');
   lines.push('3. 分类 JSON 结构：`{ library, libraryName, category:{ id, label, path, count }, exportedAt, items:[...原始条目] }`。');
   lines.push('');
   files.set('README.md', lines.join('\n'));
   return { files, manifest, generatedAt, categoryFiles };
+}
+
+function gitEnv(extra = {}) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extra };
+  const token = kbToken();
+  if (token) {
+    // 通过进程环境注入 GitHub HTTP 认证头，不写入 git config / 命令行参数 / 日志
+    const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
+    const n = Number(env.GIT_CONFIG_COUNT || 0) || 0;
+    env.GIT_CONFIG_COUNT = String(n + 1);
+    env[`GIT_CONFIG_KEY_${n}`] = 'http.https://github.com/.extraheader';
+    env[`GIT_CONFIG_VALUE_${n}`] = `AUTHORIZATION: basic ${basic}`;
+  }
+  return env;
 }
 
 async function git(args, timeout = 60000) {
@@ -239,26 +288,37 @@ async function git(args, timeout = 60000) {
     timeout,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
-    env: {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
+    env: gitEnv({
       GIT_AUTHOR_NAME: authorName,
       GIT_AUTHOR_EMAIL: authorEmail,
       GIT_COMMITTER_NAME: authorName,
       GIT_COMMITTER_EMAIL: authorEmail,
-    },
+    }),
   });
   return String(stdout || '').trim();
+}
+
+async function ensureRemote() {
+  let current = '';
+  try { current = await git(['remote', 'get-url', 'origin']); } catch {}
+  const want = configuredRemoteUrl();
+  if (want) {
+    if (!current) await git(['remote', 'add', 'origin', want]);
+    else if (current !== want) await git(['remote', 'set-url', 'origin', want]);
+  } else if (!current) {
+    await git(['remote', 'add', 'origin', DEFAULT_REMOTE_URL]);
+  }
 }
 
 /** 立即同步一次（串行队列保证不并发写同一 git 工作区）；失败只记录状态，不抛出 */
 export async function syncKbBackupNow(reason = 'manual') {
   const attemptAt = bjMinute();
-  if (!isKbGiteeBackupEnabled()) {
-    const status = getKbGiteeBackupStatus();
+  if (!isKbBackupEnabled()) {
+    const status = getKbBackupStatus();
     return { ok: true, enabled: false, skipped: true, ...status };
   }
   writeStatus({ lastAttemptAt: attemptAt, lastReason: reason, lastError: '' });
+  let head = '';
   try {
     const dir = repoDir();
     const built = buildBackupFiles(reason);
@@ -274,43 +334,34 @@ export async function syncKbBackupNow(reason = 'manual') {
       await git(['commit', '--no-gpg-sign', '-m', msg]);
       changed = true;
     }
-    let head = '';
-    try { head = await git(['rev-parse', '--short', 'HEAD']); } catch {}
-    const mode = pushMode();
-    if (mode === 'direct') {
-      // 即使本次文件无变化，也尝试推送（覆盖“上次提交成功但推送失败”的重试场景）
-      await git(['push', 'origin', `HEAD:refs/heads/${branchName()}`], 90000);
-    }
-    // bridge 模式：本地提交已完成，Gitee 同步由桌面助手拉取 kb-backup 分支完成，这里不阻塞、不报错
+    try { head = await git(['rev-parse', '--short=12', 'HEAD']); } catch { try { head = await git(['rev-parse', '--short', 'HEAD']); } catch {} }
+    if (head) writeStatus({ lastCommit: head, lastReason: reason, lastChanged: changed, lastCategoryFiles: built.categoryFiles });
+
+    await ensureRemote();
+    // 即使本次文件无变化，也尝试推送（覆盖“上次提交成功但推送失败”的重试场景）
+    await git(['push', 'origin', `HEAD:refs/heads/${branchName()}`], 90000);
+    const now = bjMinute();
     const status = {
-      lastSuccessAt: bjMinute(), lastCommit: head, lastReason: reason, lastError: '',
-      lastChanged: changed, lastCategoryFiles: built.categoryFiles,
+      lastSuccessAt: now, lastCommit: head, lastGithubCommit: head, lastGithubSyncAt: now,
+      lastReason: reason, lastError: '', lastChanged: changed, lastCategoryFiles: built.categoryFiles,
     };
     writeStatus(status);
-    return { ok: true, enabled: true, changed, ...status, ...getKbGiteeBackupStatus() };
+    return { ok: true, enabled: true, changed, ...status, ...getKbBackupStatus() };
   } catch (e) {
-    const msg = String(e?.stderr || e?.message || e || 'Gitee 备份失败')
-      .replace(/(https?:\/\/)[^\s/@]+@/g, '$1***@')
-      .replace(/\s+/g, ' ').trim().slice(0, 300);
-    writeStatus({ lastError: msg, lastReason: reason });
-    try { console.warn('[kb-backup] Gitee 备份失败:', msg); } catch {}
-    return { ok: false, enabled: true, error: msg, ...getKbGiteeBackupStatus() };
+    const msg = sanitizeGitError(e);
+    writeStatus({ lastError: msg, lastReason: reason, ...(head ? { lastCommit: head } : {}) });
+    try { console.warn('[kb-backup] GitHub 备份失败:', msg); } catch {}
+    return { ok: false, enabled: true, error: msg, ...getKbBackupStatus() };
   }
-}
-
-/** 桌面同步助手把某个提交推送到 Gitee 后回写同步状态（服务器状态文件） */
-export function markKbGiteePushed(commit) {
-  const sha = String(commit || '').trim().slice(0, 12);
-  if (!sha) throw new Error('缺少提交号');
-  writeStatus({ lastGiteeCommit: sha, lastGiteeSyncAt: bjMinute(), lastError: '' });
-  return getKbGiteeBackupStatus();
 }
 
 let backupQueue = Promise.resolve();
 /** 串行排队：每次调用对应一次备份；连续修改时后一次会读到最新知识库，确保最终状态一定落备份 */
-export function scheduleKbGiteeBackup(reason = 'kb-edit') {
-  if (!isKbGiteeBackupEnabled()) return Promise.resolve({ ok: true, enabled: false, skipped: true });
+export function scheduleKbBackup(reason = 'kb-edit') {
+  if (!isKbBackupEnabled()) return Promise.resolve({ ok: true, enabled: false, skipped: true });
   const job = backupQueue.then(() => syncKbBackupNow(reason), () => syncKbBackupNow(reason));
   backupQueue = job.catch(() => {});
   return job;
 }
+// 兼容旧调用名
+export const scheduleKbGiteeBackup = scheduleKbBackup;

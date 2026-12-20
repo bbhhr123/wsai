@@ -377,7 +377,7 @@ export function mutateKb(input = {}) {
 }
 
 export const _kbFiles = { playbookFile: PLAYBOOK_FILE, industryFile };
-/** 当前生效的知识库原始文件路径（供 Gitee 备份同步读取） */
+/** 当前生效的知识库原始文件路径（供 GitHub 备份同步读取） */
 export function getKbRawFiles() {
   return { general: PLAYBOOK_FILE, industry: industryFile(), industryKey: activeIndustryKey() };
 }

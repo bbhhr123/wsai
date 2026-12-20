@@ -15,7 +15,7 @@ const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'assertion fai
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, ...(detail ? { detail: String(detail) } : {}) }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail && !ok ? ' :: ' + detail : '')); };
 
-// 0) 静态 & 语法：全部 JS --check、静态资源 v39、关键修复存在、旧的“人工出站不翻译”排除逻辑已移除
+// 0) 静态 & 语法：全部 JS --check、静态资源 v40、关键修复存在、旧的“人工出站不翻译”排除逻辑已移除
 try {
   const jsFiles = fs.readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => 'src/' + f);
   jsFiles.push('public/app.js', 'scripts/review-chats.mjs', 'scripts/kb-backup.mjs');
@@ -29,7 +29,7 @@ try {
   const pipe = read('src/pipeline.js');
   const srv = read('src/server.js');
   const ok = bad.length === 0
-    && html.includes('/app.js?v=39') && html.includes('/style.css?v=39')
+    && html.includes('/app.js?v=40') && html.includes('/style.css?v=40')
     && html.includes('id="btnKbDownload"') && html.includes('id="btnKbDownloadLib"')
     && html.includes('id="chatBadge"') && html.includes('class="grade-pick"') && app.includes('setContactGrade') && app.includes('grade_manual') && app.includes('gradeOptionsHtml') && app.includes('id="infoGradeSelect"') && app.includes('id="pmGrade"') && srv.includes('grade_manual = grade ? 1 : 0') && read('src/screen.js').includes('manualGrade || aiGrade')
     && app.includes('function msgHasMeaningfulTranslation') && app.includes('function msgCanTranslate')
@@ -42,10 +42,10 @@ try {
     && pipe.includes('manualTranslated = 1') && pipe.includes("manual: m.dir === 'out'")
     && pipe.includes('noNeed: true') && pipe.includes('cachedMeta.noTranslate')
     && !pipe.includes("if (m.dir === 'out' && m.sender === 'human') return { translated")
-    && srv.includes("app.get('/api/kb/manage/download'") && srv.includes("scheduleKbGiteeBackup('kb-edit')")
-    && srv.includes("scheduleKbGiteeBackup('kb-notes')")
+    && srv.includes("app.get('/api/kb/manage/download'") && srv.includes("scheduleKbBackup('kb-edit')")
+    && srv.includes("scheduleKbBackup('kb-notes')")
     && read('src/kbbackup.js').includes("notes/kb_notes.md") && read('src/kbbackup.js').includes("notes/extra_prompt.md");
-  check('语法检查 + v39 静态资源 + 气泡翻译/同语言无需翻译/复制译文标签/占位/Esc/知识库下载与备份接入', ok, `bad=${bad.join(',')}`);
+  check('语法检查 + v40 静态资源 + 气泡翻译/同语言无需翻译/复制译文标签/占位/Esc/知识库下载与备份接入', ok, `bad=${bad.join(',')}`);
 } catch (e) { check('语法检查 + v37 静态资源 + 关键修复存在', false, e.message); }
 
 // 准备临时知识库与 DB 环境
@@ -165,7 +165,7 @@ try {
   assert(coreFile.category.id === 'core' && coreFile.category.label === '核心原则' && coreFile.items.some((x) => String(x).includes('QA730 自动备份规则测试')), 'core category file content');
   assert(ind.categories.some((c) => c.id === 'glossary' && c.label.includes('箱包术语') && fs.existsSync(path.join(repo, c.file))), 'industry categories');
   const readme = fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
-  assert(readme.includes('分类清单与下载') && readme.includes('核心原则') && readme.includes('箱包术语') && readme.includes('行业技能库'), 'readme categories');
+  assert(readme.includes('分类清单与下载') && readme.includes('核心原则') && readme.includes('箱包术语') && readme.includes('行业技能库') && readme.includes('GitHub'), 'readme categories');
   assert(git(remote, ['log', '--oneline', '--all']).split('\n').filter(Boolean).length === 3, 'remote got commits');
   // 行业库修改同样触发新提交
   const indAdd = kbmanage.mutateKb({ library: 'industry', section: 'glossary', action: 'add', text: 'QA730 箱包术语备份测试' });
@@ -240,7 +240,7 @@ try {
   const cookie = (lr.headers.getSetCookie?.()[0] || lr.headers.get('set-cookie') || '').split(';')[0];
   const H = { 'Content-Type': 'application/json', Cookie: cookie };
   const man0 = await (await fetch(base + '/api/kb/manage', { headers: H })).json();
-  assert(man0.giteeBackup && man0.giteeBackup.enabled === true, 'giteeBackup not enabled: ' + JSON.stringify(man0.giteeBackup));
+  assert(man0.kbBackup && man0.kbBackup.enabled === true && man0.kbBackup.provider === 'github', 'kbBackup not enabled: ' + JSON.stringify(man0.kbBackup));
   const dl = await fetch(base + '/api/kb/manage/download?library=general&section=core', { headers: H });
   const dlj = await dl.json();
   const dlHead = dl.headers.get('content-disposition') || '';
@@ -259,7 +259,7 @@ try {
   // 网页新增 -> 等待异步 Gitee 备份完成并真正推到远端
   const addRes = await fetch(base + '/api/kb/manage', { method: 'POST', headers: H, body: JSON.stringify({ library: 'general', section: 'core', action: 'add', text: 'QA730 网页保存自动备份' }) });
   const addJson = await addRes.json();
-  assert(addRes.status === 200 && addJson.ok && addJson.giteeBackupQueued === true, 'add route/queue: ' + JSON.stringify(addJson));
+  assert(addRes.status === 200 && addJson.ok && addJson.kbBackupQueued === true, 'add route/queue: ' + JSON.stringify(addJson));
   let pushed1 = false; let lastMan = null;
   for (let n = 0; n < 80; n++) {
     const remoteCount = Number(git(sRemote, ['rev-list', '--count', 'kb-backup']));
@@ -278,7 +278,7 @@ try {
   // 网页删除 -> 再产生一次备份提交并推送
   const delRes = await fetch(base + '/api/kb/manage', { method: 'POST', headers: H, body: JSON.stringify({ library: 'general', section: 'core', action: 'delete', index: addJson.index, expectHash: addJson.hash }) });
   const delJson = await delRes.json();
-  assert(delRes.status === 200 && delJson.ok && delJson.giteeBackupQueued === true, 'delete route/queue');
+  assert(delRes.status === 200 && delJson.ok && delJson.kbBackupQueued === true, 'delete route/queue');
   let pushed2 = false;
   for (let n = 0; n < 80; n++) {
     if (Number(git(sRemote, ['rev-list', '--count', 'kb-backup'])) >= 3) { pushed2 = true; break; }
@@ -291,7 +291,7 @@ try {
   // 知识库「补充资料与提示词」保存 -> 同样自动备份 commit（notes 原文 + manifest + README）
   const notesRes = await fetch(base + '/api/settings', { method: 'POST', headers: H, body: JSON.stringify({ kb_notes: 'QA730 补充资料原文', extra_prompt: 'QA730 追加提示词原文' }) });
   const notesJson = await notesRes.json();
-  assert(notesRes.status === 200 && notesJson.ok && notesJson.giteeBackupQueued === true, 'notes save queue: ' + JSON.stringify(notesJson));
+  assert(notesRes.status === 200 && notesJson.ok && notesJson.kbBackupQueued === true, 'notes save queue: ' + JSON.stringify(notesJson));
   let pushed3 = false;
   for (let n = 0; n < 80; n++) {
     if (Number(git(sRemote, ['rev-list', '--count', 'kb-backup'])) >= 4) { pushed3 = true; break; }
@@ -304,9 +304,9 @@ try {
   assert(git(sRemote, ['show', 'kb-backup:notes/extra_prompt.md']) === 'QA730 追加提示词原文', 'notes extra_prompt content');
   assert(git(sRemote, ['show', 'kb-backup:README.md']).includes('notes/kb_notes.md') && git(sRemote, ['show', 'kb-backup:README.md']).includes('补充资料与提示'), 'README notes list');
   const man1 = await (await fetch(base + '/api/kb/manage', { headers: H })).json();
-  assert(man1.giteeBackup.lastSuccessAt && man1.giteeBackup.lastCommit && !man1.giteeBackup.lastError, 'status after http backup bad: ' + JSON.stringify(man1.giteeBackup));
+  assert(man1.kbBackup.lastSuccessAt && man1.kbBackup.lastCommit && man1.kbBackup.lastGithubCommit && !man1.kbBackup.lastError, 'status after http backup bad: ' + JSON.stringify(man1.kbBackup));
   const html = await (await fetch(base + '/')).text();
-  assert(html.includes('id="btnKbDownload"') && html.includes('?v=39'), 'html version/download button');
+  assert(html.includes('id="btnKbDownload"') && html.includes('?v=40'), 'html version/download button');
 
   // 客户等级手动修改 API：A/B/C 人工锁定、未评恢复自动、非法值拦截
   const Database = (await import('better-sqlite3')).default;

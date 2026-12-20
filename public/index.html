@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=39">
+  <link rel="stylesheet" href="/style.css?v=40">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -230,7 +230,7 @@
           <div id="kbItems" class="kb-items"></div>
         </div>
         <div id="kbNotesPane" class="kb-notes-pane hidden">
-          <div class="kb-tip">知识库提示：所有修改保存后立即生效，下一条 AI 回复与建议即按新知识执行。每次新增、修改、删除知识条目或保存补充资料与提示词，都会自动备份到 Gitee 的 kb-backup 分支。严禁把具体价格、报价区间、交期承诺、免费样品、定金条款写入知识库；报价与交期必须转人工确认。</div>
+          <div class="kb-tip">知识库提示：所有修改保存后立即生效，下一条 AI 回复与建议即按新知识执行。每次新增、修改、删除知识条目或保存补充资料与提示词，都会自动备份到 GitHub 的 kb-backup 分支（Gitee 仅保存项目代码）。严禁把具体价格、报价区间、交期承诺、免费样品、定金条款写入知识库；报价与交期必须转人工确认。</div>
           <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="7" maxlength="30000" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
           <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="5" maxlength="8000" placeholder="例如：客户问具体价格时先收集款式、数量、目的地，再转人工报价。"></textarea></label>
           <div class="kb-notes-foot">
@@ -431,6 +431,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=39"></script>
+  <script src="/app.js?v=40"></script>
 </body>
 </html>
