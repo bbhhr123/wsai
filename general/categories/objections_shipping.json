@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:36",
+  "libraryUpdatedAt": "2026-12-21 11:43",
   "category": {
     "id": "objections.shipping",
     "label": "异议处理 / shipping",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T03:36:26.319Z",
+  "exportedAt": "2026-12-21T03:43:39.548Z",
   "items": [
     "客户问运费/发货：先问清收货国家、地址、邮编和数量；没有真实地址时不估算运费，只说明运费需按地址由业务员核算。",
     "客户问贸易术语：可解释 FOB/CIF/DAP/DDP 含义差异，不报运费数字或到岸价；具体条款由业务员在正式报价单确认。"

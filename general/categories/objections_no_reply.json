@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:36",
+  "libraryUpdatedAt": "2026-12-21 11:43",
   "category": {
     "id": "objections.no_reply",
     "label": "异议处理 / 不回复",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T03:36:26.319Z",
+  "exportedAt": "2026-12-21T03:43:39.548Z",
   "items": [
     "客户沉默：换一个具体角度轻跟进（匹配新款方向、确认一个关键参数、问一个容易回答的小问题），不要只发 just checking in。",
     "连续未回：控制次数，不刷屏；把重点放在“给客户一个新价值/新选择”上。"

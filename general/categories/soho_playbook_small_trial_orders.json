@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:36",
+  "libraryUpdatedAt": "2026-12-21 11:43",
   "category": {
     "id": "soho_playbook.small_trial_orders",
     "label": "SOHO 手册 / 小单 / 试单",
@@ -12,7 +12,7 @@
     ],
     "count": 4
   },
-  "exportedAt": "2026-12-21T03:36:26.319Z",
+  "exportedAt": "2026-12-21T03:43:39.549Z",
   "items": [
     "客户说 first order / trial order / 小单试卖：不要马上拒绝也不要擅自承诺低于 MOQ；先认同试单是稳妥做法，问清目标款式、数量和销售渠道，再说明起订量口径（每款/每单）并记录给业务员评估。",
     "客户数量低于 MOQ：先肯定兴趣，说明常规起订量（以设置页为准），不要编造更低 MOQ；可以建议先确定款式和配色，等批量或拼款时再安排，具体能否灵活由业务员确认。",

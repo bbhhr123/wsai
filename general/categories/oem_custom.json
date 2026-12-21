@@ -2,7 +2,7 @@
   "library": "general",
   "libraryName": "通用销售谈判库",
   "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:36",
+  "libraryUpdatedAt": "2026-12-21 11:43",
   "category": {
     "id": "oem_custom",
     "label": "OEM / ODM 定制",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-21T03:36:26.319Z",
+  "exportedAt": "2026-12-21T03:43:39.548Z",
   "items": [
     "客户问 OEM/ODM：先回答我们能做的具体方式——定制 logo（刺绣/丝印/硅胶标/金属牌/织标）、定制颜色/材质、定制包装、贴牌；再问客户想改什么、有没有参考图或技术资料。",
     "客户发来 logo 或设计图：确认位置、尺寸、颜色和工艺偏好；需要制版/开模时说明由业务员评估费用与工艺可行性，不擅自报价或承诺。",
