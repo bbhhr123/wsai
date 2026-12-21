@@ -183,7 +183,7 @@ try {
     unauth.status === 401 && lr.status === 200 && parallel.every((s) => s === 200)
     && after === before + 10 && badText.status === 400 && settingsRes.status === 200
     && sj.settings?.kb_notes === 'QA729 补充资料' && sj.settings?.extra_prompt === 'QA729 提示词'
-    && html.includes('id="tabKb"') && html.includes('?v=42'));
+    && html.includes('id="tabKb"') && html.includes('?v=43'));
 } finally {
   try { server.kill(); } catch {}
   await sleep(400);

@@ -54,7 +54,7 @@ try {
   const versionOk = /^0\.7\.(?:3[2-9]|[4-9]\d)$/.test(pkg.version) && lock.version === pkg.version && lock.packages?.['']?.version === pkg.version;
   const conds = {
     version: versionOk,
-    assets: html.includes('/app.js?v=42') && html.includes('/style.css?v=42'),
+    assets: html.includes('/app.js?v=43') && html.includes('/style.css?v=43'),
     followBtn: html.includes('id="btnFollowToggle"') && html.includes('整体沉默跟进开关') && html.includes('id="setFollowEnabled"') && html.includes('id="setFollowAfter" type="number" min="15"') && html.includes('id="setFollowMax"'),
     appApi: app.includes('/followup`') && app.includes('followupInfoText'),
     serverRoute: srv.includes("app.post('/api/contacts/:jid/followup'"),

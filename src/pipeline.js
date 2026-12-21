@@ -699,13 +699,14 @@ function extract(msg) {
   if (ctx?.quotedMessage) {
     const qm = unwrap(ctx.quotedMessage);
     let qt = '';
+    let qtype = 'text';
     if (qm.conversation) qt = qm.conversation;
     else if (qm.extendedTextMessage) qt = qm.extendedTextMessage.text || '';
-    else if (qm.imageMessage) qt = qm.imageMessage.caption || '[图片]';
-    else if (qm.videoMessage) qt = qm.videoMessage.caption || '[视频]';
-    else if (qm.documentMessage) qt = qm.documentMessage.caption || `[文件: ${qm.documentMessage.fileName || ''}]`;
-    else if (qm.audioMessage) qt = '[语音]';
-    else if (qm.stickerMessage) qt = '[贴纸]';
+    else if (qm.imageMessage) { qtype = 'image'; qt = qm.imageMessage.caption || '图片'; }
+    else if (qm.videoMessage) { qtype = 'video'; qt = qm.videoMessage.caption || '视频'; }
+    else if (qm.documentMessage) { qtype = 'document'; qt = qm.documentMessage.caption || `文件: ${qm.documentMessage.fileName || ''}`; }
+    else if (qm.audioMessage) { qtype = 'audio'; qt = '语音'; }
+    else if (qm.stickerMessage) { qtype = 'sticker'; qt = '贴纸'; }
     qt = String(qt || '').trim().slice(0, 300);
     const qid = ctx.stanzaId || '';
     if (qt || qid) {
@@ -715,7 +716,14 @@ function extract(msg) {
         // 引用的是自己发的 → out；引用的是对方发的 → in
         dir = bareUser(ctx.participant) === bareUser(sockRef.user.id) ? 'out' : 'in';
       }
-      reply = JSON.stringify({ id: qid, text: known?.text?.slice(0, 300) || qt, dir });
+      reply = JSON.stringify({
+        id: qid,
+        text: known?.text?.slice(0, 300) || qt,
+        dir,
+        sender: known?.sender || '',
+        type: known?.type || qtype,
+        media: known?.media || '',
+      });
     }
   }
 
@@ -909,8 +917,8 @@ function buildReplyTo(jid, replyId) {
   if (!replyId) return { stored: '', quoted: null };
   const m = db.getMessage(String(replyId));
   if (!m || m.jid !== jid) return { stored: '', quoted: null };
-  const preview = String(m.text || '').trim() || (m.type === 'image' ? '[图片]' : m.type === 'video' ? '[视频]' : m.type === 'audio' ? '[语音]' : m.type === 'document' ? '[文件]' : '');
-  const info = { id: m.id, text: preview.slice(0, 300), dir: m.dir, sender: m.sender };
+  const preview = String(m.text || '').trim() || (m.type === 'image' ? '图片' : m.type === 'video' ? '视频' : m.type === 'audio' ? '语音' : m.type === 'document' ? '文件' : '');
+  const info = { id: m.id, text: preview.slice(0, 300), dir: m.dir, sender: m.sender, type: m.type || 'text', media: m.media || '' };
   return { stored: JSON.stringify(info), quoted: info };
 }
 

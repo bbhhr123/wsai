@@ -1823,10 +1823,58 @@ $('#infoPanel')?.addEventListener('input', (e) => {
 });
 
 function parseJsonSafe(s) { try { return JSON.parse(s); } catch { return null; } }
+const QUOTE_PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[贴纸]', '[document]', '[image]', '[video]', '[audio]', '[sticker]']);
+function quoteTypeLabel(type = '') {
+  return ({ image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' })[type] || '消息';
+}
+function messagePreviewText(m) {
+  if (!m) return '';
+  const raw = String(m.text || '').trim();
+  if (raw && !QUOTE_PLACEHOLDER_TEXTS.has(raw)) return raw.slice(0, 300);
+  return quoteTypeLabel(m.type);
+}
 function quoteOf(m) {
   if (!m || !m.reply_to) return null;
   const q = parseJsonSafe(m.reply_to);
-  return q && (q.text || q.id) ? q : null;
+  if (!q || typeof q !== 'object') return null;
+
+  // 后端已按引用 ID 回填媒体；前端再用当前已加载消息兜底一次，保证乐观渲染和旧接口缓存也能显示图。
+  if (q.id) {
+    const ref = (state.messages || []).find((x) => String(x.id) === String(q.id));
+    if (ref) {
+      q.type = q.type || ref.type || 'text';
+      q.media = q.media || ref.media || '';
+      q.dir = q.dir || ref.dir || '';
+      q.sender = q.sender || ref.sender || '';
+      if (!q.text || QUOTE_PLACEHOLDER_TEXTS.has(String(q.text))) q.text = messagePreviewText(ref);
+    }
+  }
+  if (!q.text && q.type) q.text = quoteTypeLabel(q.type);
+  return (q.text || q.id || q.media) ? q : null;
+}
+function quoteMediaUrl(q) {
+  return q && q.media && (q.type === 'image' || q.type === 'sticker')
+    ? `/api/media/${encodeURIComponent(q.media)}`
+    : '';
+}
+function quoteHtmlOf(q) {
+  if (!q) return '';
+  const who = q.dir === 'out' ? '我方' : '客户';
+  const mediaUrl = quoteMediaUrl(q);
+  const icon = ({ video: '🎥', audio: '🎤', document: '📄', sticker: '🖼️' })[q.type] || '🖼️';
+  const visual = mediaUrl
+    ? `<a class="quote-thumb" href="${esc(mediaUrl)}" target="_blank" rel="noopener noreferrer" title="打开原图" onclick="event.stopPropagation()"><img src="${esc(mediaUrl)}" alt="被引用图片" loading="lazy" decoding="async"></a>`
+    : (q.type && q.type !== 'text' ? `<span class="quote-thumb quote-thumb-icon" title="${esc(quoteTypeLabel(q.type))}">${icon}</span>` : '');
+  const jumpAttr = q.id
+    ? ` data-quote-jump="${esc(q.id)}" role="button" tabindex="0" title="点击定位原消息"`
+    : '';
+  return `<div class="quote${visual ? ' has-visual' : ''}"${jumpAttr}>
+    ${visual}
+    <div class="quote-body">
+      <div class="quote-head"><span class="quote-who">${who}</span></div>
+      <div class="quote-txt">${esc(q.text || quoteTypeLabel(q.type))}</div>
+    </div>
+  </div>`;
 }
 function mediaHtmlOf(m) {
   if (!m.media) return '';
@@ -2004,7 +2052,7 @@ function renderMessages() {
       bodyText = `<div class="bubble-placeholder">${m.type === 'image' || m.type === 'sticker' ? '🖼️' : m.type === 'video' ? '🎥' : m.type === 'audio' ? '🎤' : '📄'} ${label}${syncing ? ' · 正在获取原文件…' : ' · 原文件未加载'}</div>`;
     } else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     const q = quoteOf(m);
-    const quoteHtml = q ? `<div class="quote"><span class="quote-who">${q.dir === 'out' ? '我方' : '客户'}</span><span class="quote-txt">${esc(q.text || '消息')}</span></div>` : '';
+    const quoteHtml = quoteHtmlOf(q);
     const reaction = m.reaction ? `<div class="reaction-chip" title="表情回应">${esc(m.reaction)}</div>` : '';
     const flags = `${m.starred ? '<span class="mflag" title="已加星标">★</span>' : ''}${m.pinned ? '<span class="mflag" title="已置顶">📌</span>' : ''}`;
     const more = `<button class="msg-more" data-more="${esc(m.id)}" title="消息操作" aria-label="消息操作">⋯</button>`;
@@ -2273,6 +2321,12 @@ $('#messages').addEventListener('error', (e) => {
   box.replaceChildren(sp);
 }, true);
 $('#messages').addEventListener('click', (e) => {
+  const quoteJump = e.target.closest('[data-quote-jump]');
+  if (quoteJump && !e.target.closest('a')) {
+    e.stopPropagation();
+    jumpToMessage(quoteJump.dataset.quoteJump);
+    return;
+  }
   const more = e.target.closest('.msg-more');
   if (more) { e.stopPropagation(); const r = more.getBoundingClientRect(); openMsgMenu(more.dataset.more, r.left - 180, r.bottom + 4); return; }
   const react = e.target.closest('.reaction-chip');

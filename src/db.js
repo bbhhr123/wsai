@@ -369,9 +369,56 @@ export function bumpLastTs(jid, ts) {
   try { db.prepare('UPDATE contacts SET last_ts = CASE WHEN COALESCE(last_ts, 0) < ? THEN ? ELSE last_ts END WHERE jid = ?').run(t, t, jid); } catch {}
 }
 
+const QUOTE_PLACEHOLDER_TEXTS = new Set([
+  '[图片]', '[视频]', '[语音]', '[文件]', '[贴纸]',
+  '[image]', '[video]', '[audio]', '[document]', '[sticker]',
+]);
+
+function quoteTypeLabel(type = '') {
+  return ({ image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' })[type] || '消息';
+}
+
+/**
+ * 读取消息时补全引用快照：旧 reply_to 只存了“[图片]”文字，
+ * 这里按被引用消息 ID 回填 type/media，前端才能显示缩略图并跳转原图。
+ * 只改返回对象，不回写数据库，避免历史消息批量迁移和额外写锁。
+ */
+function hydrateMessageQuote(row) {
+  if (!row || !row.reply_to) return row;
+  let q = null;
+  try { q = JSON.parse(row.reply_to); } catch { return row; }
+  if (!q || typeof q !== 'object' || !q.id) return row;
+
+  let ref = null;
+  try {
+    ref = db.prepare('SELECT jid, dir, sender, type, text, media FROM messages WHERE id = ?')
+      .get(String(q.id));
+  } catch { ref = null; }
+
+  if (ref && (!ref.jid || ref.jid === row.jid)) {
+    q.dir = q.dir || ref.dir || '';
+    q.sender = q.sender || ref.sender || '';
+    q.type = ref.type || q.type || 'text';
+    q.media = ref.media || q.media || '';
+    const qText = String(q.text || '').trim();
+    const refText = String(ref.text || '').trim();
+    if (!qText || QUOTE_PLACEHOLDER_TEXTS.has(qText)) {
+      q.text = refText && !QUOTE_PLACEHOLDER_TEXTS.has(refText) ? refText : quoteTypeLabel(q.type);
+    }
+  } else if (!q.text) {
+    q.text = quoteTypeLabel(q.type);
+  }
+
+  row.reply_to = JSON.stringify(q);
+  return row;
+}
+
 /** 取单条消息（按需翻译用） */
 export function getMessage(id) {
-  try { return db.prepare('SELECT * FROM messages WHERE id = ?').get(id) || null; } catch { return null; }
+  try {
+    const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id) || null;
+    return hydrateMessageQuote(row);
+  } catch { return null; }
 }
 
 /** 新消息到达时创建/更新联系人；返回 { contact, isNew }
@@ -866,7 +913,7 @@ export function lastAiFollowupTs(jid) {
 }
 
 export function getMessages(jid, limit = 200) {
-  return stmtMsgsByJid.all(jid, limit).reverse();
+  return stmtMsgsByJid.all(jid, limit).reverse().map(hydrateMessageQuote);
 }
 
 export function getRecentMessages(jid, limit = 16) {
