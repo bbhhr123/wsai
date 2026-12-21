@@ -2,7 +2,7 @@
   "industry": "bags",
   "name": "箱包",
   "version": "2026-12-21-v1",
-  "updatedAt": "2026-12-21 05:13",
+  "updatedAt": "2026-12-21 11:36",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [
@@ -234,6 +234,22 @@
       "excerpt": "AI 05:10: Most of our leather styles are PU leather — good look and more affordable for bulk. If you want genuine cowhide, let me know and I",
       "why": "客户已明确 Original leather 真皮，不得以多数是 PU、更便宜反向引导 PU 或再问是否真皮；直接按真皮需求发真皮卡片/分类链接。",
       "rule": "客户明确要 original/genuine leather 真皮后，不得以多数皮款是 PU、更便宜为由反向引导 PU，也不得再问是否要真皮；直接按真皮需求发 1~2张真皮产品卡片或真皮分类链接，无匹配再请客户说明用途或转人工。"
+    },
+    {
+      "id": "rv_1797824186194_ind_13",
+      "ts": 1797824186194,
+      "createdAt": "2026-12-21 11:36",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "Syed Shahwaiz Shah",
+      "jid": "923188117563@s.whatsapp.net",
+      "type": "bare_model_no_link",
+      "severity": "high",
+      "excerpt": "AI 02:18: the soft shoulder bag SS-W7808 came to mind — it works nicely in Black and Brown, easy pair with your 3-colour plan.（无图片卡片、无产品链接）",
+      "why": "推荐具体款式禁止只发型号或纯文字描述，必须同轮附真实产品图片卡片或可点击产品页链接。",
+      "rule": "推荐任何具体款式时，禁止只发型号/SKU、纯文字产品名或空口说看这款；必须同轮附真实产品图片卡片或可点击产品页链接，两者都没有就不要提该型号，改发对应分类链接或请客户发图/链接。"
     }
   ],
   "sources": [

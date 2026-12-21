@@ -3,7 +3,7 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 05:13",
+  "generatedAt": "2026-12-21 11:36",
   "reason": "review",
   "reasonLabel": "天贸复盘回灌",
   "libraries": [
@@ -11,8 +11,8 @@
       "id": "general",
       "name": "通用销售谈判库",
       "version": "2026-12-21-v9",
-      "updatedAt": "2026-12-21 05:13",
-      "count": 539,
+      "updatedAt": "2026-12-21 11:36",
+      "count": 541,
       "rawFile": "general/sales_playbook.json",
       "categories": [
         {
@@ -1089,7 +1089,7 @@
           "path": [
             "review_rules"
           ],
-          "count": 25,
+          "count": 27,
           "file": "general/categories/review_rules.json"
         }
       ]
@@ -1098,8 +1098,8 @@
       "id": "industry",
       "name": "行业技能库（箱包）",
       "version": "2026-12-21-v1",
-      "updatedAt": "2026-12-21 05:13",
-      "count": 47,
+      "updatedAt": "2026-12-21 11:36",
+      "count": 48,
       "rawFile": "industry/bags.json",
       "categories": [
         {
@@ -1135,7 +1135,7 @@
           "path": [
             "review_rules"
           ],
-          "count": 12,
+          "count": 13,
           "file": "industry/categories/review_rules.json"
         }
       ]
