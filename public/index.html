@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=40">
+  <link rel="stylesheet" href="/style.css?v=41">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -261,6 +261,7 @@
               <div class="chat-sub" id="chatSub"></div>
             </div>
             <div class="chat-actions">
+              <button id="btnFollowToggle" class="btn sm" type="button" title="切换该客户的自动沉默跟进开关">沉默跟进: 开</button>
               <button id="btnTakeover" class="btn sm">人工接管</button>
               <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
               <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
@@ -378,13 +379,13 @@
         <p class="muted" style="font-size:12px;margin:-2px 0 0">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
 
         <div class="llm-box">
-          <div class="llm-title">AI 自动跟进</div>
+          <div class="llm-title">整体沉默跟进开关（AI 自动跟进）</div>
           <div class="grid3">
-            <label>AI 自动跟进<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
-            <label>沉默多久后跟进（分钟）<input id="setFollowAfter" type="number" min="10" max="1440"></label>
-            <label>最多自动跟进次数<input id="setFollowMax" type="number" min="1" max="10"></label>
+            <label>整体沉默跟进开关<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
+            <label>沉默间隔（分钟）<input id="setFollowAfter" type="number" min="15" max="1440" placeholder="15-1440"></label>
+            <label>每客户最多跟进次数<input id="setFollowMax" type="number" min="1" max="10" placeholder="1-10"></label>
           </div>
-          <p class="muted" style="font-size:12px;margin:0">知识库统计、补充资料与补充提示词已移至左侧「知识库」选项卡统一管理。</p>
+          <p class="muted" style="font-size:12px;margin:0">按设置严格生效（沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次）：① 只有「打开 AI 接待 + 整体开关开 + 该客户聊天框上方沉默跟进开关开」才检测自动跟进；② 每次严格等够设置的分钟数，次数严格不超过设置上限；③ 累计达到上限后，该客户永久不再自动沉默跟进（客户主动来消息时 AI 仍会正常接待回复）；④ 客户约定“明天/晚点/看完再聊”、明确拒绝或人工接管期间不跟进。</p>
         </div>
 
         <div class="llm-box">
@@ -431,6 +432,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=40"></script>
+  <script src="/app.js?v=41"></script>
 </body>
 </html>

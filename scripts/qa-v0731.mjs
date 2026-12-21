@@ -1,4 +1,4 @@
-// v0.7.31 QA：知识库备份改为服务器直连 GitHub（不再经过本机桥接/Gitee），页面文案与接口字段、错误脱敏、旧状态迁移
+// v0.7.32 QA：知识库备份改为服务器直连 GitHub（不再经过本机桥接/Gitee），页面文案与接口字段、错误脱敏、旧状态迁移
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, ...(detail ? { detail: String(detail) } : {}) }); console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail && !ok ? ' :: ' + detail : '')); };
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
 
-// 1) 静态检查：版本 0.7.31、静态资源 v40、知识库文案为 GitHub、旧桥接已移除
+// 1) 静态检查：版本 0.7.32、静态资源 v41、知识库文案为 GitHub、旧桥接已移除
 try {
   const pkg = JSON.parse(read('package.json'));
   const lock = JSON.parse(read('package-lock.json'));
@@ -30,9 +30,9 @@ try {
     if (r.status !== 0) bad.push(f);
   }
   const ok = bad.length === 0
-    && pkg.version === '0.7.31' && lock.version === '0.7.31' && lock.packages?.['']?.version === '0.7.31'
+    && pkg.version === '0.7.32' && lock.version === '0.7.32' && lock.packages?.['']?.version === '0.7.32'
     && pkg.scripts?.['push:dual'] === 'node scripts/push-dual.mjs'
-    && html.includes('/app.js?v=40') && html.includes('/style.css?v=40')
+    && html.includes('/app.js?v=41') && html.includes('/style.css?v=41')
     && html.includes('自动备份到 GitHub 的 kb-backup 分支') && !html.includes('自动备份到 Gitee')
     && app.includes("state.kb.data?.kbBackup") && app.includes('kbBackupQueued') && app.includes('lastGithubCommit') && app.includes('GitHub 已同步')
     && !app.includes('自动同步 Gitee') && !app.includes('Gitee 备份')
@@ -41,8 +41,8 @@ try {
     && kb.includes('notes/kb_notes.md') && kb.includes('notes/extra_prompt.md')
     && srv.includes('scheduleKbBackup(\'kb-edit\')') && srv.includes('scheduleKbBackup(\'kb-notes\')')
     && srv.includes('kbBackupQueued') && !fs.existsSync(path.join(ROOT, 'scripts/kb-gitee-bridge-sync.mjs'));
-  check('v0.7.31 静态检查：版本/资源 v40/ GitHub 文案与字段/旧桥接脚本已移除/脚本语法', ok, `bad=${bad.join(',')}`);
-} catch (e) { check('v0.7.31 静态检查', false, e.message); }
+  check('v0.7.32 静态检查：版本/资源 v41/ GitHub 文案与字段/旧桥接脚本已移除/脚本语法', ok, `bad=${bad.join(',')}`);
+} catch (e) { check('v0.7.32 静态检查', false, e.message); }
 
 // 准备隔离环境与本地裸仓库模拟 GitHub 远端
 process.env.DATA_DIR = path.join(tmp, 'data');
@@ -142,6 +142,6 @@ const allPass = passed === results.length;
 console.log(`QA_RESULT checks=${results.length} passed=${passed} allPass=${allPass}`);
 try {
   fs.mkdirSync(path.join(ROOT, 'logs'), { recursive: true });
-  fs.writeFileSync(path.join(ROOT, 'logs', 'qa-v0.7.31.json'), JSON.stringify({ ts: new Date().toISOString(), passed, total: results.length, allPass, results }, null, 2));
+  fs.writeFileSync(path.join(ROOT, 'logs', 'qa-v0.7.32.json'), JSON.stringify({ ts: new Date().toISOString(), passed, total: results.length, allPass, results }, null, 2));
 } catch {}
 process.exit(allPass ? 0 : 1);

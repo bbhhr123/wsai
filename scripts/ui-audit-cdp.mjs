@@ -211,7 +211,10 @@ async function runScenarios(tag, width, height, mobile) {
   await waitFor(`!document.querySelector('#settingsModal').classList.contains('hidden')`, 5000);
   await sleep(800);
   await record('settings-top', '12-settings-top');
-  await ev(`(() => { const b = document.querySelector('#settingsModal .modal-body'); if (b) b.scrollTop = b.scrollHeight; })()`);
+  await ev(`(() => { const el = document.querySelector('#setFollowEnabled')?.closest('.llm-box'); if (el) el.scrollIntoView({ block: 'center' }); return !!el; })()`);
+  await sleep(350);
+  await record('settings-followup', '12b-settings-followup');
+  await ev(`(() => { const b = document.querySelector('#settingsModal .modal-card'); if (b) b.scrollTop = b.scrollHeight; })()`);
   await sleep(300);
   await record('settings-bottom', '13-settings-bottom');
   await ev(`(() => { document.querySelector('#settingsModal [data-close]')?.click(); })()`);
@@ -221,6 +224,8 @@ async function runScenarios(tag, width, height, mobile) {
 
 const reports = [];
 reports.push(await runScenarios('pc1440', 1440, 900, false));
+reports.push(await runScenarios('pc1280', 1280, 800, false));
+reports.push(await runScenarios('pc1024', 1024, 768, false));
 reports.push(await runScenarios('m390', 390, 844, true));
 reports.push(await runScenarios('m320', 320, 568, true));
 fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify(reports, null, 2));

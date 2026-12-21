@@ -6,6 +6,7 @@ import { settingSpec } from './models.js';
 import { buildKbContext, categoryDigest, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign, buildSalesPlaybookContext } from './kb.js';
 import { formatImageRecognitionForPrompt, latestImageRecognition, recognizedProductViews } from './vision.js';
 import { ssePublish } from './realtime.js';
+import { analyzeFollowupIntent, lastCustomerTurnTexts, effectiveMinIdleMs, FOLLOWUP_LIMITS } from './followup.js';
 
 // 出站语言：AI 自动回复/跟进/建议永远不使用中文（中文只允许人工点「直接发送」原样发出）
 const NON_ZH_LANGS = new Set(['en', 'es', 'fr', 'ar', 'ru', 'pt', 'de', 'it', 'tr', 'id', 'vi', 'th', 'fa', 'ur', 'nl', 'pl', 'ja', 'ko']);
@@ -739,6 +740,55 @@ function agentIdentity(settings) {
   return { cn, en };
 }
 
+// 身份守卫：模型偶尔会临时编一个英文名（如 Sarah），与设置里的业务员身份冲突；统一纠正为配置的对外身份
+export function fixIdentityInReplies(replies, settings) {
+  const id = agentIdentity(settings);
+  const allowed = new Set([id.en, id.cn, 'orient', 'carry', 'tianmao', 'team', 'sales'].map((x) => String(x || '').trim().toLowerCase()).filter(Boolean));
+  try {
+    const co = JSON.parse(settings?.company || '{}');
+    for (const w of `${co.name || ''} ${co.nameCn || ''}`.split(/[^A-Za-z\u4e00-\u9fff]+/)) if (w) allowed.add(w.toLowerCase());
+  } catch {}
+  const stop = new Set(['our', 'your', 'their', 'his', 'her', 'the', 'this', 'that', 'these', 'those', 'from', 'with', 'for', 'and', 'but', 'not', 'sorry', 'happy', 'glad', 'here', 'just', 'also', 'only', 'very', 'more', 'most', 'good', 'great', 'best', 'new', 'hot', 'bag', 'bags', 'product', 'products', 'catalog', 'catalogue', 'design', 'leather', 'canvas', 'nylon', 'wholesale', 'factory', 'company', 'price', 'quote', 'moq']);
+  const fix = (s) => String(s || '').replace(/\b(I(?:'m| am)|[Tt]his is|My name is|I go by|You can call me)\s+([A-Z][a-z]{2,20})\b/g, (m, p, name) => {
+    const low = name.toLowerCase();
+    if (allowed.has(low) || stop.has(low)) return m;
+    return `${p} ${id.en}`;
+  });
+  return (replies || []).map((r) => ({ ...r, t: fix(r.t), zh: r.zh ? fix(r.zh) : r.zh }));
+}
+
+// 裸型号/纯产品名守卫：回复里提到具体 SKU 或完整产品名，却没有真实产品链接/对应产品卡片 → 自动补真实链接
+export function ensureProductModelHasLink(replies, { matched = [], links, cardsToSend = [], lang = 'en' } = {}) {
+  if (!links) return replies || [];
+  const normTxt = (s) => String(s || '').toLowerCase().replace(/https?:\/\/\S+/g, ' ').replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ').trim();
+  const productKey = (p) => String(p?.slug || p?.url || p?.sku || p?.title || '').toLowerCase();
+  const cardKeys = new Set((cardsToSend || []).map(productKey));
+  return (replies || []).map((r) => {
+    const raw = String(r?.t || '');
+    if (!raw) return r;
+    // 已经带官网真实链接的回复不算裸型号
+    if (/https?:\/\/(?:www\.)?orientcarry\.com\//i.test(raw)) return r;
+    const codes = [...raw.matchAll(/\b(?=[A-Z0-9-]*\d)[A-Z]{1,5}-[A-Z0-9]{1,12}(?:-[A-Z0-9]{1,12})?\b/g)].map((m) => m[0].toUpperCase());
+    const plain = normTxt(raw);
+    const titleHit = plain.length >= 10 && plain.length <= 220
+      ? (matched || []).find((p) => {
+          const t = normTxt(p?.title || '');
+          return t.length >= 12 && (plain === t || plain.includes(t) || (t.includes(plain) && plain.split(' ').length >= 3));
+        })
+      : null;
+    if (!codes.length && !titleHit) return r;
+    // 对应产品卡片会随消息发出 → 已有真实产品链接，无需重复
+    const coveredByCard = (codes.length > 0 && codes.every((c) => (cardsToSend || []).some((p) => String(p?.sku || '').toUpperCase() === c || String(p?.title || '').toUpperCase().includes(c))))
+      || (!!titleHit && cardKeys.has(productKey(titleHit)));
+    if (coveredByCard) return r;
+    const hit = (matched || []).find((p) => p?.url && (codes.some((c) => String(p.sku || '').toUpperCase() === c || String(p.title || '').toUpperCase().includes(c)) || (titleHit && productKey(p) === productKey(titleHit))));
+    const extra = hit ? productLinkText(lang, [hit], links) : catalogLinkText(lang, links, matched);
+    if (!extra) return r;
+    const extraZh = hit ? productLinkText('zh', [hit], links) : catalogLinkText('zh', links, matched);
+    return { ...r, t: `${raw}\n${extra}`, zh: r.zh ? `${r.zh}\n${extraZh}` : extraZh };
+  });
+}
+
 // —— 目录/设计/产品链接：客户索要时保证发真实官网链接（不依赖模型是否记得） ——
 const LINK_T = {
   en: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Our ${catName}: ${catUrl}\n` : ''}Full catalog: ${catalog}\nCustom design / OEM-ODM: ${custom}`,
@@ -943,14 +993,16 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
   全部分类：${links.categories}
   OEM/ODM 设计定制：${links.custom}
   在线报价：${links.quote}
-- 当前销售状态：客户索要资料次数=${pol.askCount}；需求是否清晰=${pol.qualified ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}；客户本轮是否已锁定具体某一款=${pol.specificStyleKnown ? '是' : '否'}。
-- 硬规则：先像外贸销售精英一样把客户情况聊清楚，再推荐产品，不要一上来就发目录/产品链接/产品图。
-  1) 需求未清晰（品类/款式未知，或数量、定制、市场、交期、客户类型等只知道很少）时：绝不主动发任何官网链接或产品图。客户第一句就要 catalog / 目录 / photos / 图片 / design / 设计时，先自然回应并只问最关键的一项（先问要什么类型的包/用途，再问数量或 logo 定制），不要直接甩链接，也不要只回“稍后发”。
-  2) 只有“当前允许给链接=是”时，才可以直接在回复里给真实链接：客户已锁定具体款式时，才可给该款产品页链接（/p/...）；客户只是泛泛要目录、热销款、更多照片、best sellers、catalog 而还没选定具体款式时，绝不甩某一个具体产品页链接或产品图，只给最相关的分类链接或总目录链接，并用一句话请客户看中 2~3 款后告诉你款号/发截图，我们再逐款介绍与报价。若客户已说清品类和数量，并问“最便宜/最低价/预算款/高性价比”，或说“Ok show me / 看看”接受你上一条推荐的款式：可以从【本轮相关产品/FAQ 参考】的 Matched products 里选 1~2 款合适的真实产品推荐，由系统随你的消息发真实产品图卡片。
-  3) 发产品图/产品卡片的硬规则：本轮允许发产品图=是时，系统会自动发送匹配到的 1~2 张真实产品图卡片（卡片自带产品名+真实产品页链接）。你的 replies 只需要 1 句简短自然的介绍（例如 "Got it, 50 pcs — these two styles are popular and good value:"），绝对不要再单独输出只有产品标题/只有 /p/ 链接的回复，否则会重复气泡。本轮允许发产品图=否时，绝不承诺发图/发款，也不要说“Here are our collections / Here you go / these two styles”之类却没有实际链接或卡片的话；要么先了解需求，要么按允许范围给分类/总目录链接。
-  3.1) 能发产品卡片的场景必须真的兑现：说了“these two styles / 这两款 / 2-3 styles”就保证系统会发对应 1~2 张产品卡片（不能只发一句话或只发一张残缺文字气泡）；产品卡片优先从 Matched products 里选，不要编造不存在的款名或链接。
-  4) 客户只是问做不做 OEM/ODM/定制：先回答我们能做的具体方式（logo、织标、包装等），再问客户想设计什么/有没有参考图，不要马上给一堆链接或产品。
+- 当前销售状态：本轮客户明确索要资料=${pol.asked ? '是' : '否'}；客户索要资料次数=${pol.askCount}；需求是否清晰=${pol.qualified ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}；客户本轮是否已锁定具体某一款=${pol.specificStyleKnown ? '是' : '否'}。
+- 硬规则：客户明确索要目录/画册/图片/款式/网站时，必须当轮直接兑现，不能以“先问品类”为由让客户空等；未明确索要且需求不清晰时，正常先诊断需求，不主动硬塞链接。
+  1) 本轮客户明确索要资料=是（catalog / 目录 / photos / 图片 / pics / design / 设计 / Pars ke pic / 画册 / 网站 / 款式等）时：立即给最相关分类链接或总目录链接，或由系统随回复发 1~2 张真实产品卡片；如果客户说了具体品类/用途，给对应分类链接；如果只是泛泛要目录/图片，给总目录或分类链接并请客户看中 2~3 款后发款号/截图。绝不只回“稍后发/等下发”却不带任何链接或卡片，绝不先反问“你要哪种包/数量多少”而让客户空等。
+  2) 需求未清晰且客户本轮没有明确索要资料时：不要一上来就发目录/产品链接/产品图；先自然承接并只问最关键的一项（用途/品类方向/数量/定制），再推进。
+  3) 只有“当前允许给链接=是”时，才可以在回复中给真实链接：客户已锁定具体款式时，可给该款产品页链接（/p/...）；客户只是泛泛要目录、热销款、更多照片、best sellers、catalog 而还没选定具体款式时，给最相关的分类链接或总目录链接，不要乱甩单个不相关的产品页链接；若客户已说清品类和数量并问“最便宜/最低价/高性价比”，或说“Ok show me / 看看”接受你上一条推荐：可从【本轮相关产品/FAQ 参考】Matched products 里选 1~2 款真实产品推荐，由系统随消息发真实产品图卡片。
+  4) 发产品图/产品卡片的硬规则：本轮允许发产品图=是时，系统会自动发送匹配到的 1~2 张真实产品图卡片（卡片自带产品名+真实产品页链接）。你的 replies 只需 1 句简短自然的介绍，绝对不要再单独输出只有产品标题/只有 /p/ 链接的回复，否则会重复气泡。本轮允许发产品图=否时，绝不承诺发图/发款，也不要说“Here are our collections / Here you go / these two styles”之类却没有实际链接或卡片的话。
+  4.1) 禁止裸型号：任何具体款（SKU/型号或纯文字产品名）必须同轮带真实产品页链接或真实产品卡片，不能只发一个孤零零型号/产品名让客户猜；不要编造不存在的款名、型号或链接。
   5) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
+  6) 身份一致：被问到姓名时只使用系统给你的业务员身份，绝不临时自称 Sarah/Anna 等其他英文名。
+  7) 客户约定未来再聊（“明天/晚点/看完目录再回复/let you know/let me check/kal dekhenge”等）、明确拒绝或人工已接管时：只礼貌确认并等待，不再补发链接、不主动追问、不安排沉默跟进（wait_for_customer=true，next_followup_minutes=0）。
 
 【报价纪律（硬性规定，优先级高于销售方法；先确认款式，再问清数量/地址/邮编）】
 - 当前状态：款式是否已确认=${qt.styleConfirmed ? '是' : '否'}；订购数量=${qt.qty > 0 ? qt.qty : '未提供'}；真实邮寄地址=${qt.hasAddress ? '已有' : '未提供'}；邮编=${qt.hasZip ? '已有' : '未提供'}；本轮客户是否在询价=${qt.asked ? '是' : '否'}。
@@ -996,7 +1048,8 @@ ${safeKbNotes(settings.kb_notes, 2500) || '（无）'}
 7. 客户明确是个人自用、或只要 1–2 个 → action="close"，礼貌说明网站可零售，欢迎批发时再联系。
 8. 信息采集基本完整但意向尚可 → action="finish"，继续给出下一步建议并保持对话。
 9. 其他 → action="continue"。
-10. next_followup_minutes：如果客户可能暂时不会回复（比如要考虑、等老板确认、在比价），填一个合理的再次跟进分钟数（15~4320）；无需跟进填 0。
+10. next_followup_minutes：固定填 0（兼容字段）。沉默跟进的间隔和次数完全由系统设置控制，你不需要自行安排再次跟进时间。
+11. wait_for_customer：true 表示客户已约定以后再说（明天/晚点/看完目录再回复/let you know/let me check/kal dekhenge 等）、已明确拒绝或不希望被打扰（此时 replies 仍礼貌回应当前消息，但系统会暂停该客户的沉默跟进，直到客户主动发来新消息）；其余为 false。
 
 【客户资料自动维护（每轮都要根据对话判断更新，中文填写）】
 - summary：一句话中文概括客户（身份+国家+品类+数量+意图+当前进展）。
@@ -1012,7 +1065,7 @@ ${safeKbNotes(settings.kb_notes, 2500) || '（无）'}
 - slots.address / slots.zip：只有当客户明确发来邮寄地址/邮编时才填写（保留原文），客户没给就留空，绝不编造；客户发来图片/款式链接或接受我们推荐的款式后可在 profile.note 注明已确认款式。
 
 只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释文字）：
-{"replies":[{"t":"发给客户的消息1（客户语言）","zh":"这句的中文翻译"},{"t":"消息2（可选）","zh":"中文翻译"}],"lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"address":"","zip":"","notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括","profile":{"stage":"new|contacted|quoted|sampling|won|lost","note":"中文客户备注","deal_value":0,"tags":["标签"]},"next_followup_minutes":120}`;
+{"replies":[{"t":"发给客户的消息1（客户语言）","zh":"这句的中文翻译"},{"t":"消息2（可选）","zh":"中文翻译"}],"lang":"en","slots":{"market":"","role":"wholesale|retailer|dropship|personal|unknown","product":"","qty_num":0,"custom":null,"timeline":"lt1m|1_3m|gt3m|unknown","business":null,"address":"","zip":"","notes":""},"action":"continue|handoff|finish|close","summary":"中文一句话概括","profile":{"stage":"new|contacted|quoted|sampling|won|lost","note":"中文客户备注","deal_value":0,"tags":["标签"]},"next_followup_minutes":0,"wait_for_customer":false}`;
 }
 
 function mergeProductLists(primary, secondary, limit = 3) {
@@ -1093,10 +1146,10 @@ function buildMessages(contact, history, settings, opts = {}) {
     else msgs.push({ role: 'assistant', content: txt });
   }
   if (opts.mode === 'followup') {
-    const idleMin = opts.idleMin || 60;
+    const idleMin = opts.idleMin || FOLLOWUP_LIMITS.MIN_IDLE_MIN;
     msgs.push({
       role: 'user',
-      content: `[系统内部提示，不要复述] 客户已沉默约 ${Math.round(idleMin)} 分钟，最后一条是我们发出的。请像真人业务员刚好想到客户一样，写一条自然、轻松、有价值的跟进消息（通常 1 条，最多 2 条短句；不要像客服催单，不要用 "just checking in / any update" / "following up" 这种模板开场，不要重复上次说过的话）。可以结合客户需求补一个具体有用的信息、问一个轻松的小问题或给一个低门槛建议；按当前进展更新 profile 和 next_followup_minutes。`,
+      content: `[系统内部提示，不要复述] 客户已沉默约 ${Math.round(idleMin)} 分钟，最后一条是我们发出的。发送前先检查最后一段客户消息：如果客户已经约定未来再聊（明天/晚点/看完目录再回复/let you know/let me check 等）、明确拒绝，或者最后一条是人工发出的，绝不写跟进消息——replies 返回空数组，wait_for_customer=true，next_followup_minutes=0。否则请像真人业务员刚好想到客户一样，写一条自然、轻松、有价值的跟进消息（通常 1 条，最多 2 条短句；不要像客服催单，不要用 "just checking in / any update" / "following up" 这种模板开场，不要重复上次说过的话）。可以结合客户需求补一个具体有用的信息、问一个轻松的小问题或给一个低门槛建议；按当前进展更新 profile 和 next_followup_minutes。`,
     });
   }
   return msgs;
@@ -1189,17 +1242,21 @@ function latestIntentText(history) {
 
 // ---------- 销售纪律：先诊断需求，再决定是否给链接/产品图 ----------
 // 客户“明确索要资料/目录/设计/图片/官网”的意图（比 wantsCatalogOrDesign 更严格，避免提到 custom/design 就被当成要资料）
-const INFO_ASK_RE = /\b(?:catalog(?:ue)?|brochure|directory|website|web\s?site|photos?|pictures?|images?|pics|portfolio|designs?|oem|odm)\b|cat[aá]logo|p[aá]gina web|site web|fotos?|figuras?|صور|фото|كتالوج|каталог|сайт|目录|画册|网站|官网|设计|图片|照片|产品图|款式|dise[nñ]o|dessin|تصميم|дизайн/i;
+const INFO_ASK_RE = /\b(?:catalog(?:ue)?|brochure|directory|website|web\s?site|photos?|pictures?|images?|pics?|portfolio|designs?|oem|odm|tasveer|tasweer|tasvir)\b|cat[aá]logo|p[aá]gina web|site web|fotos?|figuras?|صور|фото|كتالوج|каталог|сайт|目录|画册|网站|官网|设计|图片|照片|产品图|款式|dise[nñ]o|dessin|تصميم|дизайн/i;
 const SHOW_ASK_RE = /\b(?:send|show|share|give|need|want|see|looking for|look for|recommend|have|can i|can you|please)\b|enviar|enviarme|manda|mostrar|ver|busco|necesito|tienen|puedes|envoyer|montrer|besoin|cherche|avez|pourriez|أرسل|أريد|أبحث|عندك|покаж|пришлите|нужн|ищу|есть ли|发|看|要|需要|推荐|能否|可以/i;
 // 客户用“Please Share / send it / 发我 / 链接发一下”等短句催发上一条承诺的资料时，同样算明确索要资料
 const SHARE_ASK_WORD_RE = /\b(?:share|send|show|link|links|collection|collections|go\s+ahead|ok(?:ay)?|sure|please)\b|发|分享|链接|发我|发一下|发过来|请发|发来|发下|enviar|env[ií]ame|manda|compartir|partager|envoyer|montrer|أرسل|شارك|пришл|скинь|покаж|gönder|paylaş|kirim|bagikan|gửi|chia\s+sẻ|ส่ง|แชร์/i;
 const SHARE_NOUN_RE = /\b(?:catalog(?:ue)?|links?|collections?|styles?|designs?|models?|products?|photos?|pictures?|images?|website|page|brochure)\b|链接|目录|系列|款式|设计|图片|产品|网站|cat[aá]logo|enlace|sitio|lien|site|كتالوج|каталог|ссылки|ссылка|katalog|sản\s+phẩm|mẫu|แบบ|สินค้า/i;
 const SHARE_BLOCK_RE = /\b(?:price|cost|quote|quotation|moq|sample|samples|shipping|freight|discount|deposit|payment|order)\b|价格|多少钱|报价|起订量|样品|运费|折扣|定金|付款/i;
 const LAST_OUT_PROMISE_RE = /(?:here\s+(?:are|is)|collections?|catalog(?:ue)?|links?|styles?|designs?|products?|pages?|website|send\s+you|share|下面|以下|系列|链接|目录|款式|产品|发送|发您|发你)/i;
+const ROMAN_INFO_ASK_RE = /\b(?:pic|pics|photos?|images?|catalog(?:ue)?|katalog|tasveer|tasweer|tasvir)\b/i;
+const ROMAN_SEND_ASK_RE = /\b(?:pars|bhej|bhejo|bhej\s*do|de\s*do|dikhao|chahiye|chahie|send|share|show)\b/i;
 function explicitInfoAsk(text) {
   const s = String(text || '').trim();
   if (!s) return false;
-  return INFO_ASK_RE.test(s) && (SHOW_ASK_RE.test(s) || s.length <= 28);
+  if (INFO_ASK_RE.test(s) && (SHOW_ASK_RE.test(s) || s.length <= 28)) return true;
+  // 罗马乌尔都/印地语常见短句：Pars ke pic / pic bhejo / catalog bhej do / tasveer dikhao
+  return ROMAN_INFO_ASK_RE.test(s) && ROMAN_SEND_ASK_RE.test(s);
 }
 function isShareFollowupAsk(text, history) {
   const s = String(text || '').trim();
@@ -1290,7 +1347,8 @@ export function buildSalesPolicy(history, slots, matched, intentText) {
   const repeated = askCount >= 2;
   // 有明确品类+数量，客户在问最低价/预算款或接受刚才的款式推荐：允许给分类/产品链接与真实产品卡片
   const budgetReady = concreteDemand && (wantsBudget || acceptsOffer);
-  const canShare = qualified || repeated || budgetReady; // 允许在回复中给真实链接
+  // 复盘结论：客户明确索要目录/图片/画册时，第一轮就必须兑现（分类链接/总目录/真实卡片），不能以“先问品类数量”为由空口应付
+  const canShare = qualified || repeated || budgetReady || asked; // 允许在回复中给真实链接
   const autoLink = asked && canShare;               // 本轮客户主动索要：系统保证回复带链接
   // 只有客户本轮明确指向“具体某一款”（产品页链接、具体款号，或 this/that one 等指代）时才算已锁定具体款式；
   // 泛泛要 catalog / best sellers / photos of your styles 绝不算选款，不能自动推某个随机匹配的产品图/产品页。
@@ -1353,6 +1411,11 @@ export async function aiRespond(jid, sendWithPacing) {
   const cFresh = db.getContact(jid);
   if (!cFresh || cFresh.status !== 'ai') return { skipped: 'raced_takeover' };
   if (String(db.getSetting('ai_global') || '1') !== '1') return { skipped: 'global_off' };
+  // 约定/拒绝/人工接管守卫：客户本轮已约定未来再聊（或模型识别出类似意图）→ 本轮仍礼貌回应，但绝不安排沉默跟进
+  const customerTurnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(history));
+  const prevHoldReason = (cFresh.ai_followup_hold && cFresh.ai_followup_hold_reason) ? String(cFresh.ai_followup_hold_reason) : '';
+  const holdReason = (prevHoldReason && prevHoldReason !== 'human_takeover') ? prevHoldReason : (customerTurnIntent.hold ? customerTurnIntent.reason : (parsed.wait_for_customer === true ? 'future_appointment' : ''));
+  const waitForCustomer = !!holdReason || parsed.wait_for_customer === true;
   let replies = normReplies(parsed).slice(0, 2);
 
   const lang = customerOutLang(cFresh, parsed.lang, history);
@@ -1493,9 +1556,11 @@ export async function aiRespond(jid, sendWithPacing) {
     if (cleaned.length) replies = cleaned;
   }
 
-  // 销售纪律 + 链接/承诺硬兜底：不分享阶段清链接；未锁款只给分类/总目录；客户催发必须真带链接；空口承诺必须补链接或改问需求
+  // 销售纪律 + 链接/承诺硬兜底：不分享阶段清链接；未锁款只给分类/总目录；客户明确索要必须同轮给链接/卡片；空口承诺必须补链接或改问需求
   if (action !== 'close') {
+    replies = fixIdentityInReplies(replies, settings);
     replies = enforceLinkAndPromise(replies, { policy, quote, links, matched, lang, willSendCards: cardsToSend.length > 0 });
+    replies = ensureProductModelHasLink(replies, { matched, links, cardsToSend, lang });
   }
   // 最终文本兜底：① 客户数量/款式明显达标时删掉多余 MOQ 说教；② 与最近已发消息过像的复读气泡替换成换角度的新说法
   replies = filterMoqPitchReplies(replies, lang, { history, slots, settings, inboundRecent: recentInboundWindow });
@@ -1597,8 +1662,18 @@ export async function aiRespond(jid, sendWithPacing) {
   const quoteHandoff = quoteReady && (cFresh.status !== 'human' || !cFresh.needs_human);
   const handoffNow = status === 'human' && (cFresh.status !== 'human' || !cFresh.needs_human);
   const patch = applyAiProfile(jid, cFresh, parsed, leadEff);
-  const followupMin = Math.max(0, Math.min(4320, Number(parsed.next_followup_minutes) || 0));
-  const nextAt = (status === 'ai' && followupMin >= 5) ? now + followupMin * 60000 : 0;
+  // 沉默跟进严格按设置里的间隔和次数：本轮回复后按设置沉默间隔安排下一次；客户约定/拒绝/人工接管不排期；
+  // 累计次数达到上限后标记 done，该客户永久不再自动沉默跟进（不留任何隐藏的“每日一次”覆盖设置）
+  const minIdleMs = effectiveMinIdleMs(settings);
+  const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
+  const countSoFar = Number(cFresh.ai_followups) || 0;
+  const alreadyDone = Number(cFresh.ai_followup_done || 0) === 1;
+  const quotaLeft = !alreadyDone && countSoFar < maxF;
+  const followupOn = Number(cFresh.ai_followup_on ?? 1) !== 0;
+  const doneFlag = (alreadyDone || countSoFar >= maxF) ? 1 : 0;
+  const nextAt = (status === 'ai' && !waitForCustomer && followupOn && quotaLeft) ? now + minIdleMs : 0;
+  const finalHold = waitForCustomer || status === 'human';
+  const finalHoldReason = waitForCustomer ? (holdReason || 'future_appointment') : (status === 'human' ? 'human_takeover' : '');
   db.updateContact(jid, {
     ...patch,
     slots, grade, score,
@@ -1607,6 +1682,10 @@ export async function aiRespond(jid, sendWithPacing) {
     bot_turns: (cFresh.bot_turns || 0) + 1,
     last_ts: now,
     ai_next_followup_at: nextAt,
+    ai_followup_done: doneFlag,
+    ai_followup_hold: finalHold ? 1 : 0,
+    ai_followup_hold_ts: finalHold ? (waitForCustomer && cFresh.ai_followup_hold_ts && holdReason ? Number(cFresh.ai_followup_hold_ts) || now : now) : 0,
+    ai_followup_hold_reason: finalHoldReason,
   });
   try {
     const gradeChanged = (cFresh.grade || '') !== (grade || '');
@@ -1640,7 +1719,7 @@ function followupBackoff(jid, reason) {
   const delayMin = Math.min(120, 10 * Math.pow(2, Math.min(4, n - 1))); // 10 / 20 / 40 / 80 / 120 分钟
   try {
     const c = db.getContact(jid);
-    if (c && c.status === 'ai') db.updateContact(jid, { ai_next_followup_at: Date.now() + delayMin * 60000 });
+    if (c && c.status === 'ai' && !c.ai_followup_hold && Number(c.ai_followup_on ?? 1) !== 0 && Number(c.ai_followup_done || 0) !== 1) db.updateContact(jid, { ai_next_followup_at: Date.now() + delayMin * 60000 });
   } catch {}
   return delayMin;
 }
@@ -1651,14 +1730,29 @@ export async function aiFollowup(jid, sendWithPacing) {
   if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
   const contact = db.getContact(jid);
   if (!contact || contact.status !== 'ai') return { skipped: 'not_ai' };
+  if (Number(contact.ai_followup_on ?? 1) === 0) return { skipped: 'followup_off' };
+  if (Number(contact.ai_followup_done || 0) === 1) return { skipped: 'followup_exhausted' };
   if (db.getOutCountToday() >= config.ai.maxOutPerDay - 2) return { skipped: 'daily_cap' };
   const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
-  if ((contact.ai_followups || 0) >= maxF) return { skipped: 'max_followups' };
-  // 发送前再确认一次：客户没有新回复、最后一条仍是发出的消息
-  const recent = db.getRecentMessages(jid, 2);
+  if ((contact.ai_followups || 0) >= maxF) {
+    db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
+    return { skipped: 'max_followups' };
+  }
+  // 硬守卫①：客户约定未来再聊 / 明确拒绝 / 人工接管中 → 绝不自动跟进
+  if (contact.ai_followup_hold) return { skipped: 'followup_hold' };
+  // 硬守卫②：严格按设置的沉默间隔，未到时间绝不调用模型
+  const minIdleMs = effectiveMinIdleMs(settings);
+  const recent = db.getRecentMessages(jid, 24);
   const last = recent[recent.length - 1];
   if (!last || last.dir !== 'out') return { skipped: 'awaiting_reply' };
-  const history = db.getRecentMessages(jid, 24);
+  if (Date.now() - (Number(last.ts) || Number(contact.last_ts) || 0) < minIdleMs) return { skipped: 'too_soon' };
+  // 硬守卫③：最后一段客户来信已约定“明天/晚点/看完再回复/let you know”等 → 暂停，不调用模型
+  const turnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(recent));
+  if (turnIntent.hold) {
+    db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold: 1, ai_followup_hold_ts: Date.now(), ai_followup_hold_reason: turnIntent.reason });
+    return { skipped: 'followup_hold' };
+  }
+  const history = recent;
   let parsed = null;
   try { parsed = await requestAiTurn(contact, history, settings, 'followup'); }
   catch (e) {
@@ -1667,10 +1761,19 @@ export async function aiFollowup(jid, sendWithPacing) {
     return { error: 'llm' };
   }
   if (!parsed) { followupBackoff(jid, 'bad_json'); return { skipped: 'bad_json' }; }
-  // LLM 期间客户可能刚回信
+  // LLM 期间客户可能刚回信 / 人工可能刚接管 / 开关可能被关 / 客户可能已约定未来再聊
   const check = db.getRecentMessages(jid, 1);
   const cNow = db.getContact(jid);
-  if (!cNow || cNow.status !== 'ai' || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
+  if (!cNow || cNow.status !== 'ai' || cNow.ai_followup_hold || Number(cNow.ai_followup_on ?? 1) === 0 || Number(cNow.ai_followup_done || 0) === 1 || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
+  if ((cNow.ai_followups || 0) >= maxF) {
+    db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
+    return { skipped: 'max_followups' };
+  }
+  // 模型判断当前不该跟进（约定未来/拒绝/人工已介入）→ 不发送、不排期、写 hold
+  if (parsed.wait_for_customer === true) {
+    db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold: 1, ai_followup_hold_ts: Date.now(), ai_followup_hold_reason: turnIntent.reason || 'future_appointment' });
+    return { skipped: 'followup_hold' };
+  }
 
   const fuRecentIn = history.filter((m) => m && m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
   const lang = customerOutLang(contact, parsed.lang, history);
@@ -1688,6 +1791,8 @@ export async function aiFollowup(jid, sendWithPacing) {
   }
   replies = filterMoqPitchReplies(replies, lang, { history, slots: cNow.slots || {}, settings, inboundRecent: fuRecentIn });
   replies = filterDuplicateReplies(replies, history, lang, { inboundRecent: fuRecentIn });
+  replies = fixIdentityInReplies(replies, settings);
+  replies = ensureProductModelHasLink(replies, { matched: [], links: siteLinks(lang), cardsToSend: [], lang });
   // 出站语言硬守卫（跟进）：客户不是中文客户时，发出的每条消息绝不能含中文；模型跑偏则强制翻译或丢弃
   {
     const fixed = [];
@@ -1709,7 +1814,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   try {
     for (const r of replies) {
       const live = db.getContact(jid);
-      if (!live || live.status !== 'ai' || String(db.getSetting('ai_global') || '1') !== '1') { fuRaced = true; break; }
+      if (!live || live.status !== 'ai' || live.ai_followup_hold || Number(live.ai_followup_on ?? 1) === 0 || Number(live.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') { fuRaced = true; break; }
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       const sentId = sendWithPacing ? await sendWithPacing(jid, r.t) : await sendFn(jid, r.t);
       const ts = Date.now();
@@ -1722,29 +1827,50 @@ export async function aiFollowup(jid, sendWithPacing) {
     console.warn('[ai-fu] 发送失败:', e.message);
     if (!sent.length) { followupBackoff(jid, 'send'); return { error: 'send' }; }
   }
-  if (fuRaced) return { skipped: 'raced', bubbles: sent.length };
+  if (fuRaced) {
+    // 已实际发出消息（如发送过程中老板关闭开关/接管）：仍如实累计本次并写入永久停止标记，绝不能漏计导致以后超出上限
+    if (sent.length) {
+      try {
+        const cR = db.getContact(jid);
+        if (cR) {
+          const count = (Number(cR.ai_followups) || 0) + 1;
+          const maxReached = count >= maxF;
+          db.updateContact(jid, {
+            ai_followups: count, ai_last_followup_at: Date.now(),
+            ai_followup_done: maxReached ? 1 : (Number(cR.ai_followup_done) || 0),
+            ai_next_followup_at: 0,
+          });
+          db.addEvent(jid, 'ai', `AI 主动跟进第 ${count} 次${maxReached ? '（已达设置上限，该客户此后永久停止自动沉默跟进）' : '（发送期间状态变化，后续已暂停）'}`);
+          const fc = db.getContact(jid); if (fc) ssePublish('contact', { jid, contact: fc });
+        }
+      } catch {}
+    }
+    return { skipped: 'raced', bubbles: sent.length };
+  }
   if (!sent.length) return { skipped: 'daily_cap' };
   // 发送期间若老板手动接管/回复，不能继续把 AI 跟进计数与状态写回
   const cAfter = db.getContact(jid);
-  if (!cAfter || cAfter.status !== 'ai') return { skipped: 'raced', bubbles: sent.length };
+  if (!cAfter || cAfter.status !== 'ai' || cAfter.ai_followup_hold || Number(cAfter.ai_followup_on ?? 1) === 0 || Number(cAfter.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') return { skipped: 'raced', bubbles: sent.length };
   fuFailCount.delete(jid);
   const now = Date.now();
   const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
   const manualGrade = cNow.grade_manual && ['A', 'B', 'C'].includes(cNow.grade) ? cNow.grade : '';
   const patch = applyAiProfile(jid, cNow, parsed, manualGrade ? { ...lead, grade: manualGrade } : lead);
-  const fMin = Math.max(15, Math.min(4320, Number(parsed.next_followup_minutes) || 180));
+  const nextDelayMs = effectiveMinIdleMs(settings); // 严格按设置里的沉默间隔
   const count = (cNow.ai_followups || 0) + 1;
+  const maxReached = count >= maxF;
   db.updateContact(jid, {
     ...patch,
     slots: lead.slots, grade: cNow.grade || lead.grade, score: cNow.score || lead.score,
     summary: String(parsed.summary || cNow.summary || '').slice(0, 300), lang,
     ai_followups: count, ai_last_followup_at: now,
-    ai_next_followup_at: count >= maxF ? 0 : now + fMin * 60000,
+    ai_followup_done: maxReached ? 1 : (Number(cNow.ai_followup_done) || 0),
+    ai_next_followup_at: maxReached ? 0 : now + nextDelayMs,
     last_ts: now, bot_turns: (cNow.bot_turns || 0) + 1,
   });
-  try { db.addEvent(jid, 'ai', `AI 主动跟进第 ${count} 次`); } catch {}
+  try { db.addEvent(jid, 'ai', `AI 主动跟进第 ${count} 次${maxReached ? '（已达设置上限，该客户此后永久停止自动沉默跟进）' : ''}`); } catch {}
   try { const fc = db.getContact(jid); if (fc) ssePublish('contact', { jid, contact: fc }); } catch {}
-  console.log(`[ai-fu] ${jid} followup#${count} bubbles=${sent.length} next=${count >= maxF ? 'none' : fMin + 'min'}`);
+  console.log(`[ai-fu] ${jid} followup#${count} bubbles=${sent.length} next=${maxReached ? 'none(exhausted)' : Math.round(nextDelayMs / 60000) + 'min'}`);
   return { ok: true, followups: count, bubbles: sent.length };
 }
 
@@ -1757,7 +1883,9 @@ export async function runAiFollowups(sendWithPacing) {
     const settings = db.allSettings();
     if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
     const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
-    const minIdle = Math.max(10, Number(settings.ai_followup_after_min) || 45) * 60000;
+    const minIdle = effectiveMinIdleMs(settings); // 严格使用设置里的沉默间隔（仅夹取合法范围 15~1440 分钟）
+    // 升级前累计次数已达到当前设置上限的客户补写永久停止标记，界面显示“已满”且调度永不再取
+    try { db.markFollowupsExhausted(maxF); } catch {}
     const now = Date.now();
     // LLM 刚批量失败时先冷却 2 分钟，避免每 60 秒继续打模型接口
     if (lastLlmFailAt && now - lastLlmFailAt < 2 * 60000) return { done: 0, cooldown: true };
@@ -1765,16 +1893,27 @@ export async function runAiFollowups(sendWithPacing) {
     let done = 0;
     for (const r of rows) {
       const c = db.getContact(r.jid);
-      if (!c || c.status !== 'ai') continue;
-      if ((c.ai_followups || 0) >= maxF) continue;
+      if (!c || c.status !== 'ai' || c.ai_followup_hold) continue;
+      if (Number(c.ai_followup_on ?? 1) === 0) continue; // 单客沉默跟进开关关闭
+      if (Number(c.ai_followup_done || 0) === 1) continue; // 已达上限，永久不跟进
+      if ((c.ai_followups || 0) >= maxF) {
+        db.updateContact(c.jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
+        continue;
+      }
       const lastTs = c.last_ts || 0;
       if (now - lastTs < minIdle) continue;
-      const recent = db.getRecentMessages(c.jid, 1);
-      const last = recent[recent.length - 1];
+      const recentAll = db.getRecentMessages(c.jid, 24);
+      const last = recentAll[recentAll.length - 1];
       if (!last || last.dir !== 'out') continue;
+      // 客户最后一段来信约定未来再聊/明确拒绝 → 写 hold，不调用模型
+      const turnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(recentAll));
+      if (turnIntent.hold) {
+        db.updateContact(c.jid, { ai_next_followup_at: 0, ai_followup_hold: 1, ai_followup_hold_ts: now, ai_followup_hold_reason: turnIntent.reason });
+        try { const fc = db.getContact(c.jid); if (fc) ssePublish('contact', { jid: c.jid, contact: fc }); } catch {}
+        continue;
+      }
       const due = Number(c.ai_next_followup_at) || 0;
       if (due && due > now) continue;
-      if (!due && (c.ai_followups || 0) > 0) continue; // 已跟进完且未安排下一次
       const res = await aiFollowup(c.jid, sendWithPacing);
       if (res && (res.ok || res.error)) done++;
       if (res?.error === 'llm') break; // LLM 异常立即停本轮，等全局冷却

@@ -1301,7 +1301,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -1366,7 +1366,7 @@ function renderChatHeader() {
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
-  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}`;
+  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}`;
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
   const av = $('#chatAvatar');
@@ -1388,6 +1388,18 @@ function renderChatHeader() {
   $('#chatSub').textContent = sub;
   $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
   $('#btnResume').classList.toggle('hidden', c.status === 'ai');
+  const fbtn = $('#btnFollowToggle');
+  if (fbtn) {
+    const on = Number(c.ai_followup_on ?? 1) !== 0;
+    const done = Number(c.ai_followup_done || 0) === 1;
+    fbtn.textContent = done ? '沉默跟进: 已满' : (on ? '沉默跟进: 开' : '沉默跟进: 关');
+    fbtn.classList.toggle('primary-ghost', on && !done);
+    fbtn.classList.toggle('off', !on || done);
+    fbtn.disabled = done;
+    fbtn.title = done
+      ? '该客户累计自动跟进已达设置上限，永久不再自动沉默跟进（客户来消息时 AI 仍正常回复）'
+      : (c.status !== 'ai' ? '当前未处于 AI 接待状态，开关将在交还 AI 后生效' : '点击切换该客户的自动沉默跟进开关');
+  }
 }
 
 // 对话页默认提示：未保存为联系人的会话显示「是否添加此联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
@@ -1513,6 +1525,17 @@ function adCardHtml(ad) {
   </div>`;
 }
 
+function followupInfoText(c) {
+  let s = `${c.ai_followups || 0} 次`;
+  if (Number(c.ai_followup_done || 0) === 1) return s + ' · 已达上限（永久停止）';
+  if (Number(c.ai_followup_on ?? 1) === 0) return s + ' · 单客开关已关闭';
+  if (c.ai_followup_hold) {
+    const reason = { future_appointment: '客户约定以后再聊', customer_stop: '客户明确拒绝', human_takeover: '人工接管中' }[c.ai_followup_hold_reason] || '等待中';
+    return `${s} · 已暂停（${reason}）`;
+  }
+  if (c.ai_next_followup_at) s += ' · 下次 ' + fmtTime(c.ai_next_followup_at);
+  return s;
+}
 function renderInfoPanel() {
   const panel = $('#infoPanel');
   panel.classList.toggle('hidden', !state.infoOpen);
@@ -1525,7 +1548,7 @@ function renderInfoPanel() {
   const renderSig = JSON.stringify([
     c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
     c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
-    c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at,
+    c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at, c.ai_followup_on ?? 1, c.ai_followup_done || 0, c.ai_followup_hold || 0, c.ai_followup_hold_reason || '',
     c.phone, s, (state.events || []).length, (state.events || [])[0]?.id || '', (state.events || []).map((ev) => `${ev.id}:${ev.ts}`).slice(0, 3).join(','),
     (state.starred || []).map((m) => m.id).join(','),
     (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(','), adTitle,
@@ -1599,7 +1622,7 @@ function renderInfoPanel() {
       ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
       ${kv('广告来源', adTitle)}
       ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
-      ${kv('AI 自动跟进', `${c.ai_followups || 0} 次${c.ai_next_followup_at ? ' · 下次 ' + fmtTime(c.ai_next_followup_at) : ''}`)}
+      ${kv('AI 自动跟进', followupInfoText(c))}
     </div>
 
     <div class="info-sec">已加星标消息</div>
@@ -2592,6 +2615,20 @@ $('#btnTakeover').addEventListener('click', async () => {
     loadThread(true);
   } catch (e) { toast(e.message); }
 });
+$('#btnFollowToggle').addEventListener('click', async () => {
+  const c = state.contact;
+  if (!c) return;
+  const curOn = Number(c.ai_followup_on ?? 1) !== 0;
+  try {
+    const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/followup`, { method: 'POST', body: { enabled: !curOn } });
+    if (r.contact) state.contact = r.contact;
+    toast(!curOn ? '已开启该客户的沉默跟进' : '已关闭该客户的沉默跟进');
+    state.headerSig = ''; state.infoSig = '';
+    renderChatHeader();
+    try { if (state.infoOpen) renderInfoPanel(); } catch {}
+    loadThread(true);
+  } catch (e) { toast(e.message); }
+});
 $('#btnResume').addEventListener('click', async () => {
   try {
     const r = await api(`/api/contacts/${encodeURIComponent(state.currentJid)}/status`, { method: 'POST', body: { status: 'ai' } });
@@ -3178,8 +3215,8 @@ async function openSettings() {
   $('#setShipping').value = co.shipping || '';
   $('#setSamplePolicy').value = s.sample_policy || '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。';
   $('#setFollowEnabled').value = String(s.ai_followup_enabled ?? '1') === '1' ? '1' : '0';
-  $('#setFollowAfter').value = s.ai_followup_after_min || 45;
-  $('#setFollowMax').value = s.ai_max_followups || 3;
+  $('#setFollowAfter').value = Math.min(1440, Math.max(15, Number(s.ai_followup_after_min) || 180));
+  $('#setFollowMax').value = Math.min(10, Math.max(1, Number(s.ai_max_followups) || 3));
   $('#setMsg').textContent = '';
   showModal('settingsModal');
   await loadLlmCatalog();

@@ -2,6 +2,7 @@
 import Database from 'better-sqlite3';
 import { config, ensureDirs } from './config.js';
 import { geoFromPhone, regionName, countryToEnglish } from './geo.js';
+import { FOLLOWUP_LIMITS } from './followup.js';
 
 ensureDirs();
 
@@ -139,9 +140,14 @@ const NEW_CONTACT_COLS = [
   ['auto_translate', 'INTEGER DEFAULT 1'], // 该客户是否自动翻译（1 开 0 关）
   ['stage', "TEXT DEFAULT 'new'"],       // 销售阶段：new / contacted / quoted / sampling / won / lost
   ['deal_value', 'REAL DEFAULT 0'],      // 意向金额（USD）
-  ['ai_followups', 'INTEGER DEFAULT 0'], // AI 已主动跟进次数
-  ['ai_next_followup_at', 'INTEGER DEFAULT 0'], // AI 计划下次跟进时间（ms，0=未安排）
+  ['ai_followups', 'INTEGER DEFAULT 0'], // AI 已主动跟进次数（累计，不在客户回复时清零）
+  ['ai_next_followup_at', 'INTEGER DEFAULT 0'], // AI 计划下次跟进时间（ms，0=待调度）
   ['ai_last_followup_at', 'INTEGER DEFAULT 0'],
+  ['ai_followup_on', 'INTEGER DEFAULT 1'], // 单个客户沉默跟进开关（1 开 0 关；默认开）
+  ['ai_followup_done', 'INTEGER DEFAULT 0'], // 1=累计达到设置上限，永久不再自动沉默跟进
+  ['ai_followup_hold', 'INTEGER DEFAULT 0'], // 1=暂停自动跟进（客户约定未来再聊 / 明确拒绝 / 人工接管），直到客户新消息或人工交还 AI
+  ['ai_followup_hold_ts', 'INTEGER DEFAULT 0'],
+  ['ai_followup_hold_reason', "TEXT DEFAULT ''"], // future_appointment | customer_stop | human_takeover
   ['note_manual', 'INTEGER DEFAULT 0'],  // 备注是否被人工改过（1=人工锁定，AI 不覆盖）
   ['grade_manual', 'INTEGER DEFAULT 0'], // 客户等级是否人工设置（1=人工锁定，AI 自动评级不覆盖）
 ];
@@ -211,7 +217,7 @@ export const DEFAULT_SETTINGS = {
   sample_policy: '样品收费：不主动提出邮寄样品或安排做样；只有当客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。',
   // 全自动成交：AI 接管后可在客户沉默一段时间后自动跟进（0 关闭）
   ai_followup_enabled: '1',
-  ai_followup_after_min: '45',
+  ai_followup_after_min: '180',
   ai_max_followups: '3',
   // 模型选择："provider|model"；留空=按 .env 默认（智谱 LLM_MODEL）
   llm_model_chat: '',
@@ -241,6 +247,14 @@ export function allSettings() {
   if (!validPositive(out.moq_style)) out.moq_style = validPositive(out.moq) ? String(Math.round(Number(out.moq))) : DEFAULT_SETTINGS.moq_style;
   if (!validPositive(out.moq_order)) out.moq_order = DEFAULT_SETTINGS.moq_order;
   if (!validPositive(out.moq)) out.moq = out.moq_style;
+  // 自动跟进沉默时间：严格使用设置分钟数，仅夹取合法范围 15~1440（旧库默认 45 分钟不再强制改成 120）
+  const fuAfter = Number(out.ai_followup_after_min);
+  if (!Number.isFinite(fuAfter) || fuAfter <= 0) out.ai_followup_after_min = String(FOLLOWUP_LIMITS.DEFAULT_IDLE_MIN);
+  else if (fuAfter < FOLLOWUP_LIMITS.MIN_IDLE_MIN) out.ai_followup_after_min = String(FOLLOWUP_LIMITS.MIN_IDLE_MIN);
+  else if (fuAfter > FOLLOWUP_LIMITS.MAX_IDLE_MIN) out.ai_followup_after_min = String(FOLLOWUP_LIMITS.MAX_IDLE_MIN);
+  // 每位客户最多自动跟进次数：夹取 1~10，避免旧库异常值导致界面与引擎不一致
+  const fuMax = Number(out.ai_max_followups);
+  out.ai_max_followups = String(Number.isFinite(fuMax) && fuMax > 0 ? Math.min(10, Math.max(1, Math.round(fuMax))) : 3);
   // 清理旧版存进 company.moqNote 的“300 pcs per colour per style”等与两个新字段冲突的数字说明
   try {
     const co = JSON.parse(out.company || '{}');
@@ -504,10 +518,20 @@ export function mergeContactJid(fromJid, toJid) {
           note_manual: b.note_manual || a.note_manual || '',
           grade_manual: b.grade_manual || a.grade_manual || 0,
           ai_followups: Math.max(Number(b.ai_followups) || 0, Number(a.ai_followups) || 0),
+          ai_followup_on: (Number(b.ai_followup_on) === 0 || Number(a.ai_followup_on) === 0) ? 0 : 1,
+          ai_followup_done: Math.max(Number(a.ai_followup_done) || 0, Number(b.ai_followup_done) || 0),
           ai_last_followup_at: Math.max(Number(b.ai_last_followup_at) || 0, Number(a.ai_last_followup_at) || 0),
           ai_next_followup_at: (() => {
             const x = Number(b.ai_next_followup_at) || 0, y = Number(a.ai_next_followup_at) || 0;
             if (!x) return y; if (!y) return x; return Math.min(x, y);
+          })(),
+          // 暂停跟进的硬守卫字段必须随 LID/手机号会话合并保留；客户约定优先于人工接管原因
+          ai_followup_hold: (Number(a.ai_followup_hold) || Number(b.ai_followup_hold)) ? 1 : 0,
+          ai_followup_hold_ts: Math.max(Number(a.ai_followup_hold_ts) || 0, Number(b.ai_followup_hold_ts) || 0),
+          ai_followup_hold_reason: (() => {
+            const ra = String(a.ai_followup_hold_reason || ''), rb = String(b.ai_followup_hold_reason || '');
+            const strong = [ra, rb].find((r) => r && r !== 'human_takeover');
+            return strong || ra || rb || '';
           })(),
         };
         const cols = Object.keys(merged);
@@ -789,23 +813,56 @@ export function deleteQuickReply(id) {
   return db.prepare('DELETE FROM quick_replies WHERE id = ?').run(Number(id) || 0).changes > 0;
 }
 
-/** AI 自动跟进调度：只取「AI 托管 + 未达最大次数 + 已到点/首次可跟进 + 最后消息已静默足够久」的客户，避免非到期客户挤占 LIMIT 导致到期客户饿死 */
-export function listAiFollowupCandidates(now = Date.now(), limit = 30, maxFollowups = 3, minIdleMs = 45 * 60000) {
+/** 将累计跟进次数已达到当前上限的客户统一标记为永久停止（含升级前已被旧逻辑用满次数但未写 done 的客户） */
+export function markFollowupsExhausted(maxFollowups = 3) {
+  try {
+    const cap = Math.max(1, Math.min(10, Number(maxFollowups) || 3));
+    const r = db.prepare('UPDATE contacts SET ai_followup_done = 1, ai_next_followup_at = 0 WHERE COALESCE(ai_followup_done, 0) = 0 AND COALESCE(ai_followups, 0) >= ?').run(cap);
+    return Number(r.changes) || 0;
+  } catch { return 0; }
+}
+
+/** AI 自动跟进调度：只取「AI 托管 + 单客开关开 + 未达设置次数上限 + 未暂停 + 已到设置沉默时间」的客户 */
+export function listAiFollowupCandidates(now = Date.now(), limit = 30, maxFollowups = 3, minIdleMs = 180 * 60000) {
   try {
     const cutoff = now - Math.max(0, Number(minIdleMs) || 0);
     return db.prepare(
       `SELECT jid, ai_followups, ai_next_followup_at, last_ts FROM contacts
        WHERE status = 'ai'
+         AND COALESCE(ai_followup_on, 1) = 1
+         AND COALESCE(ai_followup_done, 0) = 0
+         AND COALESCE(ai_followup_hold, 0) = 0
          AND COALESCE(ai_followups, 0) < ?
          AND COALESCE(last_ts, 0) > 0 AND last_ts <= ?
-         AND (
-           (COALESCE(ai_next_followup_at, 0) > 0 AND ai_next_followup_at <= ?)
-           OR (COALESCE(ai_next_followup_at, 0) = 0 AND COALESCE(ai_followups, 0) = 0)
-         )
+         AND (COALESCE(ai_next_followup_at, 0) = 0 OR ai_next_followup_at <= ?)
        ORDER BY CASE WHEN COALESCE(ai_next_followup_at, 0) > 0 THEN ai_next_followup_at ELSE last_ts END ASC
        LIMIT ?`
     ).all(maxFollowups, cutoff, now, limit);
   } catch { return []; }
+}
+
+/** 统计某客户在 sinceTs 之后已发出的 AI 主动跟进条数（按消息 meta.followup 标记） */
+export function countAiFollowupsSince(jid, sinceTs) {
+  try {
+    const row = db.prepare(
+      `SELECT COUNT(*) AS n FROM messages
+       WHERE jid = ? AND dir = 'out' AND sender = 'ai' AND ts >= ? AND COALESCE(deleted, 0) = 0
+         AND meta LIKE '%"followup":1%'`
+    ).get(String(jid || ''), Number(sinceTs) || 0);
+    return Number(row?.n) || 0;
+  } catch { return 0; }
+}
+
+/** 最近一次 AI 主动跟进的时间（ms，0=无） */
+export function lastAiFollowupTs(jid) {
+  try {
+    const row = db.prepare(
+      `SELECT MAX(ts) AS ts FROM messages
+       WHERE jid = ? AND dir = 'out' AND sender = 'ai' AND COALESCE(deleted, 0) = 0
+         AND meta LIKE '%"followup":1%'`
+    ).get(String(jid || ''));
+    return Number(row?.ts) || 0;
+  } catch { return 0; }
 }
 
 export function getMessages(jid, limit = 200) {

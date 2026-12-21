@@ -182,25 +182,27 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
   }
   if (Array.isArray(pb.ai_tone_guard_v8) && pb.ai_tone_guard_v8.length) out.push(`- 回复红线：${pickV8(pb.ai_tone_guard_v8, 2)}`);
   const ind = loadIndustryPlaybook();
-  // 对话复盘沉淀的规则：通用销售/谈判规则与行业规则分开注入，最新复盘规则优先（最多 5 + 3 条，避免提示词膨胀）
-  if (Array.isArray(pb.review_rules) && pb.review_rules.length) {
-    const rules = pb.review_rules
+  // 对话复盘沉淀的规则：通用销售/谈判与行业规则分开注入；完整注入全部规则（新规则在前，单条最多220字，总预算6500字）
+  // 以前只注入最新 6+4 条且截断150字，导致老规则（MOQ、目录数量、一天最多一次跟进）被挤出上下文，模型反复犯同类错误。
+  const REVIEW_CTX_BUDGET = 6500;
+  let reviewChars = 0;
+  const reviewLines = [];
+  const pushReviewRules = (rawList, label) => {
+    const rules = (Array.isArray(rawList) ? rawList : [])
       .map((x) => (typeof x === 'string' ? x : x && x.rule))
       .map((x) => String(x || '').trim())
       .filter(Boolean)
-      .slice(-6)
-      .reverse();
-    for (const rule of rules) out.push(`- 复盘硬规则（通用销售/谈判）：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
-  }
-  if (Array.isArray(ind.review_rules) && ind.review_rules.length) {
-    const irules = ind.review_rules
-      .map((x) => (typeof x === 'string' ? x : x && x.rule))
-      .map((x) => String(x || '').trim())
-      .filter(Boolean)
-      .slice(-4)
-      .reverse();
-    for (const rule of irules) out.push(`- ${ind.name || '行业'}复盘规则：${rule.length > 150 ? rule.slice(0, 150) : rule}`);
-  }
+      .reverse(); // 最新复盘规则优先
+    for (const raw of rules) {
+      const rule = raw.length > 220 ? raw.slice(0, 220) : raw;
+      const line = `${label}${rule}`;
+      if (reviewChars + line.length > REVIEW_CTX_BUDGET) continue;
+      reviewLines.push(line);
+      reviewChars += line.length;
+    }
+  };
+  pushReviewRules(pb.review_rules, '- 复盘硬规则（通用销售/谈判）：');
+  pushReviewRules(ind.review_rules, `- ${ind.name || '行业'}复盘规则：`);
   if (Array.isArray(pb.whatsapp_dialogues_v8) && pb.whatsapp_dialogues_v8.length) out.push(`- WhatsApp 对话：${pickV8(pb.whatsapp_dialogues_v8, 3)}`);
   const cardPolicy = Array.isArray(ind.product_card_policy) && ind.product_card_policy.length ? ind.product_card_policy : (Array.isArray(pb.product_cards_v9) ? pb.product_cards_v9 : []);
   if (cardPolicy.length
@@ -448,9 +450,10 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     }
   }
   // 样品优先：客户提样品且没直接问 MOQ 时，剔除上下文里其他 MOQ/起订量表述，避免模型被带偏去说起订量
-  let rawLines = out.join('\n').split('\n');
-  if (sampleMentioned && !asksMoqExplicit) rawLines = rawLines.filter((l) => !/MOQ|minimum\s*order|起订/i.test(l) || /样品|sample/i.test(l));
-  // 按整行截断，避免半句话
+  const sampleFilter = (line) => !(sampleMentioned && !asksMoqExplicit) || !/MOQ|minimum\s*order|起订/i.test(line) || /样品|sample/i.test(line);
+  const rawLines = out.join('\n').split('\n').filter(sampleFilter);
+  const reviewKept = reviewLines.filter(sampleFilter);
+  // 按整行截断，避免半句话；基础销售方法维持原 5600 字预算
   const lines = rawLines;
   const kept = [];
   let len = 0;
@@ -463,7 +466,10 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     kept.push(line);
     len += line.length + 1;
   }
-  return kept.join('\n');
+  if (!reviewKept.length) return kept.join('\n');
+  // 复盘规则单独预算（6500 字）优先放在标题后，确保通用+行业全部规则不被总长度截断
+  const titleLine = kept[0] || '';
+  return [titleLine, ...reviewKept, ...kept.slice(1)].join('\n');
 }
 
 let cache = { mtime: 0, kb: null };

@@ -8,6 +8,7 @@ import { translateToZh, translateToLang, translateInbound } from './llm.js';
 import { aiRespond, setSendFn, setMediaSendFn } from './screen.js';
 import { recognizeInboundImage } from './vision.js';
 import { ssePublish } from './realtime.js';
+import { analyzeFollowupIntent, currentTurnInboundTexts, lastCustomerTurnTexts, humanTakeoverHoldPatch, effectiveMinIdleMs } from './followup.js';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 function pushContactEvent(jid, extra = {}) {
@@ -898,9 +899,11 @@ async function handleOne(sock, m) {
     const c = db.getContact(jid);
     if (c && (c.status === 'ai' || c.needs_human)) {
       cancelScheduledAi(jid);
-      db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+      db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
       if (c.status === 'ai') log(`[takeover] 检测到手机手动回复，AI 已暂停: ${jid}`);
       else if (c.needs_human) log(`[takeover] 检测到手机手动回复，已清除待人工提醒: ${jid}`);
+    } else if (c) {
+      db.updateContact(jid, humanTakeoverHoldPatch(c));
     }
     pushMsgEvent(jid, id, { contactChanged: true });
     return;
@@ -924,8 +927,19 @@ async function handleOne(sock, m) {
   db.bumpLastTs(jid, Date.now());
   db.bumpUnread(jid);
 
-  // 客户回复了：重置 AI 自动跟进节奏与计数
-  db.updateContact(jid, { ai_followups: 0, ai_next_followup_at: 0 });
+  // 客户回复了：清空下次跟进排期，让 AI 本轮回复后按设置间隔重新计时；累计跟进次数 ai_followups 不清零（达到设置上限后永久停止）
+  // 若本轮客户说“明天/晚点/看完目录再回复/let you know”或明确拒绝，立刻挂起自动跟进
+  const turnHistory = db.getRecentMessages(jid, 12);
+  const turnIntent = analyzeFollowupIntent(currentTurnInboundTexts(turnHistory));
+  db.updateContact(jid, {
+    ai_next_followup_at: 0,
+    ai_followup_hold: turnIntent.hold ? 1 : 0,
+    ai_followup_hold_ts: turnIntent.hold ? Date.now() : 0,
+    ai_followup_hold_reason: turnIntent.hold ? turnIntent.reason : '',
+  });
+  if (turnIntent.hold) {
+    log(`[follow-up] ${turnIntent.stop ? '客户明确拒绝' : '客户约定未来再聊'}，已暂停自动跟进: ${jid}`);
+  }
 
   // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
   if (contact.status === 'closed') {
@@ -1373,7 +1387,7 @@ export async function humanSend(jid, text, opts = {}) {
     text: out, translated: t, ts: now, wa_ts: now, ack: 1, ack_ts: now,
     meta, reply_to: stored,
   });
-  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
   db.bumpLastTs(jid, now);
   db.clearUnread(jid);
   pushMsgEvent(jid, mid, { contactChanged: true });
@@ -1462,7 +1476,7 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
     ack: 1, ack_ts: now,
     meta: metaOut, reply_to: stored,
   });
-  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
   db.bumpLastTs(jid, now);
   db.clearUnread(jid);
   pushMsgEvent(jid, sentId, { contactChanged: true });
@@ -1519,7 +1533,7 @@ export async function forwardMessage(messageId, targetJid) {
   const sentId = await sendNow(target.jid, outText);
   const fwId = sentId || `fw-${now}-${Math.random().toString(36).slice(2, 8)}`;
   db.addMessage({ id: fwId, jid: target.jid, dir: 'out', sender: 'human', type: 'text', text: outText, translated: tr.translated ? text : '', ts: now, wa_ts: now, ack: 1, ack_ts: now, meta: tr.translated ? JSON.stringify({ human: 1, translated: 1, fwd: 1, tgtLang: tr.tgtLang }) : 'orig' });
-  db.updateContact(target.jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0 });
+  db.updateContact(target.jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(target) });
   db.bumpLastTs(target.jid, now);
   db.clearUnread(target.jid);
   pushMsgEvent(target.jid, fwId, { contactChanged: true });
@@ -1533,15 +1547,29 @@ export function resumeAi(jid) {
     if (!c || c.status !== 'ai') return { skipped: 'not_ai' };
     const settings = db.allSettings();
     if (String(settings.ai_global) !== '1') return { skipped: 'global_off' };
-    const recent = db.getRecentMessages(jid, 1);
+    const recent = db.getRecentMessages(jid, 12);
     const last = recent[recent.length - 1];
     if (!last || last.dir === 'in') {
       return aiRespond(jid, sendPaced);
     }
-    // 最后一条是我们发的：不重复发，按设置安排一个 AI 自动跟进时间
-    const afterMin = Math.max(10, Number(settings.ai_followup_after_min) || 45);
-    const due = Math.max(Number(c.ai_next_followup_at) || 0, (last.ts || Date.now()) + afterMin * 60000);
-    db.updateContact(jid, { ai_next_followup_at: due, ai_followups: 0 });
+    // 最后一条是我方发的：先看是否存在“客户约定/拒绝/人工接管”暂停标记；有则绝不安排自动跟进
+    const cur = recent[recent.length - 1];
+    const turnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(recent));
+    if (c.ai_followup_hold || turnIntent.hold) {
+      db.updateContact(jid, { ai_next_followup_at: 0, ...(turnIntent.hold ? { ai_followup_hold: 1, ai_followup_hold_ts: Date.now(), ai_followup_hold_reason: turnIntent.reason } : {}) });
+      return { ok: true, skipped: 'followup_hold' };
+    }
+    if (Number(c.ai_followup_done || 0) === 1) return { ok: true, skipped: 'followup_exhausted' };
+    if (Number(c.ai_followup_on ?? 1) === 0) return { ok: true, skipped: 'followup_off' };
+    const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
+    if ((Number(c.ai_followups) || 0) >= maxF) {
+      db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
+      return { ok: true, skipped: 'followup_exhausted' };
+    }
+    // 最后一条是我们发的：不重复发，严格按设置的沉默间隔安排下一次自动跟进（累计次数不清零）
+    const idleMs = effectiveMinIdleMs(settings);
+    const due = Math.max(Date.now() + 60000, (cur.ts || last.ts || Date.now()) + idleMs);
+    db.updateContact(jid, { ai_next_followup_at: due });
     return { scheduled: due };
   });
 }

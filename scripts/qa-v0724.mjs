@@ -74,7 +74,7 @@ add('P0 修复：aiRespond 声明 replies；LLM 后检查人工接管/全局开�
   assert(block.includes('if (!SAMPLE_ASK_RE.test(recentInboundWindow || inboundRecent))'), '样品规则仍只看最后一条');
   const fu = src.slice(src.indexOf('export async function aiFollowup'), src.indexOf('export async function runAiFollowups'));
   assert(fu.includes('const fuAskedSample = SAMPLE_ASK_RE.test(`${latestIntentText(history)}\\n${fuRecentIn}`)'), '跟进样品判断缺少上下文窗口');
-  assert(fu.includes('if (fuRaced) return { skipped: \'raced\', bubbles: sent.length };'), '跟进发送缺少接管保护');
+  assert(fu.includes('if (fuRaced) {') && fu.includes("return { skipped: 'raced', bubbles: sent.length };"), '跟进发送缺少接管保护');
   const sug = src.slice(src.indexOf('export async function suggestReplies'));
   assert(sug.includes('if (!sampleSug) {'), '建议仍只看单条样品意图');
   assert(!src.includes('else if (isHumanOut && raw'), '旧原文行逻辑残留于后端?');

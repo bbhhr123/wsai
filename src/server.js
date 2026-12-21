@@ -27,6 +27,7 @@ import { buildQuoteText } from './quotetext.js';
 import { translateDocEnglish } from './docenglish.js';
 import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
+import { humanTakeoverHoldPatch, FOLLOWUP_LIMITS } from './followup.js';
 
 // 单证输出前准备：把用户填写的中文商品名/公司名/备注/国家等翻成英文（带缓存），并兜底清洗残留中文
 async function englishDocContext(doc) {
@@ -498,7 +499,8 @@ app.post('/api/contacts/:jid/event', async (c) => {
 const resumeGuard = new Map(); // jid -> 上次触发时间，防连点重复触发 AI
 app.post('/api/contacts/:jid/status', async (c) => {
   const jid = c.req.param('jid');
-  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const curContact = db.getContact(jid);
+  if (!curContact) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
   try { body = await c.req.json(); } catch {}
   const status = ['ai', 'human', 'closed'].includes(body.status) ? body.status : null;
@@ -506,9 +508,14 @@ app.post('/api/contacts/:jid/status', async (c) => {
   const patch = { status };
   if (status === 'ai') {
     patch.bot_turns = 0; patch.needs_human = 0;
-    patch.ai_followups = 0; patch.ai_next_followup_at = 0;
+    patch.ai_next_followup_at = 0; // 不清零 ai_followups / ai_followup_done：达到上限后永久不再自动沉默跟进
+    // 交还 AI 只解除「人工接管」暂停；客户明确约定未来再聊的暂停仍然保留，不安排沉默跟进
+    const keepHold = !!(curContact.ai_followup_hold && curContact.ai_followup_hold_reason && curContact.ai_followup_hold_reason !== 'human_takeover');
+    patch.ai_followup_hold = keepHold ? 1 : 0;
+    patch.ai_followup_hold_ts = keepHold ? (Number(curContact.ai_followup_hold_ts) || 0) : 0;
+    patch.ai_followup_hold_reason = keepHold ? String(curContact.ai_followup_hold_reason || '') : '';
   }
-  if (status === 'human') { patch.needs_human = 1; patch.ai_next_followup_at = 0; }
+  if (status === 'human') { patch.needs_human = 1; patch.ai_next_followup_at = 0; Object.assign(patch, humanTakeoverHoldPatch(curContact)); }
   if (status === 'closed') { patch.needs_human = 0; patch.ai_next_followup_at = 0; }
   db.updateContact(jid, patch);
   db.addEvent(jid, 'status', `状态改为：${status === 'ai' ? 'AI 托管（自动接待/跟进）' : status === 'human' ? '人工跟进' : '已结束'}`);
@@ -525,6 +532,28 @@ app.post('/api/contacts/:jid/status', async (c) => {
     }
   }
   return c.json({ ok: true, contact: db.getContact(jid), aiResume });
+});
+
+// 单个客户的沉默跟进开关（只影响自动沉默跟进，不影响 AI 接待客户来信；关闭后该客户不会被自动追问）
+app.post('/api/contacts/:jid/followup', async (c) => {
+  const jid = c.req.param('jid');
+  const cur = db.getContact(jid);
+  if (!cur) return c.json({ error: '联系人不存在' }, 404);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  if (body.enabled === undefined) return c.json({ error: '缺少 enabled' }, 400);
+  const enabled = body.enabled === true || body.enabled === 1 || body.enabled === '1';
+  const maxF = Math.max(1, Math.min(10, Number(db.allSettings().ai_max_followups) || 3));
+  if (enabled && (Number(cur.ai_followup_done || 0) === 1 || (Number(cur.ai_followups) || 0) >= maxF)) {
+    if (Number(cur.ai_followup_done || 0) !== 1) db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
+    return c.json({ error: '该客户已达到自动跟进次数上限，永久不再自动沉默跟进' }, 400);
+  }
+  const patch = { ai_followup_on: enabled ? 1 : 0 };
+  if (!enabled) patch.ai_next_followup_at = 0;
+  db.updateContact(jid, patch);
+  db.addEvent(jid, 'status', enabled ? '已开启该客户的沉默跟进（仅在 AI 接待状态生效，并按设置间隔和次数执行）' : '已关闭该客户的沉默跟进（仅影响自动沉默跟进，AI 仍会接待客户来信）');
+  pushContact(jid);
+  return c.json({ ok: true, contact: db.getContact(jid) });
 });
 
 app.post('/api/contacts/:jid/grade', async (c) => {
@@ -828,7 +857,7 @@ app.post('/api/settings', async (c) => {
     }
     if (k === 'ai_followup_after_min') {
       const n = Number(body[k]);
-      v = String(Number.isFinite(n) ? Math.max(10, Math.min(1440, Math.round(n))) : 45);
+      v = String(Number.isFinite(n) ? Math.max(FOLLOWUP_LIMITS.MIN_IDLE_MIN, Math.min(FOLLOWUP_LIMITS.MAX_IDLE_MIN, Math.round(n))) : FOLLOWUP_LIMITS.DEFAULT_IDLE_MIN);
     }
     if (k === 'ai_max_followups') {
       const n = Number(body[k]);
