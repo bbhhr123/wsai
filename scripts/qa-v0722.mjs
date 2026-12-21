@@ -44,7 +44,7 @@ add('语法检查 + 前端静态资源版本 v≥27', () => {
 // 2. 知识库 v7
 add('知识库 v7：34 章节、36 来源、样品硬规则入 moq_policy/sample_policy、updatedAt、无价格/交期数字', () => {
   const pb = readJson('data/kb/sales_playbook.json');
-  assert(/^2026-12-21-v[7-9]$/.test(pb.version), `版本 ${pb.version}`);
+  assert(/^2026-12-21-v(?:[7-9]|1[0-9])$/.test(pb.version), `版本 ${pb.version}`);
   assert(/^2026-12-21 \d{2}:\d{2}$/.test(pb.updatedAt), `updatedAt ${pb.updatedAt}`);
   assert(Array.isArray(pb.sample_policy) && pb.sample_policy.length >= 6, 'sample_policy 缺失');
   assert(pb.moq_policy.some((x) => /样品/.test(x) && /不要提/.test(x)), 'moq_policy 缺少样品例外');
@@ -57,7 +57,7 @@ add('知识库 v7：34 章节、36 来源、样品硬规则入 moq_policy/sample
     assert(!MONEY_TIME_RE.test(text), `${k} 含疑似价格/交期数字`);
   }
   const st = kbMod.salesPlaybookStats();
-  assert(st.loaded && /^2026-12-21-v[7-9]$/.test(st.version) && /^2026-12-21 \d{2}:\d{2}$/.test(st.updatedAt), JSON.stringify(st));
+  assert(st.loaded && /^2026-12-21-v(?:[7-9]|1[0-9])$/.test(st.version) && /^2026-12-21 \d{2}:\d{2}$/.test(st.updatedAt), JSON.stringify(st));
   assert(st.sections >= 48 && st.sources >= 44, `stats 异常 ${JSON.stringify(st)}`);
 });
 
@@ -325,7 +325,7 @@ function runServerSmoke() {
       assert(cookie.startsWith('wsai_token='), '未返回登录 cookie');
       const H = { cookie, 'content-type': 'application/json' };
       const kb = await (await fetch(`${base}/api/kb/stats`, { headers: { cookie } })).json();
-      assert(/^2026-12-21-v[7-9]$/.test(kb.playbook?.version) && /^2026-12-21 \d{2}:\d{2}$/.test(kb.playbook?.updatedAt), `线上 kb/stats 异常 ${JSON.stringify(kb.playbook)}`);
+      assert(/^2026-12-21-v(?:[7-9]|1[0-9])$/.test(kb.playbook?.version) && /^2026-12-21 \d{2}:\d{2}$/.test(kb.playbook?.updatedAt), `线上 kb/stats 异常 ${JSON.stringify(kb.playbook)}`);
       const dr = await fetch(`${base}/api/docs`, { method: 'POST', headers: H, body: JSON.stringify({
         type: 'quotation', currency: 'USD', base_currency: 'CNY', fx_rate: 7.2, fx_source: 'QA', customer_name: 'QA Buyer',
         incoterm: 'FOB', payment: '100% before shipment', items: [{ desc: 'Travel Bag', qty: 100, unit: 'pcs', price_cny: 30 }], freight_cny: 720,

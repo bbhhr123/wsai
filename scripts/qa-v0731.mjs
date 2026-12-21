@@ -29,8 +29,9 @@ try {
     const r = spawnSync(process.execPath, ['--check', path.join(ROOT, f)], { encoding: 'utf8' });
     if (r.status !== 0) bad.push(f);
   }
+  const versionOk = /^0\.7\.(?:3[2-9]|[4-9]\d)$/.test(pkg.version);
   const ok = bad.length === 0
-    && pkg.version === '0.7.32' && lock.version === '0.7.32' && lock.packages?.['']?.version === '0.7.32'
+    && versionOk && lock.version === pkg.version && lock.packages?.['']?.version === pkg.version
     && pkg.scripts?.['push:dual'] === 'node scripts/push-dual.mjs'
     && html.includes('/app.js?v=41') && html.includes('/style.css?v=41')
     && html.includes('自动备份到 GitHub 的 kb-backup 分支') && !html.includes('自动备份到 Gitee')

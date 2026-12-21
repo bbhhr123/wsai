@@ -83,6 +83,7 @@ const GENERAL_LABELS = {
   buyer_psychology_culture_v8: '买家心理与跨文化 v8',
   after_sales_growth_v8: '售后复购增长 v8',
   ai_tone_guard_v8: 'AI 语气红线 v8',
+  skill_methodology_v9: '销售方法论技能包 v9（精炼）',
   review_rules: '复盘规则（通用销售 / 谈判）',
 };
 const SUB_LABELS = {
@@ -93,6 +94,7 @@ const SUB_LABELS = {
   situation: '现状提问', problem: '难点提问', implication: '暗示提问', need_payoff: '需求回报提问',
   principles: '原则', small_trial_orders: '小单 / 试单', trust_without_factory: '无工厂信任建立', negotiation_style: '谈判风格', boundaries: '边界',
   core: '核心', by_type: '按买家类型',
+  deal_strategy: '重点商机赢单策略', buyer_psychology: '消费者心理与营销策略', target_accounts: '目标客户筛选与触达', discovery: '需求与商机判断', compliant_scripts: '合规客户沟通话术',
 };
 const INDUSTRY_LABELS = {
   glossary: '箱包术语 / 材质 / 工艺',

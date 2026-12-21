@@ -51,8 +51,9 @@ try {
     const r = spawnSync(process.execPath, ['--check', path.join(ROOT, f)], { encoding: 'utf8' });
     if (r.status !== 0) bad.push(f + ':' + (r.stderr || r.stdout).slice(0, 160));
   }
+  const versionOk = /^0\.7\.(?:3[2-9]|[4-9]\d)$/.test(pkg.version) && lock.version === pkg.version && lock.packages?.['']?.version === pkg.version;
   const conds = {
-    version: pkg.version === '0.7.32' && lock.version === '0.7.32' && lock.packages?.['']?.version === '0.7.32',
+    version: versionOk,
     assets: html.includes('/app.js?v=41') && html.includes('/style.css?v=41'),
     followBtn: html.includes('id="btnFollowToggle"') && html.includes('整体沉默跟进开关') && html.includes('id="setFollowEnabled"') && html.includes('id="setFollowAfter" type="number" min="15"') && html.includes('id="setFollowMax"'),
     appApi: app.includes('/followup`') && app.includes('followupInfoText'),

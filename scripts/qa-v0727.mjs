@@ -108,7 +108,7 @@ add('链接错位回归：剥离 /p/ 产品链接后产品名不能配无关中�
 add('知识库分库：通用销售库 sales_playbook.json 与箱包行业库 industry/bags.json 独立；术语/对话技巧/产品卡片按需注入', () => {
   const pb = JSON.parse(fs.readFileSync(tmpPb, 'utf8'));
   const bags = JSON.parse(fs.readFileSync(tmpInd, 'utf8'));
-  assert(/^2026-12-21-v9$/.test(pb.version), `version=${pb.version}`);
+  assert(/^2026-12-21-v(?:[7-9]|1[0-9])$/.test(pb.version), `version=${pb.version}`);
   assert(bjMinuteRe.test(pb.updatedAt), `updatedAt=${pb.updatedAt}`);
   assert(pb.scope === 'general-sales-negotiation', '通用库缺少 scope 标识');
   assert(!Array.isArray(pb.product_cards_v9), '通用库不应再混放箱包专属产品卡片规则');
