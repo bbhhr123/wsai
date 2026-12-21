@@ -72,19 +72,35 @@ const T = {
     default: 'Are you buying for wholesale/resale or for personal use? And roughly what quantity do you need?',
   },
   qualify_first: {
-    en: 'Sure — so I can send you the right styles, which type of bags are you looking for, and roughly what quantity do you need?',
-    es: 'Claro — para enviarte los estilos adecuados, ¿qué tipo de bolsos buscas y qué cantidad aproximada necesitas?',
-    fr: 'Bien sûr — pour vous envoyer les bons modèles, quel type de sacs recherchez-vous et quelle quantité approximative vous faut-il ?',
-    ar: 'بالتأكيد — حتى أرسل لك الأنواع المناسبة، ما نوع الحقائب التي تبحث عنها وما الكمية التقريبية التي تحتاجها؟',
-    ru: 'Конечно — чтобы подобрать подходящие модели, какие сумки вам нужны и какой примерный объём?',
-    pt: 'Claro — para enviar os estilos certos, que tipo de bolsas você procura e qual quantidade aproximada precisa?',
-    de: 'Klar — damit ich Ihnen die passenden Modelle schicken kann: Welche Taschenart suchen Sie und wie viele Stück etwa?',
-    it: 'Certo — per inviarti i modelli giusti, che tipo di borse cerchi e circa che quantità ti serve?',
-    tr: 'Tabii — size uygun modelleri gönderebilmem için ne tür çantalar arıyorsunuz ve yaklaşık kaç adet lazım?',
-    id: 'Tentu — supaya saya kirim model yang tepat, Anda cari jenis tas apa dan perkiraan butuh berapa pcs?',
-    vi: 'Chắc chắn — để gửi đúng mẫu, bạn đang tìm loại túi nào và cần khoảng bao nhiêu chiếc?',
-    th: 'ได้เลย — เพื่อจะได้ส่งรุ่นที่เหมาะกับคุณ คุณกำลังหางานกระเป๋าประเภทไหน และต้องการประมาณกี่ใบ?',
-    zh: '好呀 — 为了给你发对款式，你先告诉我需要哪类包、大概要多少个？',
+    en: "Sure! What kind of bags are you looking for, and roughly how many pieces do you need? I'll pick a few styles that fit for you.",
+    es: '¡Claro! ¿Qué tipo de bolsos buscas y qué cantidad aproximada necesitas? Te elijo algunos estilos que encajen contigo.',
+    fr: 'Bien sûr ! Quel type de sacs recherchez-vous, et environ quelle quantité vous faut-il ? Je vous sélectionne quelques modèles adaptés.',
+    ar: 'بالتأكيد! ما نوع الحقائب التي تبحث عنها، وكم الكمية التقريبية التي تحتاجها؟ سأختار لك بضعة موديلات مناسبة.',
+    ru: 'Конечно! Какие сумки вам нужны и какой примерный объём? Я подберу несколько подходящих моделей.',
+    pt: 'Claro! Que tipo de bolsas você procura e qual quantidade aproximada precisa? Eu seleciono alguns estilos que combinam com você.',
+    de: 'Klar! Welche Taschenart suchen Sie und wie viele Stück etwa? Ich suche Ihnen ein paar passende Modelle heraus.',
+    it: 'Certo! Che tipo di borse cerchi e circa che quantità ti serve? Ti seleziono un paio di modelli adatti.',
+    tr: 'Tabii! Ne tür çantalar arıyorsunuz ve yaklaşık kaç adet lazım? Size uygun birkaç model seçeyim.',
+    id: 'Tentu! Anda cari jenis tas apa dan perkiraan butuh berapa pcs? Saya pilihkan beberapa model yang cocok.',
+    vi: 'Chắc chắn! Bạn đang tìm loại túi nào và cần khoảng bao nhiêu chiếc? Tôi sẽ chọn vài mẫu phù hợp cho bạn.',
+    th: 'ได้เลยครับ คุณกำลังหากระเป๋าประเภทไหน และต้องการประมาณกี่ใบ? เดี๋ยวผมเลือกรุ่นที่เหมาะให้ครับ',
+    zh: '可以呀！你主要想找哪类包、大概要多少个？我帮你挑几款合适的。',
+  },
+  ask_need_known_cat: {
+    en: "Got it! Roughly how many pieces are you thinking, and do you need a custom logo or packaging? I'll pick a few styles that fit.",
+    es: '¡Entendido! ¿Aproximadamente cuántas piezas necesitas y necesitas logo o empaque personalizado? Te elijo algunos estilos que encajen.',
+    fr: "C'est noté ! Combien de pièces environ, et avez-vous besoin d'un logo ou d'un emballage personnalisé ? Je vous sélectionne quelques modèles adaptés.",
+    ar: 'تمام! كم عدد القطع التقريبي الذي تفكر فيه، وهل تحتاج شعاراً أو تغليفاً مخصصاً؟ سأختار لك بعض الموديلات المناسبة.',
+    ru: 'Понял! Сколько примерно штук вам нужно и нужен ли собственный логотип или упаковка? Я подберу несколько подходящих моделей.',
+    pt: 'Entendi! Mais ou menos quantas peças você precisa e precisa de logotipo ou embalagem personalizada? Eu seleciono alguns estilos que combinam.',
+    de: 'Verstanden! Wie viele Stück etwa und brauchen Sie ein eigenes Logo oder eine individuelle Verpackung? Ich suche Ihnen ein paar passende Modelle heraus.',
+    it: 'Capito! Circa quante pezzi ti servono e ti serve un logo o una confezione personalizzata? Ti seleziono un paio di modelli adatti.',
+    tr: 'Anladım! Yaklaşık kaç adet düşünüyorsunuz, özel logo veya ambalaj gerekiyor mu? Size uygun birkaç model seçeyim.',
+    id: 'Baik! Perkiraan butuh berapa pcs, dan perlu logo atau kemasan khusus? Saya pilihkan beberapa model yang cocok.',
+    vi: 'Đã rõ! Bạn dự định khoảng bao nhiêu chiếc, và có cần logo hay bao bì riêng không? Tôi sẽ chọn vài mẫu phù hợp.',
+    th: 'รับทราบครับ คิดว่าประมาณกี่ใบ และต้องการโลโก้หรือบรรจุภัณฑ์เฉพาะหรือไม่? เดี๋ยวผมเลือกรุ่นที่เหมาะให้ครับ',
+    zh: '明白！你大概要多少个，需要定制 logo 或包装吗？我帮你挑几款合适的。',
+    default: "Got it! Roughly how many pieces are you thinking, and do you need a custom logo or packaging? I'll pick a few styles that fit.",
   },
   moq_ok: {
     en: 'Got it — that quantity works well for us. Which styles are you leaning toward?',
@@ -119,20 +135,20 @@ const T = {
     default: "Sure — samples are charged (sample fee plus shipping). Which style would you like to sample? I'll confirm the sample fee and shipping details with you.",
   },
   ack_fresh: {
-    en: 'Got it — I understand what you mean. Let me take a proper look and get back to you on this.',
-    es: 'Entendido — comprendo lo que quiere decir. Déjeme revisarlo bien y le respondo sobre esto.',
-    fr: 'C’est noté — je comprends ce que vous voulez dire. Laissez-moi bien vérifier et je reviens vers vous à ce sujet.',
-    ar: 'تمام — أفهم ما تقصده. دعني أراجعه جيداً وأعود إليك بخصوصه.',
-    ru: 'Понял — я понимаю, что вы имеете в виду. Позвольте мне всё проверить и вернуться к вам по этому вопросу.',
-    pt: 'Entendi — compreendo o que quer dizer. Deixe-me verificar bem e volto a falar com você sobre isso.',
-    de: 'Verstanden — ich verstehe, was Sie meinen. Lassen Sie mich das in Ruhe prüfen und ich melde mich dazu bei Ihnen.',
-    it: 'Capito — ho capito cosa intendi. Lasciami controllare bene e ti rispondo su questo.',
-    tr: 'Anladım — ne demek istediğinizi anlıyorum. Bir bakayım, sonra bu konuda size dönerim.',
-    id: 'Baik — saya mengerti maksud Anda. Biar saya periksa dulu dan saya kabari soal ini.',
-    vi: 'Đã rõ — tôi hiểu ý bạn. Để tôi xem kỹ rồi phản hồi bạn về việc này.',
-    th: 'รับทราบครับ ผมเข้าใจที่คุณหมายถึง ขอตรวจดูให้ดีก่อนแล้วจะกลับมาตอบเรื่องนี้ครับ',
-    zh: '明白，我理解你的意思，我认真确认一下再回你。',
-    default: 'Got it — I understand what you mean. Let me take a proper look and get back to you on this.',
+    en: "Thanks — let me check this for you and I'll get back to you shortly.",
+    es: 'Gracias — déjeme revisarlo y le respondo en breve.',
+    fr: 'Merci — je vérifie cela pour vous et je reviens vers vous rapidement.',
+    ar: 'شكراً — دعني أراجع هذا لك وسأعود إليك قريباً.',
+    ru: 'Спасибо — я проверю это для вас и скоро вернусь с ответом.',
+    pt: 'Obrigado — vou verificar isso para você e já volto em breve.',
+    de: 'Danke — ich prüfe das für Sie und melde mich gleich bei Ihnen.',
+    it: 'Grazie — controllo subito per te e ti rispondo a breve.',
+    tr: 'Teşekkürler — hemen sizin için bakıp kısa süre içinde döneceğim.',
+    id: 'Terima kasih — saya cek dulu untuk Anda dan segera kabari.',
+    vi: 'Cảm ơn bạn — để tôi kiểm tra giúp bạn rồi phản hồi ngay nhé.',
+    th: 'ขอบคุณครับ เดี๋ยวผมตรวจสอบให้แล้วรีบกลับมาตอบครับ',
+    zh: '谢谢，我帮你确认一下，稍后回你。',
+    default: "Thanks — let me check this for you and I'll get back to you shortly.",
   },
   images_received: {
     en: "Got it — I've received all the styles you sent. I'll check them for you. Let me know if you have any color or logo requirements.",
@@ -970,6 +986,29 @@ function categoryDisplayName(slug) {
   const c = (kb.categories || []).find((x) => x.slug === slug);
   return c?.name || String(slug).replace(/-/g, ' ');
 }
+const CATEGORY_LINK_T = {
+  en: ({ catName, catUrl }) => `Our ${catName}: ${catUrl}`,
+  es: ({ catName, catUrl }) => `Nuestros ${catName}: ${catUrl}`,
+  fr: ({ catName, catUrl }) => `Nos ${catName} : ${catUrl}`,
+  ar: ({ catName, catUrl }) => `تصنيف ${catName}: ${catUrl}`,
+  ru: ({ catName, catUrl }) => `Наши ${catName}: ${catUrl}`,
+  pt: ({ catName, catUrl }) => `Nossos ${catName}: ${catUrl}`,
+  de: ({ catName, catUrl }) => `Unsere ${catName}: ${catUrl}`,
+  it: ({ catName, catUrl }) => `I nostri ${catName}: ${catUrl}`,
+  tr: ({ catName, catUrl }) => `${catName}: ${catUrl}`,
+  id: ({ catName, catUrl }) => `${catName} kami: ${catUrl}`,
+  vi: ({ catName, catUrl }) => `Danh mục ${catName}: ${catUrl}`,
+  th: ({ catName, catUrl }) => `หมวด ${catName}: ${catUrl}`,
+  zh: ({ catName, catUrl }) => `${catName}分类：${catUrl}`,
+  default: ({ catName, catUrl }) => `Our ${catName}: ${catUrl}`,
+};
+function categoryLinkText(lang, links, slug) {
+  const catUrl = slug ? links.category(slug) : '';
+  if (!catUrl) return '';
+  const vars = { catName: categoryDisplayName(slug) || 'products', catUrl };
+  const f = CATEGORY_LINK_T[String(lang || 'en').toLowerCase().slice(0, 2)] || CATEGORY_LINK_T.default;
+  return f(vars);
+}
 function catalogLinkText(lang, links, matched = [], categorySlug = '') {
   const first = matched.find((p) => p && p.category);
   // 已确认品类优先于候选产品：女包客户绝不因低置信候选/空匹配补出背包链接
@@ -1109,16 +1148,43 @@ export function enforceReplyGuards(replies, ctx = {}) {
 export function enforceLinkAndPromise(replies, { policy, quote = {}, links, matched = [], lang = 'en', willSendCards = false } = {}) {
   const canShare = !!(policy && policy.canShare);
   const autoLink = !!(policy && policy.autoLink);
+  const consult = !!(policy && policy.consult);
   const quoteAsked = !!(quote && quote.asked);
   const styleConfirmed = !!(quote && quote.styleConfirmed);
   const specific = !!(policy && policy.specificStyleKnown);
   const base = links && links.base;
   const catSlug = (policy && policy.categorySlug) || '';
-  const qualify = () => ({ t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') });
-  const catalog = () => ({ t: catalogLinkText(lang, links, matched, catSlug), zh: catalogLinkText('zh', links, matched, catSlug) });
+  const hasQuestion = (s) => /[?？]/.test(String(s || ''));
+  // 先咨询需求时按已知信息选择问法：已知品类就不再问“哪类包”，改问数量/定制；未知品类问品类+数量
+  const qualify = () => {
+    const key = policy && policy.productKnown ? 'ask_need_known_cat' : 'qualify_first';
+    return { t: pickT(key, lang), zh: pickT(key, 'zh') };
+  };
+  // 已点名品类且不是二次索要：只给对应分类链接，不甩总目录+定制页一堆链接
+  const targeted = !!(catSlug && links && typeof links.category === 'function' && policy && !policy.repeated);
+  const catalog = () => {
+    const ct = targeted ? categoryLinkText(lang, links, catSlug) : '';
+    const cz = targeted ? categoryLinkText('zh', links, catSlug) : '';
+    return {
+      t: ct || catalogLinkText(lang, links, matched, catSlug),
+      zh: cz || catalogLinkText('zh', links, matched, catSlug),
+    };
+  };
   let out = (Array.isArray(replies) ? replies : []).filter((r) => r && r.t).map((r) => ({ ...r }));
   if (!canShare && !willSendCards) {
-    out = out.map((r) => (hasOfficialLink(r.t, base, links) ? qualify() : r));
+    let questionCovered = out.some((r) => hasQuestion(r.t));
+    out = out.map((r) => {
+      const badLink = hasOfficialLink(r.t, base, links);
+      const badPromise = promisesUnsentInfo(r.t);
+      const needConsult = consult && !badLink && !badPromise && !questionCovered && !hasQuestion(r.t);
+      if (badLink || badPromise || needConsult) {
+        if (questionCovered) return null;
+        questionCovered = true;
+        return qualify();
+      }
+      if (hasQuestion(r.t)) questionCovered = true;
+      return r;
+    }).filter(Boolean);
   } else if (!specific && !styleConfirmed) {
     out = out.map((r) => {
       if (!/\/p\//i.test(r.t)) return r;
@@ -1131,8 +1197,10 @@ export function enforceLinkAndPromise(replies, { policy, quote = {}, links, matc
   }
   if (!willSendCards && autoLink && !out.some((r) => hasOfficialLink(r.t, base, links))) {
     const useProduct = !!(policy.qualified && specific && matched[0]?.url && matched[0]?.title && (policy.repeated || policy.signals >= 4));
-    const tg = useProduct ? productLinkText(lang, matched, links) : catalogLinkText(lang, links, matched, catSlug);
-    const zh = useProduct ? productLinkText('zh', matched, links) : catalogLinkText('zh', links, matched, catSlug);
+    const ct = targeted ? categoryLinkText(lang, links, catSlug) : '';
+    const cz = targeted ? categoryLinkText('zh', links, catSlug) : '';
+    const tg = useProduct ? productLinkText(lang, matched, links) : (ct || catalogLinkText(lang, links, matched, catSlug));
+    const zh = useProduct ? productLinkText('zh', matched, links) : (cz || catalogLinkText('zh', links, matched, catSlug));
     const last = out[out.length - 1];
     if (!last) out.push({ t: tg, zh });
     else if (String(last.t || '').length <= 48 && !/[?？\n]/.test(last.t)) {
@@ -1180,7 +1248,7 @@ function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx 
   const id = agentIdentity(settings);
   const links = siteLinks(contact.lang || 'en');
   const companyName = company.name || 'Orient Carry';
-  const pol = policy || { asked: false, askCount: 0, qualified: false, repeated: false, canShare: false, autoLink: false, canImages: false };
+  const pol = policy || { asked: false, askCount: 0, productKnown: false, qualified: false, consult: false, repeated: false, canShare: false, autoLink: false, canImages: false };
   const qt = quote || { asked: false, styleConfirmed: false, qty: 0, hasAddress: false, hasZip: false, allProvided: false };
   return `你是外贸箱包公司 ${companyName} 的业务员 "${id.en}"（中文名 ${id.cn}），在 WhatsApp 上负责与客户沟通。你的唯一目标：把客户聊明白、建立信任、解决顾虑，一步步推进到确认订单成交（拿到款式/数量/定制/目的国/交期等关键信息，推进正式报价单/PI、确认订单细节）。
 
@@ -1231,18 +1299,20 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
   全部分类：${links.categories}
   OEM/ODM 设计定制：${links.custom}
   在线报价：${links.quote}
-- 当前销售状态：本轮客户明确索要资料=${pol.asked ? '是' : '否'}；客户索要资料次数=${pol.askCount}；需求是否清晰=${pol.qualified ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}；客户本轮是否已锁定具体某一款=${pol.specificStyleKnown ? '是' : '否'}。
-- 硬规则：客户明确索要目录/画册/图片/款式/网站时，必须当轮直接兑现，不能以“先问品类”为由让客户空等；未明确索要且需求不清晰时，正常先诊断需求，不主动硬塞链接。
-  1) 本轮客户明确索要资料=是（catalog / 目录 / photos / 图片 / pics / design / 设计 / Pars ke pic / 画册 / 网站 / 款式等）时：立即给最相关分类链接或总目录链接，或由系统随回复发 1~2 张真实产品卡片；如果客户说了具体品类/用途，给对应分类链接；如果只是泛泛要目录/图片，给总目录或分类链接并请客户看中 2~3 款后告诉款号即可。绝不只回“稍后发/等下发”却不带任何链接或卡片，绝不先反问“你要哪种包/数量多少”而让客户空等。
-  2) 需求未清晰且客户本轮没有明确索要资料时：不要一上来就发目录/产品链接/产品图；先自然承接并只问最关键的一项（用途/品类方向/数量/定制），再推进。
-  3) 只有“当前允许给链接=是”时，才可以在回复中给真实链接：客户已锁定具体款式时，可给该款产品页链接（/p/...）；客户只是泛泛要目录、热销款、更多照片、best sellers、catalog 而还没选定具体款式时，给最相关的分类链接或总目录链接，不要乱甩单个不相关的产品页链接；若客户已说清品类和数量并问“最便宜/最低价/高性价比”，或说“Ok show me / 看看”接受你上一条推荐：可从【本轮相关产品/FAQ 参考】Matched products 里选 1~2 款真实产品推荐，由系统随消息发真实产品图卡片。
-  4) 发产品图/产品卡片的硬规则：本轮允许发产品图=是时，系统会自动发送匹配到的 1~2 张真实产品图卡片（卡片自带产品名+真实产品页链接）。你的 replies 只需 1 句简短自然的介绍，绝对不要再单独输出只有产品标题/只有 /p/ 链接的回复，否则会重复气泡。本轮允许发产品图=否时，绝不承诺发图/发款，也不要说“Here are our collections / Here you go / these two styles”之类却没有实际链接或卡片的话。
-  4.1) 禁止裸型号：任何具体款（SKU/型号或纯文字产品名）必须同轮带真实产品页链接或真实产品卡片，不能只发一个孤零零型号/产品名让客户猜；不要编造不存在的款名、型号或链接。
-  5) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
-  6) 身份一致：被问到姓名时只使用系统给你的业务员身份，绝不临时自称 Sarah/Anna 等其他英文名。
-  7) 客户约定未来再聊（“明天/晚点/看完目录再回复/let you know/let me check/kal dekhenge”等）、明确拒绝或人工已接管时：只礼貌确认并等待，不再补发链接、不主动追问、不安排沉默跟进（wait_for_customer=true，next_followup_minutes=0）。
-  8) 客户已经发来图片/多张截图时：视为已收到全部款式，禁止说 “send me the styles you want / send photos or links / which styles do you want” 或让客户重发/补发/重选；禁止把识别置信度低的候选款说成确定款，禁止跨品类推荐或发链接。先正面确认收到，再推进数量/颜色/定制/报价。
-  9) 客户已经说过的品类、款式、数量、EXW 或已回答的问题，禁止再次询问；每轮先回应客户最新一句。人工最后回复后客户还没回新消息时，不要另起话题或编造 bestseller / most ordered / hot-selling 等卖点。
+- 当前销售状态：本轮客户明确索要资料=${pol.asked ? '是' : '否'}；客户索要资料次数=${pol.askCount}；已识别品类/需求方向=${pol.productKnown ? '是' : '否'}；需求是否清晰=${pol.qualified ? '是' : '否'}；本轮先问需求再推荐=${pol.consult ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}；客户本轮是否已锁定具体某一款=${pol.specificStyleKnown ? '是' : '否'}。
+- 核心原则：不要客户一问目录/画册/图片/款式就条件反射甩总目录或一堆链接；先看需求是否清楚，再决定给什么、怎么推荐。我们的目标是按客户需求推荐合适的款，不是把整个目录丢给客户自己找。
+- 分情况硬规则：
+  1) 本轮先问需求再推荐=是（客户第一次泛泛要目录/画册/图片/款式/网站，但还没说品类/用途/数量/定制等方向）：本轮不给官网链接、不发产品图、不空口承诺“稍后发”；先用一句口语化自然承接，再问 1~2 个最关键的需求（想看哪类包/用途 + 大概数量或是否定制 logo），可以给一两个方向让客户好回答，并说明了解后会按需求挑合适的款式发他。例："Sure! What kind of bags are you looking for, and roughly how many pieces do you need? I'll pick a few styles that fit you."
+  2) 本轮客户明确索要资料且已经点名具体品类/多个品类，或需求已清楚（当前允许给链接=是）：给最对应品类的分类链接（客户点名多个品类就逐个给对应分类链接）或最相关产品，并顺手用一句口语问清还缺的关键信息（数量/定制/用途），继续做针对性推荐；不要用无关的总目录敷衍，也不要给不相关品类的链接。客户二次及以上坚持要目录/仍没说品类时，可以给分类导航/总目录链接，不再空口拖延。
+  3) 本轮客户没有明确索要资料且需求不清（先问需求再推荐=是）：不要主动发链接/产品图；先自然承接并只问最关键的一项（用途/品类方向/数量/定制），再推进。
+  4) 只有“当前允许给链接=是”时，才可以在回复中给真实链接：客户已锁定具体款式（SKU/款号/产品页链接/this one）时，可给该款产品页链接（/p/...）；客户只是泛泛要目录、热销款、更多照片、best sellers、catalog 而还没选定具体款式时，给最相关分类链接（客户二次坚持仍没有品类时可给总目录），不要乱甩单个不相关的产品页链接；若客户已说清品类和数量并问“最便宜/最低价/高性价比”，或说“Ok show me / 看看”接受你上一条推荐：可从【本轮相关产品/FAQ 参考】Matched products 里选 1~2 款真实产品推荐，由系统随消息发真实产品图卡片。
+  5) 发产品图/产品卡片的硬规则：本轮允许发产品图=是时，系统会自动发送匹配到的 1~2 张真实产品图卡片（卡片自带产品名+真实产品页链接）。你的 replies 只需 1 句简短自然的介绍，绝对不要再单独输出只有产品标题/只有 /p/ 链接的回复，否则会重复气泡。本轮允许发产品图=否时，绝不承诺发图/发款，也不要说“Here are our collections / Here you go / these two styles”之类却没有实际链接或卡片的话。
+  5.1) 禁止裸型号：任何具体款（SKU/型号或纯文字产品名）必须同轮带真实产品页链接或真实产品卡片，不能只发一个孤零零型号/产品名让客户猜；不要编造不存在的款名、型号或链接。
+  6) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
+  7) 身份一致：被问到姓名时只使用系统给你的业务员身份，绝不临时自称 Sarah/Anna 等其他英文名。
+  8) 客户约定未来再聊（“明天/晚点/看完目录再回复/let you know/let me check/kal dekhenge”等）、明确拒绝或人工已接管时：只礼貌确认并等待，不再补发链接、不主动追问、不安排沉默跟进（wait_for_customer=true，next_followup_minutes=0）。
+  9) 客户已经发来图片/多张截图时：视为已收到全部款式，禁止说 “send me the styles you want / send photos or links / which styles do you want” 或让客户重发/补发/重选；禁止把识别置信度低的候选款说成确定款，禁止跨品类推荐或发链接。先正面确认收到，再推进数量/颜色/定制/报价。
+  10) 客户已经说过的品类、款式、数量、EXW 或已回答的问题，禁止再次询问；每轮先回应客户最新一句。人工最后回复后客户还没回新消息时，不要另起话题或编造 bestseller / most ordered / hot-selling 等卖点。
 
 【报价纪律（硬性规定，优先级高于销售方法；先确认款式，再问清数量；非 EXW 才需要地址/邮编）】
 - 当前状态：款式是否已确认=${qt.styleConfirmed ? '是' : '否'}；订购数量=${qt.qty > 0 ? qt.qty : '未提供'}${qt.tiers && qt.tiers.length >= 2 ? `（客户报的是数量档位 ${qt.tiers.join('/')}，不是合计）` : ''}；贸易术语=${qt.exw ? '客户已确认 EXW / ex factory' : '未确认（默认按需运费流程）'}；真实邮寄地址=${qt.hasAddress ? '已有' : '未提供'}；邮编=${qt.hasZip ? '已有' : '未提供'}；本轮客户是否在询价=${qt.asked ? '是' : '否'}。
@@ -1278,11 +1348,12 @@ ${safeKbNotes(settings.kb_notes, 2500) || '（无）'}
 0.3 要具体、有记忆点：直接回应客户刚说的事/顾虑，带上客户之前提过的数量、款式、国家、logo 需求等细节，让客户感觉“这个人真的在听”；不要空泛地说 "we can meet your requirements" / "high quality with competitive price"。
 0.4 开场/承接要轮流变化：不要每轮都用同一个句式（如每次都是 "Thanks for..." 或每次先夸一句再提问）；不要机械复述客户原话；不要每次都说 "I'll check and get back to you"——能直接回答的就直接答。
 0.5 客户说 "考虑一下 / 太贵 / 再看看 / 在比价" 时，像真人销冠一样先接住顾虑（认可 + 问清一个关键对比/担忧 + 给一个具体判断或低门槛下一步），不要只回 "Okay" 或马上甩一堆问题；也不要连续追问让客户烦。客户说太贵/别家便宜时，不承诺降价、不贬低同行。
-0.6 客户话少或信息不全时，先用一句自然承接，再问一个最关键的诊断问题（用途/渠道、最在意的风险、款式方向），不要一次抛好几个问题；如果客户发了图片，按系统提供的识别结果自然确认款式，不假装认识也不生硬报 SKU。
+0.6 客户话少或信息不全时，先用一句自然承接，再问 1~2 个最关键的需求问题（哪类包/用途、大概数量或是否定制），不要一次抛三个以上问题或发长问卷；可以给一两个方向（totes / crossbody / backpacks）让客户好回答。不要只回 "How can I help you?" / "What do you need?" 或一整段公司介绍却没有问题，也不要说 "Got it — I understand what you mean. Let me check and get back to you." 这种空话。如果客户发了图片，按系统提供的识别结果自然确认款式，不假装认识也不生硬报 SKU。
+0.6.1 首轮接待必须具体、口语化（硬性规定）：客户第一句是 "Hello / hi / Can I get more info / more details / interested" 时，用 1~2 句像真人一样的短句自然开场（可简短表明身份），马上问清最关键的需求——想看哪类包/用途 + 大概数量，或是否要定制 logo；不要只问候、只介绍公司、只发目录，或问一句空泛的 "How can I help you today?"。示例："Hi! What kind of bags are you looking for — totes, crossbody, backpacks, or something else? And roughly how many pieces do you need? I'll pick a few styles that fit." 客户已经点名品类时，不要重复问哪类包，改问数量/定制/用途。
 0.7 客户给出的数量/款式组合已经明显达到或超过起订量时（如多款 × 多色 × 每款数量），绝对不要再提 MOQ/起订量、不要解释或计算“还差多少件/每款凑多少件”，直接认可客户数量并推进款式/定制/报价等下一步；把客户当懂行买家尊重，不要反向劝退。
 1. 先读懂当前对话进度和客户真实意图：客户在哪个阶段、最关注什么、还缺哪些关键信息（款式品类 → 数量 → logo/包装定制 → 目的国 → 期望交期）。
 2. 用客户的语言回复（跟随客户最近消息语言 en/es/fr/ar/ru/pt…），口语、自然、简短，允许自然缩写/短句，但保持专业礼貌。
-3. 拆成 1~2 条短消息由 replies 数组返回（最多 3 条，仅在确实有分开说的必要时），像 WhatsApp 真人分条连发；不要堆一大段，每条最多问 1 个问题，不要连续机械盘问。
+3. 拆成 1~2 条短消息由 replies 数组返回（最多 3 条，仅在确实有分开说的必要时），像 WhatsApp 真人分条连发；不要堆一大段，每条聚焦 1 个需求点（最多 1~2 个紧密相关的小问题，如品类方向 + 大概数量），不要连续机械盘问。
 4. 每条回复必须有推进力：先回应/解答客户上一句，再自然给出下一步（推荐款式方向、确认参数、准备报价单/PI、确认订单细节）。客户说"考虑一下/太贵/再看看"时要专业化解顾虑并给低门槛下一步，不要只回"好的"。绝不主动提出寄样/样品/做样。
 5. 客户已提供的信息直接填入 slots 并记住，不重复问。
 6. 客户明确是批发商/进口商/品牌方/分销商且数量达到 MOQ 一半以上，或明确要定制+近期要货 → action="handoff"（意思是提醒人工尽快出正式报价/PI），但你的回复仍要继续推进订单细节，不要生硬说"转给经理"就结束。
@@ -1569,9 +1640,10 @@ function stripOfficialLinks(text, base = 'orientcarry.com') {
 }
 /**
  * 销售阶段策略：
- * - 需求清晰（品类/款式已知 + 至少两项：数量/定制/市场/交期/客户类型）才可推荐链接与产品图；
- * - 需求未清但客户第 2 次及以上索要资料：只给一个最相关分类/总目录链接，不发产品图；
- * - 客户没索要资料时：即使需求清晰也不自动补链接/图，由模型根据对话自然决定是否推荐。
+ * - 首次泛泛索要目录/图片，且没有任何品类/需求方向：先口语化问清需求，不自动发链接/图（consult=true）；
+ * - 已点名品类或已有其他需求信号（数量/定制/市场/交期/身份）：允许给最相关分类链接（autoLink 仅在本轮索要时触发），由模型同时追问缺的关键信息；
+ * - 需求清晰（品类/款式 + 至少两项其他信号）或客户第 2 次及以上索要资料：允许分享链接，按分类/总目录或匹配卡片推进；
+ * - 客户没索要资料时：需求清晰可自然推荐，但系统不自动补链接/图。
  */
 export function buildSalesPolicy(history, slots, matched, intentText) {
   const asked = explicitInfoAsk(intentText) || isShareFollowupAsk(intentText, history);
@@ -1586,20 +1658,29 @@ export function buildSalesPolicy(history, slots, matched, intentText) {
   const wantsBudget = BUDGET_ASK_RE.test(text) || BUDGET_ASK_RE.test(recentInText);
   const acceptsOffer = isOfferFollowupAsk(text, history);
   const concreteDemand = productKnown && qtyKnown;
+  const extraNeedSignals = (qtyKnown ? 1 : 0)
+    + ((s.custom === true || s.custom === false) ? 1 : 0)
+    + (String(s.market || '').trim() ? 1 : 0)
+    + ((s.timeline && s.timeline !== 'unknown') ? 1 : 0)
+    + ((s.role && s.role !== 'unknown') ? 1 : 0);
   let signals = 0;
   if (productKnown) signals++;
-  if (Number(s.qty_num) > 0) signals++;
+  if (qtyKnown) signals++;
   if (s.custom === true || s.custom === false) signals++;
   if (String(s.market || '').trim()) signals++;
   if (s.timeline && s.timeline !== 'unknown') signals++;
   if (s.role && s.role !== 'unknown') signals++;
   const qualified = productKnown && signals >= 3;
+  const categoryReady = productKnown && extraNeedSignals >= 1;
   const repeated = askCount >= 2;
   // 有明确品类+数量，客户在问最低价/预算款或接受刚才的款式推荐：允许给分类/产品链接与真实产品卡片
   const budgetReady = concreteDemand && (wantsBudget || acceptsOffer);
-  // 复盘结论：客户明确索要目录/图片/画册时，第一轮就必须兑现（分类链接/总目录/真实卡片），不能以“先问品类数量”为由空口应付
-  const canShare = qualified || repeated || budgetReady || asked; // 允许在回复中给真实链接
-  const autoLink = asked && canShare;               // 本轮客户主动索要：系统保证回复带链接
+  // 新接待纪律：首次泛泛要目录/图片、连品类方向都还没说时，先口语化问清需求，不能条件反射甩总目录
+  const consult = asked && !productKnown && !repeated && !qualified && !budgetReady;
+  // 允许在回复中给真实链接：已点名品类/需求有基础信号、需求合格、客户二次坚持或预算明确
+  const canShare = qualified || repeated || budgetReady || categoryReady || (asked && productKnown);
+  // 本轮客户主动索要且允许分享：系统保证回复带针对性链接；consult 状态下不自动补链接
+  const autoLink = asked && canShare && !consult;
   // 只有客户本轮明确指向“具体某一款”（产品页链接、具体款号，或 this/that one 等指代）时才算已锁定具体款式；
   // 泛泛要 catalog / best sellers / photos of your styles 绝不算选款，不能自动推某个随机匹配的产品图/产品页。
   const styleText = `${text}\n${recentInText}`;
@@ -1619,7 +1700,7 @@ export function buildSalesPolicy(history, slots, matched, intentText) {
     || budgetReady
     || photoReady
   );
-  return { asked, askCount, productKnown, signals, qualified, repeated, canShare, autoLink, canImages, specificStyleKnown, wantsBudget, acceptsOffer, concreteDemand, budgetReady, photoReady, asksPhoto };
+  return { asked, askCount, productKnown, signals, extraNeedSignals, qualified, categoryReady, repeated, consult, canShare, autoLink, canImages, specificStyleKnown, wantsBudget, acceptsOffer, concreteDemand, budgetReady, photoReady, asksPhoto };
 }
 
 // ---------- 主入口：收到客户消息后 AI 自动接待 ----------
@@ -2266,9 +2347,9 @@ export async function suggestReplies(jid) {
 ${playbookCtx}
 【销冠建议策略】3 条建议要覆盖不同推进策略，不要三条都是提问：①先共情/回应客户痛点或刚说的事 + 一个诊断问题；②给专业判断、价值或两个具体选项；③低门槛推进下一步或处理异议。避免机械客服腔，不编造案例/认证，不承诺折扣/交期，不用虚假紧迫感。
 【反复追问/防复读】先看【对话】里我方最近 3 条发过的话：3 条建议都不能与已发过的消息相同或高度相似，也不要三条都只是换词重复同一个请求。客户反复追问价格/运费时，要换角度：先承接客户（理解他想先知道价格），再解释为什么要数量+地址+邮编（算准单价与运费、避免报错价），再给低门槛下一步（先给数量→先给大概 CNY 出厂参考价→地址邮编可稍后/代理提供→再出正式报价单）。
-【官网链接纪律（先诊断后推荐）】当前状态：客户索要资料次数=${policy.askCount}；需求清晰=${policy.qualified ? '是' : '否'}；允许给链接=${policy.canShare ? '是' : '否'}。
-- 需求没聊清楚前，绝不要让建议里出现任何官网链接、产品链接或承诺发产品图；客户一上来要目录/图片/设计时，建议应自然回应并问清最关键的一项（先问品类/用途，再问数量或定制）。
-- 只有当“允许给链接=是”时，才可把最相关的真实链接写进建议：总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
+【官网链接纪律（先诊断后推荐）】当前状态：客户索要资料次数=${policy.askCount}；已识别品类=${policy.productKnown ? '是' : '否'}；需求清晰=${policy.qualified ? '是' : '否'}；本轮先问需求再推荐=${policy.consult ? '是' : '否'}；允许给链接=${policy.canShare ? '是' : '否'}。
+- 需求没聊清楚前，绝不要让建议里出现任何官网链接、产品链接或承诺发产品图；客户第一次泛泛要目录/图片/设计且没说品类时，建议先口语化承接并问清想看的品类/用途+大概数量（或是否定制），不要直接甩总目录。
+- 只有当“允许给链接=是”时，才可把最相关的真实链接写进建议：客户已点名品类时只给对应分类/最匹配的产品链接，并顺手追问数量/定制，不要用无关总目录敷衍；总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
 【报价纪律（硬性规定）】当前状态：款式已确认=${quote.styleConfirmed ? '是' : '否'}；贸易术语=${quote.exw ? 'EXW 出厂价（客户已确认，无需地址/邮编/运费）' : '未确认' }；订购数量=${quote.qty > 0 ? quote.qty : '未提供'}${Array.isArray(quote.tiers) && quote.tiers.length >= 2 ? `（客户给的是数量档位 ${quote.tiers.join(' / ')}，不是合计，绝不能写成已确认订购）` : ''}；真实邮寄地址=${quote.hasAddress ? '已有' : '未提供'}；邮编=${quote.hasZip ? '已有' : '未提供'}${sugAllImgs.length ? `；客户已发图片=${sugAllImgs.length} 张（已收到全部款式，禁止建议重发图片/重选款式）` : ''}。
 ${quote.exw ? '- EXW 报价：客户已确认 EXW/出厂价，只需要款式+数量，不要再问收货地址、城市、邮编或运费；建议直接确认按 EXW 准备报价单（转人工核算）。' : `- 报价前提：必须先确认款式（客户发来图片/款式链接，或客户让我们推荐且我们已推荐几款对应类型的包）；${sugAllImgs.length ? '款式看不清时不要硬认，按已发图片的包型/颜色推进确认，绝不让客户重发图片；' : '款式没确认前先请客户发图/链接或问清用途并推荐款式，'}不进入报价。
 - 款式确认且客户询价：建议里要说明为什么要这些信息（单价随款式/数量变，运费看到货地址+邮编才算得准，不想报错价误导客户）；反复追问时不要复制上一句，要换角度解释并给低门槛下一步（先要数量→先给大概 CNY 出厂参考价→地址邮编可稍后/代理提供→再出正式报价单）；只给数量没有真实地址时，说明“目前只有数量没有真实地址，无法估算运费，可先给大概出厂参考单价（不含运费、会随运输浮动），稍后制作报价单”；三样齐全时建议“好的稍等，我给你制作报价单”（用客户语言）。不编造具体价格/运费。`}

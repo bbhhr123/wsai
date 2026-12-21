@@ -1,4 +1,4 @@
-// v0.7.32 QA：沉默跟进严格按设置间隔/次数执行 + 单客永久上限 + 全局/单客开关 + 约定暂停 + 客户索要资料直接兑现 + 裸型号/身份守卫
+// v0.7.32 QA：沉默跟进严格按设置间隔/次数执行 + 单客永久上限 + 全局/单客开关 + 约定暂停 + 首次要目录先咨询/点名品类针对推荐 + 裸型号/身份守卫
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,7 +58,7 @@ try {
     followBtn: html.includes('id="btnFollowToggle"') && html.includes('整体沉默跟进开关') && html.includes('id="setFollowEnabled"') && html.includes('id="setFollowAfter" type="number" min="15"') && html.includes('id="setFollowMax"'),
     appApi: app.includes('/followup`') && app.includes('followupInfoText'),
     serverRoute: srv.includes("app.post('/api/contacts/:jid/followup'"),
-    canShare: screenSrc.includes('canShare = qualified || repeated || budgetReady || asked'),
+    canShare: screenSrc.includes('const canShare = qualified || repeated || budgetReady || categoryReady || (asked && productKnown)') && screenSrc.includes('const consult = asked && !productKnown && !repeated && !qualified && !budgetReady'),
     screenFields: screenSrc.includes('ai_followup_done') && screenSrc.includes('ai_followup_on') && screenSrc.includes('effectiveMinIdleMs(settings)'),
     roman: screenSrc.includes('ROMAN_INFO_ASK_RE') && screenSrc.includes('explicitInfoAsk') && screenSrc.includes('fixIdentityInReplies') && screenSrc.includes('ensureProductModelHasLink') && screenSrc.includes('wait_for_customer') && screenSrc.includes('followup_exhausted'),
     dbFields: dbSrc.includes("['ai_followup_on', 'INTEGER DEFAULT 1']") && dbSrc.includes("['ai_followup_done', 'INTEGER DEFAULT 0']") && dbSrc.includes('COALESCE(ai_followup_on, 1) = 1') && dbSrc.includes('COALESCE(ai_followup_done, 0) = 0'),
@@ -99,16 +99,23 @@ const db = await import(modUrl('src/db.js'));
 const screen = await import(modUrl('src/screen.js'));
 const kbMod = await import(modUrl('src/kb.js'));
 
-// 3) 客户明确索要目录/图片（含 Pars ke pic）第一轮即 canShare/autoLink；旧裸型号/身份守卫
+// 3) 首次泛泛要目录/图片先咨询需求（不自动发链接）；点名品类或二次坚持才允许链接；旧裸型号/身份守卫
 try {
   const p1 = screen.buildSalesPolicy([{ dir: 'in', text: 'Pars ke pic' }], {}, [], 'Pars ke pic');
-  assert(p1.asked && p1.canShare && p1.autoLink, 'Pars ke pic 未允许分享: ' + JSON.stringify(p1));
+  assert(p1.asked && p1.consult && !p1.canShare && !p1.autoLink, '首次泛泛要图应先问需求: ' + JSON.stringify(p1));
   const p2 = screen.buildSalesPolicy([{ dir: 'in', text: 'Please send me your catalog' }], {}, [], 'Please send me your catalog');
-  assert(p2.asked && p2.canShare && p2.autoLink, '首次 catalog 未允许分享: ' + JSON.stringify(p2));
+  assert(p2.asked && p2.consult && !p2.canShare && !p2.autoLink, '首次 catalog 应先问需求: ' + JSON.stringify(p2));
   assert(p2.canImages === false, '泛泛要 catalog 不应直接发随机产品图');
   const links = { base: 'orientcarry.com', catalog: 'https://orientcarry.com/en/c/all', categories: 'https://orientcarry.com/en/c', custom: 'https://orientcarry.com/en/custom', quote: 'https://orientcarry.com/en/quote', category: (c) => `https://orientcarry.com/en/c/${c}` };
   const out = screen.enforceLinkAndPromise([{ t: 'Sure, here you go:', zh: '好的，给你：' }], { policy: p2, quote: {}, links, matched: [], lang: 'en' });
-  assert(out.some((r) => /https:\/\/orientcarry\.com\/en\/c\/all/.test(r.t)), '空承诺未补总目录链接: ' + JSON.stringify(out));
+  assert(out.length === 1 && !/https?:\/\//.test(out[0].t) && /kind of bags|pieces|quantity/i.test(out[0].t), '泛泛要目录应先问需求而不是补链接: ' + JSON.stringify(out));
+  const pNamed = screen.buildSalesPolicy([{ dir: 'in', text: 'Please send ladies bags catalog' }], { product: 'ladies bags' }, [], 'Please send ladies bags catalog');
+  pNamed.categorySlug = 'womens-bags';
+  assert(pNamed.asked && pNamed.canShare && pNamed.autoLink && !pNamed.consult, '点名品类后应允许针对性链接: ' + JSON.stringify(pNamed));
+  const outNamed = screen.enforceLinkAndPromise([{ t: 'Sure, how many pieces do you need?', zh: '' }], { policy: pNamed, quote: {}, links, matched: [], lang: 'en' });
+  assert(outNamed.some((r) => /\/en\/c\/womens-bags/.test(r.t)) && !outNamed.some((r) => /\/en\/c\/all/.test(r.t)), '点名品类应只补对应分类链接: ' + JSON.stringify(outNamed));
+  const pRepeat = screen.buildSalesPolicy([{ dir: 'in', text: 'Please send me your catalog' }, { dir: 'in', text: 'Send catalog again' }], {}, [], 'Send catalog again');
+  assert(pRepeat.repeated && pRepeat.canShare && pRepeat.autoLink && !pRepeat.consult, '二次坚持要目录应允许给链接: ' + JSON.stringify(pRepeat));
   const fixed = screen.fixIdentityInReplies([{ t: "Hi, I'm Sarah from Orient Carry. This is Gao speaking.", zh: "我是Sarah" }], { agent_name: '高', agent_name_en: 'Gao' });
   assert(!/Sarah/.test(fixed[0].t) && /I'm Gao/.test(fixed[0].t) && /This is Gao/.test(fixed[0].t), '身份守卫失败: ' + JSON.stringify(fixed));
   const matched = [{ title: 'Practical Handbag in PU Leather', sku: 'SS-W7808', url: 'https://orientcarry.com/en/p/ss-w7808-handbag', img: 'https://orientcarry.com/media/x.jpg', category: 'handbags' }];
@@ -118,7 +125,7 @@ try {
   assert(bareTitle[0].t.includes('https://orientcarry.com/en/p/ss-w7808-handbag'), '纯产品名未补产品链接: ' + JSON.stringify(bareTitle));
   const withCard = screen.ensureProductModelHasLink([{ t: 'SS-W7808', zh: 'SS-W7808' }], { matched, links, cardsToSend: [matched[0]], lang: 'en' });
   assert(withCard[0].t === 'SS-W7808', '已有对应产品卡片仍重复加链接: ' + JSON.stringify(withCard));
-  check('销售纪律：Pars ke pic/catalog 首轮兑现、空承诺补链、身份守卫、裸型号/纯产品名补链、卡片不重复', true);
+  check('销售纪律：首次目录先咨询/点名品类只给分类链接/二次坚持给链接、空承诺改问需求、身份守卫、裸型号补链', true);
 } catch (e) { check('销售纪律与身份/裸型号守卫', false, e.message); }
 
 // 4) 全量复盘规则注入：所有通用/行业规则都在上下文中（不再只取最新 6+4 条）
@@ -335,7 +342,8 @@ try {
   assert(r && r.status === 'ai' && Array.isArray(r.replies) && Number(c.ai_followups) === 0 && Number(c.ai_followup_done) === 0, '正常回复不应改累计计数/done: ' + JSON.stringify({ r, f: c.ai_followups, d: c.ai_followup_done }));
   assert(c.ai_next_followup_at >= Date.now() + 59 * MIN && c.ai_next_followup_at <= Date.now() + 61 * MIN, '回复后未按设置60分钟排下一次: ' + c.ai_next_followup_at);
   assert(sent.length >= 1 && !/Sarah/.test(sent.map((x) => x.t).join('\n')), '身份未替换: ' + JSON.stringify(sent));
-  assert(/https:\/\/orientcarry\.com\//.test(sent.map((x) => x.t).join('\n')), '客户要目录未带真实链接: ' + JSON.stringify(sent));
+  const sentTxt = sent.map((x) => x.t).join('\n');
+  assert(!/https:\/\/orientcarry\.com\//.test(sentTxt) && /kind of bags|pieces|quantity/i.test(sentTxt), '首次泛泛要目录应先问需求、不能直接发链接: ' + JSON.stringify(sent));
   // 约定未来再聊：aiRespond 不排期 + hold
   const jid2 = '923000000107@s.whatsapp.net';
   db.db.prepare('DELETE FROM messages WHERE jid = ?').run(jid2);
