@@ -163,6 +163,99 @@ function pickDialogueV8(pb, hay, seed) {
 const SAMPLE_MENTION_RE = /\bsamples?\b|\bsampling\b|打样|样品|寄样|索样|muestra|échantillon|образец|عينة/i;
 const ASKS_MOQ_RE = /\bmoq\b|minimum\s*(?:order|quantity)|起订量|起订/i;
 
+// 复盘规则按当前意图相关性选取：总上下文硬预算 5600 字，复盘规则最多占 1500 字；
+// 未选中的规则仍保存在知识库，换到相关话题会重新命中，避免每轮无脑注入全部 41 条导致提示词暴涨。
+const TOTAL_CTX_LIMIT = 5600;
+const REVIEW_CTX_BUDGET = 1500;
+const REVIEW_STOP_WORDS = new Set(['the', 'and', 'for', 'you', 'are', 'can', 'our', 'with', 'this', 'that', 'have', 'your', 'from', 'what', 'how', 'not', 'but', 'please', 'need', 'want', 'about', 'just', 'will', 'would', 'could', 'should', 'they', 'them', 'their', 'there', 'here', 'when', 'then', 'than', 'into', 'also', 'only', 'more', 'most', 'some', 'any', 'all', 'very', 'too', 'out', 'its', 'was', 'were', 'been', 'being', 'has', 'had', 'does', 'did', 'doing', 'one', 'two', 'get', 'got', 'send', 'make']);
+const REVIEW_SYNONYM_BRIDGES = [
+  [/sample|sampling|muestra|échantillon|образец|عينة|样品|打样|寄样|索样/i, ['样品', 'sample', '打样', '寄样']],
+  [/catalog|catalogue|brochure|director|cat[aá]logo|目录|画册|网站|官网/i, ['目录', 'catalog', '画册', '链接']],
+  [/\bmoq\b|minimum\s*(?:order|quantity)|起订|起订量/i, ['moq', '起订', '起订量', '最低订量']],
+  [/price|pricing|cost|budget|expensive|cheap|discount|quote|quotation|rate|offer|价格|报价|多少钱|预算|便宜|贵|优惠|折扣|单价/i, ['价格', '报价', '预算', '嫌价格高', '最便宜', '便宜', '单价']],
+  [/picture|photo|image|pics?\b|show\s*me|pitcher|图片|照片|产品图|款式图/i, ['图片', '产品卡片', '产品页链接', '款']],
+  [/follow.?up|no\s*reply|cold|silent|still\s*waiting|later|跟进|回访|没回|未回复|沉默|明天|晚点/i, ['跟进', '未回复', '沉默', '未来再聊', '回复', '一天']],
+  [/\bhi\b|\bhello\b|greeting|问候|打招呼/i, ['hello', '问候', '问候语', '首轮']],
+  [/brand|oem|odm|logo|private\s*label|custom|品牌|贴牌|定制/i, ['品牌', 'oem', 'odm', 'logo', '定制']],
+  [/shipping|ship|freight|delivery|cif|fob|ddp|dap|exw|20ft|40ft|container|fcl|运费|物流|货柜|整柜|贸易术语/i, ['运费', '贸易术语', '整柜', '装柜', '物流']],
+  [/payment|deposit|trust|scam|t\/t|付款|定金|尾款|信任|被骗/i, ['付款', '定金', '信任', '付款方式']],
+  [/replica|counterfeit|fake|仿牌|假货/i, ['仿牌', 'replica', 'counterfeit']],
+  [/guest\s*post|link\s*building|seo|crypto|loan|promotion|招聘|加盟|代理|推销|非买家/i, ['非买家', '推销', 'guest posting', '招聘', '加盟']],
+  [/leather|genuine|真皮|皮革|pu\b/i, ['真皮', 'leather', 'genuine', 'pu']],
+  [/quality|defect|inspection|qc|质量|品质|质检|验货/i, ['质量', 'good quality', '质检', '验货']],
+  [/human|takeover|manual|人工|接管/i, ['人工', '接管', '人工接管']],
+];
+function reviewTokens(s) {
+  const out = new Set();
+  const low = String(s || '').toLowerCase();
+  for (const m of low.matchAll(/[a-z0-9]{2,}/g)) {
+    const w = m[0];
+    if (REVIEW_STOP_WORDS.has(w)) continue;
+    out.add(w);
+    if (w.length > 3 && w.endsWith('s')) out.add(w.slice(0, -1));
+  }
+  const cjk = low.replace(/[^\u4e00-\u9fff]+/g, ' ').trim();
+  for (const seg of cjk.split(/\s+/)) {
+    if (seg.length === 1) out.add(seg);
+    for (let i = 0; i < seg.length - 1; i++) out.add(seg.slice(i, i + 2));
+  }
+  return out;
+}
+function reviewQueryTokens(text, stage) {
+  const low = String(text || '').toLowerCase();
+  const tokens = reviewTokens(low);
+  for (const [re, words] of REVIEW_SYNONYM_BRIDGES) {
+    if (!re.test(low)) continue;
+    for (const w of words) {
+      tokens.add(w);
+      for (const t of reviewTokens(w)) tokens.add(t);
+    }
+  }
+  if (stage === 'followup') for (const w of ['跟进', '未回复', '沉默', '回复', '上限']) tokens.add(w);
+  if (stage === 'new') for (const w of ['hello', '问候', '首轮', '目录']) tokens.add(w);
+  return tokens;
+}
+function selectReviewRules(pb, ind, queryText, stage, budget = REVIEW_CTX_BUDGET) {
+  const qTokens = reviewQueryTokens(queryText, stage);
+  const labels = [
+    [pb.review_rules, '- 复盘硬规则（通用销售/谈判）：', 'general'],
+    [ind.review_rules, `- ${ind.name || '行业'}复盘规则：`, 'industry'],
+  ];
+  const items = [];
+  let order = 0;
+  for (const [rawList, label, scope] of labels) {
+    const list = Array.isArray(rawList) ? rawList : [];
+    list.forEach((x, idx) => {
+      const raw = typeof x === 'string' ? x : (x && x.rule);
+      const rule = String(raw || '').trim();
+      if (!rule) return;
+      const trimmed = rule.length > 220 ? rule.slice(0, 220) : rule;
+      const metaText = typeof x === 'object' && x ? `${x.excerpt || ''} ${x.type || ''} ${x.scope || ''}` : '';
+      const ruleTokens = reviewTokens(trimmed);
+      const metaTokens = reviewTokens(metaText);
+      let score = 0;
+      for (const t of qTokens) {
+        if (ruleTokens.has(t)) score += t.length >= 3 ? 3 : 1;
+        else if (metaTokens.has(t)) score += 1;
+      }
+      const ts = Number(x?.ts) || 0;
+      const sev = String(x?.severity || '').toLowerCase() === 'high' ? 1 : 0;
+      items.push({ text: `${label}${trimmed}`, rule: trimmed, scope, score, ts, sev, order: order++, idx });
+    });
+  }
+  // 相关性优先；同分时高风险优先、较新的复盘规则优先
+  items.sort((a, b) => (b.score - a.score) || (b.sev - a.sev) || (b.ts - a.ts) || (b.idx - a.idx));
+  // 若规则总量较小（如历史 QA 的 13 条短规则）则全部保留；否则按排序预算截取
+  const picked = [];
+  let used = 0;
+  for (const it of items) {
+    if (used + it.text.length + 1 > budget) continue;
+    picked.push(it.text);
+    used += it.text.length + 1;
+  }
+  return picked;
+}
+
 /** 按对话内容/阶段挑选销售方法片段，仅把最相关的片段注入系统提示词（不整库塞给模型，也不含价格/交期数据） */
 export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opts = {}) {
   const pb = loadSalesPlaybook();
@@ -194,27 +287,6 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opt
     } catch {}
   }
   const ind = loadIndustryPlaybook();
-  // 对话复盘沉淀的规则：通用销售/谈判与行业规则分开注入；完整注入全部规则（新规则在前，单条最多220字，总预算6500字）
-  // 以前只注入最新 6+4 条且截断150字，导致老规则（MOQ、目录数量、一天最多一次跟进）被挤出上下文，模型反复犯同类错误。
-  const REVIEW_CTX_BUDGET = 6500;
-  let reviewChars = 0;
-  const reviewLines = [];
-  const pushReviewRules = (rawList, label) => {
-    const rules = (Array.isArray(rawList) ? rawList : [])
-      .map((x) => (typeof x === 'string' ? x : x && x.rule))
-      .map((x) => String(x || '').trim())
-      .filter(Boolean)
-      .reverse(); // 最新复盘规则优先
-    for (const raw of rules) {
-      const rule = raw.length > 220 ? raw.slice(0, 220) : raw;
-      const line = `${label}${rule}`;
-      if (reviewChars + line.length > REVIEW_CTX_BUDGET) continue;
-      reviewLines.push(line);
-      reviewChars += line.length;
-    }
-  };
-  pushReviewRules(pb.review_rules, '- 复盘硬规则（通用销售/谈判）：');
-  pushReviewRules(ind.review_rules, `- ${ind.name || '行业'}复盘规则：`);
   if (Array.isArray(pb.whatsapp_dialogues_v8) && pb.whatsapp_dialogues_v8.length) out.push(`- WhatsApp 对话：${pickV8(pb.whatsapp_dialogues_v8, 3)}`);
   const cardPolicy = Array.isArray(ind.product_card_policy) && ind.product_card_policy.length ? ind.product_card_policy : (Array.isArray(pb.product_cards_v9) ? pb.product_cards_v9 : []);
   if (cardPolicy.length
@@ -463,23 +535,25 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opt
   }
   // 样品优先：客户提样品且没直接问 MOQ 时，剔除上下文里其他 MOQ/起订量表述，避免模型被带偏去说起订量
   const sampleFilter = (line) => !(sampleMentioned && !asksMoqExplicit) || !/MOQ|minimum\s*order|起订/i.test(line) || /样品|sample/i.test(line);
-  const rawLines = out.join('\n').split('\n').filter(sampleFilter);
-  const reviewKept = reviewLines.filter(sampleFilter);
-  // 按整行截断，避免半句话；基础销售方法维持原 5600 字预算
-  const lines = rawLines;
+  // 复盘规则按本轮意图相关性选取（最多 1500 字），并共用总 5600 字预算，避免线上 41 条复盘规则叠加后每轮 10k+ 字浪费额度
+  const reviewQuery = `${typeof opts?.routeText === 'string' ? opts.routeText : text} ${slots?.market || ''} ${slots?.product || ''} ${slots?.role || ''} ${stage || ''}`;
+  const reviewKept = selectReviewRules(pb, ind, reviewQuery, stage).filter(sampleFilter);
+  const reviewBlockLen = reviewKept.reduce((a, x) => a + x.length + 1, 0);
+  // 按整行截断，避免半句话；基础销售方法与复盘规则合计不超过 TOTAL_CTX_LIMIT（5600 字）
+  const lines = out.join('\n').split('\n').filter(sampleFilter);
   const kept = [];
   let len = 0;
-  const LIMIT = 5600;
+  const baseLimit = Math.max(200, TOTAL_CTX_LIMIT - reviewBlockLen);
   for (const line of lines) {
-    if (len + line.length + 1 > LIMIT) {
-      if (!kept.length) kept.push(line.slice(0, LIMIT));
+    if (len + line.length + 1 > baseLimit) {
+      if (!kept.length) kept.push(line.slice(0, baseLimit));
       break;
     }
     kept.push(line);
     len += line.length + 1;
   }
   if (!reviewKept.length) return kept.join('\n');
-  // 复盘规则单独预算（6500 字）优先放在标题后，确保通用+行业全部规则不被总长度截断
+  // 复盘规则放在标题后，确保高相关规则不被后段通用方法挤出
   const titleLine = kept[0] || '';
   return [titleLine, ...reviewKept, ...kept.slice(1)].join('\n');
 }
