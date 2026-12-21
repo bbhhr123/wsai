@@ -37,7 +37,7 @@ try {
   assert(allRules.every((x) => typeof x === 'string' && x.trim().length >= 12 && x.length <= 130), '规则文本长度异常');
   assert(new Set(allRules).size === 56, '规则存在重复');
   assert(!allRules.some((x) => /定金|Guangdong|免费寄样|免费打样/.test(x)), '规则含冲突条款');
-  assert(/^2026-12-21-v10$/.test(pb.version), `version=${pb.version}`);
+  assert(/^2026-12-21-v(?:1[0-9]|[2-9]\d)$/.test(pb.version), `version=${pb.version}`);
   assert(/^2026-12-21 \d{2}:\d{2}$/.test(pb.updatedAt), `updatedAt=${pb.updatedAt}`);
   for (const needle of ['客户需求与商机判断', '重点商机赢单策略', '消费者心理与营销策略', '目标客户筛选与触达', '合规客户沟通话术']) {
     assert((pb.sources || []).some((x) => String(x).includes(needle)), `来源缺少 ${needle}`);
@@ -113,7 +113,7 @@ try {
   assert(r1.rules === 56 && r1.reviewRulesKept === 1, `merge 返回异常 ${JSON.stringify(r1)}`);
   assert(d1.review_rules?.length === 1 && d1.review_rules[0].rule === 'QA通用复盘规则-必须保留', '合并未保留 review_rules');
   assert(d1.reviewStats?.industryRules === 13 && d1.custom_keep?.[0] === '保留字段', '合并未保留其它字段');
-  assert(d1.updatedAt === '2026-12-21 12:34' && d1.version === '2026-12-21-v10', '合并元信息异常');
+  assert(d1.updatedAt === '2026-12-21 12:34' && d1.version === '2026-12-21-v11', '合并元信息异常');
   const sourceCount = d1.sources.length;
   mergeMod.mergeSkillMethodology(mfile, '2026-12-21 12:34');
   const d2 = JSON.parse(fs.readFileSync(mfile, 'utf8'));

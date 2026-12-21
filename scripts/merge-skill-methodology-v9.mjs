@@ -97,7 +97,7 @@ export const SKILL_SOURCES_V9 = [
 export function mergeSkillMethodology(file = target, at = '') {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
   data.skill_methodology_v9 = SKILL_METHODOLOGY_V9;
-  data.version = '2026-12-21-v10';
+  data.version = '2026-12-21-v11';
   data.updatedAt = at || bjMinute();
   data.sources = [...new Set([...(Array.isArray(data.sources) ? data.sources : []), ...SKILL_SOURCES_V9])];
   const tmp = `${file}.tmp-${process.pid}`;

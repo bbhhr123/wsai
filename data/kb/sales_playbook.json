@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-21-v10",
-  "updatedAt": "2026-12-21 15:20",
+  "version": "2026-12-21-v11",
+  "updatedAt": "2026-12-21 17:21",
   "title": "外贸 WhatsApp 销售精英方法论（内部知识库）",
   "intro": "面向箱包 B2B 出口询盘的销售方法：先诊断、再推荐、确认款式后按报价纪律推进；像真人业务员一样在 WhatsApp 上沟通，目标是帮客户选对产品并推进到正式报价单/订单。",
   "scope": "general-sales-negotiation",
@@ -53,7 +53,8 @@
     "重点商机赢单策略（develop-competitive-deal-strategy-cn，Apache-2.0）精炼为 11 条商机推进规则",
     "消费者心理与营销策略（marketing-psychology v2.0.0，MIT，Corey Haines）精炼为 13 条买家心理规则",
     "目标客户筛选与触达（develop-target-accounts-cn，Apache-2.0）精炼为 8 条目标客户与首触达规则",
-    "合规客户沟通话术（compliant-customer-scripts）精炼为 12 条事实核验、风险边界与可直接使用表达规则"
+    "合规客户沟通话术（compliant-customer-scripts）精炼为 12 条事实核验、风险边界与可直接使用表达规则",
+    "对话复盘 2026-12-21 11:43：MainAgent 复盘 122 个会话，新增通用销售规则 1 条（sales_playbook.json）+ 箱包 行业规则 0 条（industry/bags.json），后续回复优先遵守"
   ],
   "core": [
     "先诊断后推荐：没搞清楚客户是谁、要什么品类/用途、大概数量、是否定制、销往哪里、什么时候要之前，绝不主动发目录链接、产品链接或产品图。",
@@ -890,7 +891,9 @@
     "totalRuns": 0,
     "lastReviewedChats": 0,
     "lastRulesAdded": 0,
-    "totalRules": 0
+    "totalRules": 0,
+    "generalRules": 0,
+    "industryRules": 0
   },
   "industry_library": "data/kb/industry/bags.json（通过 WSAI_INDUSTRY 切换）",
   "skill_methodology_v9": {

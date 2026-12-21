@@ -540,7 +540,13 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opt
   const reviewKept = selectReviewRules(pb, ind, reviewQuery, stage).filter(sampleFilter);
   const reviewBlockLen = reviewKept.reduce((a, x) => a + x.length + 1, 0);
   // 按整行截断，避免半句话；基础销售方法与复盘规则合计不超过 TOTAL_CTX_LIMIT（5600 字）
-  const lines = out.join('\n').split('\n').filter(sampleFilter);
+  // 命中场景的关键行前置，避免复盘规则占预算后把跨文化/贸易术语/行业术语技巧/样品/产品卡片/MOQ 等挤出上下文
+  const rawLines = out.join('\n').split('\n').filter(sampleFilter);
+  const PRIORITY_LINE_RE = /^- (?:跨文化沟通|贸易术语概念|.*术语\/知识|.*对话技巧|产品卡片与兑现纪律|样品硬规则|MOQ (?:硬)?规则)(?:\([^)]*\)|（[^）]*）)?：/;
+  const headLine = rawLines[0] || '';
+  const priorityLines = rawLines.slice(1).filter((line) => PRIORITY_LINE_RE.test(line));
+  const restLines = rawLines.slice(1).filter((line) => !PRIORITY_LINE_RE.test(line));
+  const lines = [headLine, ...priorityLines, ...restLines];
   const kept = [];
   let len = 0;
   const baseLimit = Math.max(200, TOTAL_CTX_LIMIT - reviewBlockLen);
