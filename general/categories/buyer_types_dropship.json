@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "buyer_types.dropship",
     "label": "买家类型 / 一件代发",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.748Z",
   "items": [
     "一件代发/小批量试单：判断数量是否达到批发门槛；未达 MOQ 时礼貌说明可先看款式，批量或定制时再联系。",
     "不承诺单件零售价或代发政策；可记录需求转给业务员评估。"

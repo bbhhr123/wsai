@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "buyer_types.retailer",
     "label": "买家类型 / 零售商",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.748Z",
   "items": [
     "零售店：关心好卖的款式、陈列包装、吊牌和补货；先问店型/客群、主要品类和采购量。",
     "可推荐当季常青款，问是否需要挂卡/礼盒/条码贴等零售包装。"

@@ -1,17 +1,17 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（通用销售 / 谈判）",
     "path": [
       "review_rules"
     ],
-    "count": 28
+    "count": 40
   },
-  "exportedAt": "2026-12-21T09:35:44.213Z",
+  "exportedAt": "2026-12-21T14:28:21.750Z",
   "items": [
     {
       "id": "rv_1797793278765_gen_1",
@@ -56,7 +56,7 @@
       "severity": "medium",
       "excerpt": "Quick tip while you decide — our backpack line has 500+ styles... most of our buyers start by...",
       "why": "客户尚未回复时连续发泛泛追问和市场断言，容易骚扰且没有推进价值。",
-      "rule": "客户只发 Hello/Can I get more info 且未回复时，不要连发 2~3 条跟进或在 1 小时后再发 quick tip 式空泛提示；首轮用简短英文问候+一个最关键问题（品类或数量二选一）即可。"
+      "rule": "客户只发 Hello/Can I get more info 且未回复时，不要连发 2~3 条跟进或在一小时左右改发 quick tip 式空泛提示；首轮用简短英文问候+一个最关键问题（品类或数量二选一）即可。"
     },
     {
       "id": "rv_1797793278765_gen_4",
@@ -426,6 +426,174 @@
       "excerpt": "客户 21:04: I will visit the website and tomorrow will reply you；AI 21:06 已确认 talk tomorrow，人工 21:08 发目录；AI 仍于 22:05 追发女包链接、次日 10:06 追发托特包链接",
       "why": "客户已明确约定看完目录明天再聊，之后属于有约定的等待期；不得再以 By the way 补发链接或做沉默跟进，必须等客户主动回来。",
       "rule": "客户约定“明天/晚点/看完目录再回复/let you know”等未来时间后，AI只礼貌确认并等待；之后严禁以 By the way 补发链接、主动跟进或追问，直到客户先发来新消息；未约定时客户沉默最多一天跟进一次，绝不连发。"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_1",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "multi_image_turn",
+      "rule": "客户同一轮连发多张图片/截图时，必须把本轮全部图片的 OCR/匹配结果合并视为已收到全部款式；禁止只取最后一张、禁止要求客户重发图片/链接/款式，禁止再问 which styles / which pictures / send me the styles you want。先正面确认收到 N 张图，再推进数量/颜色/定制/报价。",
+      "why": "C0125 连发 10 张官网女包截图并说 These articles，AI 只读到 1 张低置信结果，回复让客户重新发图/链接。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_2",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "image_low_confidence",
+      "rule": "图片识别低置信或没有 best 时，不得把候选款当确认款式，不得据候选补分类/产品链接；女包客户绝不能推背包/旅行包/男包等跨品类链接。低置信只描述看清的包型/颜色，以客户文字品类为准推进。",
+      "why": "C0125 女包截图被低置信候选预填 matched 后补出 Our Backpacks 链接，与客户 Women’s bags 需求冲突。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_3",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "human_takeover_followup",
+      "rule": "人工最后回复晚于客户最后来信（人工已接手且客户尚未再发新消息）时，AI 禁止自动跟进、补发链接或追问；即使手动切回 AI，也只接待客户新消息，不自动安排沉默跟进。",
+      "why": "C0125 人工 16:35–16:56 已回复，17:12 切回 AI 后 17:56 自动跟进抢话并编造爆款卖点。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_4",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "followup_fact_anchor",
+      "rule": "自动跟进必须锚定人工/客户最后未完成的问题和已确认事实（品类、款式、数量、EXW、报价），禁止编造 bestseller / most ordered / hot-selling / most popular 等无依据卖点，禁止另起炉灶问已回答的问题。",
+      "why": "C0125 自动跟进称 black oxford totes are the most ordered women's styles，资料与聊天均无此依据。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_5",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "qty_tiers",
+      "rule": "客户回复多个数量档位（如 300 MOQ / 500 MOQ）表示可选起订档位/每档数量，不是相加总量；禁止写成 800，禁止写成“确认订购300和500件”，应按档位复述并确认实际下单数量（必要时记录 qty_tiers）。",
+      "why": "C0125 客户回 300 MOQ / 500 MOQ / Yes ex factory，槽位被写成 qty_num=800，摘要写成确认订购300和500件。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_6",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "exw_flow",
+      "rule": "客户已确认 EXW / ex factory 后，禁止再问收货城市、地址、邮编或运费；款式已确认且有数量时直接按 EXW 准备报价并转人工核算。",
+      "why": "C0125 已说 Yes ex factory，AI 仍追问收货城市算运费。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_7",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "no_reask_confirmed",
+      "rule": "客户已经说明品类、已发款式图或已给数量后，禁止重复问 which type of bags / which styles / how many / send pictures；每轮先正面回应客户最新一句，已确认信息不得再问。",
+      "why": "C0125 客户说 Women’s bags 后 AI 又问 which type of bags；多客户出现已给品类/数量仍重复盘问。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_8",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "catalog_link_category",
+      "rule": "目录/分类链接必须与客户已确认的品类一致；客户点名多个品类时逐个给对应分类链接，不得混发无关品类或只发总目录敷衍；已确认女包时回复里不得出现背包/旅行包分类链接。",
+      "why": "C0125 女包客户收到 Backpacks 链接；C0115/C0119 多品类只发部分分类链接。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_9",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "summary_fact_accuracy",
+      "rule": "中文摘要与槽位必须忠实客户原话：客户只回复 MOQ 档位不得写成确认订购；未明确下单数量/款式/收货信息时摘要必须写明待确认，不得把询问或档位当成成交确认。",
+      "why": "C0125 摘要写“确认订购300和500件，需确认款式和收货城市”，与 EXW 和已发 10 款图矛盾。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_10",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "screenshot_ocr",
+      "rule": "客户发官网/手机截图时，优先按截图可见标题、SKU/型号、URL 匹配官网产品页并给出对应链接；OCR 不可用时要说明看不到具体型号并请客户发产品页链接或款号，不能要求重发/补发图片。",
+      "why": "C0125 10 张 orientcarry 截图 OCR 全空，系统未读出标题/型号；后续仍让客户重发。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_11",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "multi_image_summary",
+      "rule": "客户已发来多张选款图后，AI 应汇总“已收到 N 款/图”并推进每款数量、颜色、定制或报价；不得只针对 1 张图回复、不得要求客户重新选款。",
+      "why": "C0125 10 张图只按 1 张低置信图处理，未汇总已收 10 款。",
+      "severity": "medium",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_gen_audit_12",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "type": "state_card_priority",
+      "rule": "模型生成的销售判断必须服从系统实时状态卡（本轮/累计已收图片数、已确认品类、数量档位、EXW、人工最后回复）；状态与模型猜测冲突时以状态卡为准。",
+      "why": "C0125 图片、人工、档位、EXW 状态均未被模型正确遵守，需系统级状态卡作为唯一事实源。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
     }
   ]
 }

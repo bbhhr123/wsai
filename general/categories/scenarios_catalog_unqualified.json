@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "scenarios.catalog_unqualified",
     "label": "客户场景话术 / catalog_unqualified",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.749Z",
   "items": [
     "客户上来要目录/图片/设计，但品类数量未知：自然回应并问最关键一项（类型/用途，再数量或 logo）；不要甩链接，不要只回“稍后发”。"
   ]

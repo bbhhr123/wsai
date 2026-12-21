@@ -1,17 +1,17 @@
 {
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
-  "libraryVersion": "2026-12-21-v2",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v3",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（箱包行业）",
     "path": [
       "review_rules"
     ],
-    "count": 13
+    "count": 19
   },
-  "exportedAt": "2026-12-21T09:35:44.213Z",
+  "exportedAt": "2026-12-21T14:28:21.750Z",
   "items": [
     {
       "id": "rv_1797793278765_ind_1",
@@ -119,7 +119,7 @@
       "severity": "high",
       "excerpt": "客户发图片后问 Price? / Pitcher and price ?；AI 只回复 Here's the style with photo 与标题文字",
       "why": "客户发来包包图片问价，AI 声称发图但实际只发文字标题/空话，没有匹配的产品卡片和产品页链接。",
-      "rule": "客户发来包包图片或产品链接问 Price/多少钱/CNY价时，先识别并复述款式名/SKU，能匹配就发最多1~2张对应真实产品卡片+产品页链接；匹配不到就请客户发清晰图或链接，不能只发文字标题或空口说 Here's the style with photo。"
+      "rule": "客户发来包包图片或产品链接问 Price/多少钱/人民币价时，先识别并复述款式名/SKU，能匹配就发最多1~2张对应真实产品卡片+产品页链接；匹配不到就请客户发清晰图或链接，不能只发文字标题或空口说 Here's the style with photo。"
     },
     {
       "id": "rv_1797797458358_ind_8",
@@ -216,6 +216,96 @@
       "excerpt": "AI 02:18: the soft shoulder bag SS-W7808 came to mind — it works nicely in Black and Brown, easy pair with your 3-colour plan.（无图片卡片、无产品链接）",
       "why": "推荐具体款式禁止只发型号或纯文字描述，必须同轮附真实产品图片卡片或可点击产品页链接。",
       "rule": "推荐任何具体款式时，禁止只发型号/SKU、纯文字产品名或空口说看这款；必须同轮附真实产品图片卡片或可点击产品页链接，两者都没有就不要提该型号，改发对应分类链接或请客户发图/链接。"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_1",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "category_boundary",
+      "rule": "women's bags / ladies bags / women's handbags 只限女包类（womens-bags 及 tote/shoulder/crossbody/clutch 等女包相关分类）；推荐或链接不得出现 backpacks、travel、mens、laptop 等跨品类款式凑数。",
+      "why": "C0125 女包截图误匹配背包候选并发出 Backpacks 链接。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_2",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "screenshot_category",
+      "rule": "官网截图出现 Home / Women's Bags / ... 或女包标题时按女包分类处理，优先用截图标题/SKU/URL 精确匹配官网产品页；匹配不到不得硬套其他品类款。",
+      "why": "C0125 截图面包屑为 Home / Women's Bags / Soft Bag with Twin...，系统未按女包处理。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_3",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "multi_style_selected",
+      "rule": "客户连发多张官网女包截图并说 These articles / these styles 时，表示已选多款；确认收到全部款式并询问各款数量/颜色或直接转人工，不得让客户再发图或再选一次。",
+      "why": "C0125 发 10 张女包截图说 These articles，AI 仍让客户发想看的款式图片/链接。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_4",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "exw_qty_tiers",
+      "rule": "客户已确认数量档位和 EXW 后，按 EXW 核算，不得再要求城市/邮编算运费，也不得把多个 MOQ 档位相加为订单总量（300/500 档位不是 800 件）。",
+      "why": "C0125 回复 300 MOQ / 500 MOQ / Yes ex factory 后被记为 800 件并追问城市。",
+      "severity": "critical",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_5",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "no_fake_hot_seller",
+      "rule": "介绍女包不得编造“most ordered women's styles / 爆款 / 热卖 PU 款”等无数据卖点；只引用产品资料中的真实颜色、材质、尺寸与款式名。",
+      "why": "C0125 自动跟进编造 black oxford totes are the most ordered women's styles。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797860239036_ind_audit_6",
+      "ts": 1797860239036,
+      "createdAt": "2026-12-21 21:37",
+      "source": "full_ai_audit_2026_12_21",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "type": "low_conf_image_advance",
+      "rule": "客户发来具体女包图片且系统无高置信匹配时，按图片描述确认包型与颜色并推进选款/数量，不得用背包或旅行包候选充当匹配结果。",
+      "why": "C0125 女包图无高置信匹配却推背包候选。",
+      "severity": "high",
+      "customer": "C0125",
+      "jid": "923418559494@s.whatsapp.net"
     }
   ]
 }

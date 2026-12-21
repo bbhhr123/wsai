@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "skill_methodology_v9.buyer_psychology",
     "label": "销售方法论技能包 v9（精炼） / 消费者心理与营销策略",
@@ -12,7 +12,7 @@
     ],
     "count": 13
   },
-  "exportedAt": "2026-12-21T09:35:44.213Z",
+  "exportedAt": "2026-12-21T14:28:21.750Z",
   "items": [
     "先讲客户要完成的任务和结果，再用 FAB 把产品特点翻译成客户生意好处（特点→优势→客户收益），不堆参数。",
     "降低风险感优先于制造焦虑：用规格书面确认、分步确认、真实质检流程、细节图让客户放心，不夸大不恐吓。",

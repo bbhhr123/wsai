@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "scenarios.quality_trust",
     "label": "客户场景话术 / quality_trust",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.749Z",
   "items": [
     "客户担心质量/真实性：说明按确认样生产、材料五金核对、出货前检查和记录；不编造认证、工厂面积、产能或客户案例。"
   ]

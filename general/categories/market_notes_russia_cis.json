@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "market_notes.russia_cis",
     "label": "市场备注 / 俄罗斯 / 独联体",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.749Z",
   "items": [
     "俄语区买家通常直接、重视规格与稳定供货；用清晰简短俄语确认款式、数量、定制与目的地，避免过度客套；不承诺具体交期。"
   ]

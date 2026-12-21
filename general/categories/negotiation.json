@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "negotiation",
     "label": "谈判原则",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-21T09:35:44.212Z",
+  "exportedAt": "2026-12-21T14:28:21.748Z",
   "items": [
     "价值先于价格：先讲材质、做工、结构、承重、细节、定制能力和品控，再谈报价条件；客户没理解价值前不要谈折扣。",
     "不要一上来给最大让步：先确认客户真实需求与优先级（款式/品质/包装/数量/到货），再让业务员出方案。",

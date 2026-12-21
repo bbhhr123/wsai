@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "pain_points.by_type.communication",
     "label": "痛点分析 / 按买家类型 / communication",
@@ -13,7 +13,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T09:35:44.213Z",
+  "exportedAt": "2026-12-21T14:28:21.749Z",
   "items": [
     "沟通慢/没人负责是常见痛点：强调直接对接负责人、反馈快、每个阶段复述确认；说到做到，不承诺无法兑现的时间。"
   ]

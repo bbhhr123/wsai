@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v11",
-  "libraryUpdatedAt": "2026-12-21 17:21",
+  "libraryVersion": "2026-12-21-v12",
+  "libraryUpdatedAt": "2026-12-21 21:37",
   "category": {
     "id": "trade_terms_v8",
     "label": "贸易术语概念 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-21T09:35:44.213Z",
+  "exportedAt": "2026-12-21T14:28:21.749Z",
   "items": [
     "贸易术语先讲清“谁付运费/保险、谁办清关、风险在哪里转移”，再问客户惯用术语和目的港/目的地；具体费用与是否可做由人工确认。",
     "EXW 工厂交货：买方安排提货与出口运输；FCA 货交承运人：卖方在指定地点交货并办出口清关；FOB 装运港船上（仅海运）：卖方办出口清关，买方负责海运费与保险。",
