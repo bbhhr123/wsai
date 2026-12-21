@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v10",
-  "libraryUpdatedAt": "2026-12-21 15:20",
+  "libraryVersion": "2026-12-21-v11",
+  "libraryUpdatedAt": "2026-12-21 17:21",
   "category": {
     "id": "objections.quality",
     "label": "异议处理 / 质量担忧",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T09:18:03.553Z",
+  "exportedAt": "2026-12-21T09:35:44.212Z",
   "items": [
     "客户担心质量：说明按确认样生产、材料与五金核对、出货前检验和照片记录；不承诺未经确认的测试或认证。",
     "客户要求验货/报告：记录客户要求并确认检验标准，说明可由业务员安排，不编造报告结果。"

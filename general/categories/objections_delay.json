@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v10",
-  "libraryUpdatedAt": "2026-12-21 15:20",
+  "libraryVersion": "2026-12-21-v11",
+  "libraryUpdatedAt": "2026-12-21 17:21",
   "category": {
     "id": "objections.delay",
     "label": "异议处理 / delay",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T09:18:03.553Z",
+  "exportedAt": "2026-12-21T09:35:44.212Z",
   "items": [
     "客户问生产/到货进度：只确认已处于哪个环节，不承诺具体天数；需要确认进度时回复“我确认一下再回复你”，并标记人工跟进。",
     "客户催单：先道歉并接住情绪，再确认当前节点与下一步；绝不擅自承诺具体完成日期。"

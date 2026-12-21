@@ -3,15 +3,15 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 17:18",
-  "reason": "v0.7.35",
-  "reasonLabel": "v0.7.35",
+  "generatedAt": "2026-12-21 17:35",
+  "reason": "v0.7.36",
+  "reasonLabel": "v0.7.36",
   "libraries": [
     {
       "id": "general",
       "name": "通用销售谈判库",
-      "version": "2026-12-21-v10",
-      "updatedAt": "2026-12-21 15:20",
+      "version": "2026-12-21-v11",
+      "updatedAt": "2026-12-21 17:21",
       "count": 598,
       "rawFile": "general/sales_playbook.json",
       "categories": [
@@ -1147,8 +1147,8 @@
     {
       "id": "industry",
       "name": "行业技能库（箱包）",
-      "version": "2026-12-21-v1",
-      "updatedAt": "2026-12-21 11:36",
+      "version": "2026-12-21-v2",
+      "updatedAt": "2026-12-21 17:21",
       "count": 48,
       "rawFile": "industry/bags.json",
       "categories": [

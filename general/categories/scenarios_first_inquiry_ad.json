@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v10",
-  "libraryUpdatedAt": "2026-12-21 15:20",
+  "libraryVersion": "2026-12-21-v11",
+  "libraryUpdatedAt": "2026-12-21 17:21",
   "category": {
     "id": "scenarios.first_inquiry_ad",
     "label": "客户场景话术 / first_inquiry_ad",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T09:18:03.553Z",
+  "exportedAt": "2026-12-21T09:35:44.212Z",
   "items": [
     "客户从广告/链接进来只说 Hello / more info / interested：先自然自我介绍（设置里的业务员名+公司），再只问一个最关键问题——要什么类型的包或用途；绝不直接发目录、产品链接或产品图。"
   ]

@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v10",
-  "libraryUpdatedAt": "2026-12-21 15:20",
+  "libraryVersion": "2026-12-21-v11",
+  "libraryUpdatedAt": "2026-12-21 17:21",
   "category": {
     "id": "cross_culture_v7.southeast_asia",
     "label": "跨文化沟通 / 东南亚",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T09:18:03.554Z",
+  "exportedAt": "2026-12-21T09:35:44.213Z",
   "items": [
     "东南亚买家：关系温和、重视响应速度与灵活性；价格敏感，常有试单/小单需求。",
     "沟通要点：语气友好、英语简单句；用选择题提问；尊重当地节假日；耐心建立信任。"

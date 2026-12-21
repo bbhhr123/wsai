@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v10",
-  "libraryUpdatedAt": "2026-12-21 15:20",
+  "libraryVersion": "2026-12-21-v11",
+  "libraryUpdatedAt": "2026-12-21 17:21",
   "category": {
     "id": "negotiation_dialogues_v8",
     "label": "谈判对话案例 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 15
   },
-  "exportedAt": "2026-12-21T09:18:03.554Z",
+  "exportedAt": "2026-12-21T09:35:44.213Z",
   "items": [
     {
       "scene": "客户嫌贵",
