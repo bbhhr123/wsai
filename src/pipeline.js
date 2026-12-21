@@ -819,13 +819,25 @@ async function pumpHistoryMedia() {
 
 /** 轻量拟人发送：先亮“正在输入”让客户立刻看到反馈，再做短延迟发出；返回消息 id
  *  旧版固定等 1.6–4.2s + 最长 2.4s 打字延迟，一条回复要 4–7 秒才发出；现降到约 0.5–1.7s，兼顾效率与防风控 */
-export async function sendPaced(jid, text) {
+export async function sendPaced(jid, text, shouldAbort = null) {
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   const min = config.ai.paceMinMs, max = config.ai.paceMaxMs;
   const base = Math.floor(min + Math.random() * Math.max(0, max - min));
   const extra = Math.min(1100, Math.floor(280 + String(text || '').length * 12));
   try { await sockRef.sendPresenceUpdate('composing', jid); } catch {}
-  await sleep(base + extra);
+  // 分片等待：等待期间客户又发来新消息（改数量/改需求）时立刻放弃这条过期草稿，绝不发出去
+  const deadline = Date.now() + base + extra;
+  while (Date.now() < deadline) {
+    await sleep(Math.min(150, Math.max(1, deadline - Date.now())));
+    if (typeof shouldAbort === 'function' && shouldAbort()) {
+      try { sockRef.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
+      return { aborted: true };
+    }
+  }
+  if (typeof shouldAbort === 'function' && shouldAbort()) {
+    try { sockRef.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
+    return { aborted: true };
+  }
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const sent = await sockRef.sendMessage(jid, { text });
   // 发送后再清输入状态，不阻塞消息落库与界面回显

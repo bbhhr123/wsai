@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ROOT } from './config.js';
 import { scoreRuleCards } from './rulecards.js';
 
-const KB_FILE = path.join(ROOT, 'data', 'kb', 'kb.json');
+const KB_FILE = process.env.WSAI_KB_FILE || path.join(ROOT, 'data', 'kb', 'kb.json');
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
 const INDUSTRY_DIR = path.join(ROOT, 'data', 'kb', 'industry');
 let playbookCache = { mtime: 0, data: null };
@@ -697,12 +697,67 @@ function queryWords(hay) {
   return [...new Set((String(hay || '').toLowerCase().match(/[a-z]{3,}/g) || []).filter((w) => !STOP_WORDS.has(w)))].slice(0, 12);
 }
 
+/** 款号规范化：只做大小写/空白与连字符变体归一，保留连字符本身（避免 ZYX-19033 与 ZYX-1903-3 互撞） */
+function canonSku(v) {
+  return String(v || '').normalize('NFKC').trim().toUpperCase().replace(/[‐‑‒–—−]/g, '-').replace(/\s+/g, '');
+}
+/** 提取客户原文里显式写出的款号/SKU（优先命中官网真实 SKU 表；另保留带连字符的未知款号用于未知款守卫） */
+export function extractExplicitSkus(text) {
+  const raw = String(text || '');
+  const out = [];
+  const seen = new Set();
+  const push = (v) => { const t = String(v || '').toUpperCase(); if (t && !seen.has(canonSku(t))) { seen.add(canonSku(t)); out.push(t); } };
+  const byCanon = new Map();
+  for (const p of allProductsFlat()) { const c = canonSku(p.sku); if (c && !byCanon.has(c)) byCanon.set(c, String(p.sku || '').toUpperCase()); }
+  for (const m of raw.matchAll(/[A-Za-z0-9][A-Za-z0-9_-]*/g)) {
+    const tok = m[0].replace(/[-_]+$/g, '');
+    const hit = byCanon.get(canonSku(tok));
+    if (hit) push(hit);
+  }
+  for (const m of raw.matchAll(/\b(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b/g)) {
+    const tok = m[0].toUpperCase();
+    if (!byCanon.has(canonSku(tok))) push(tok); // 未知款号：保留给上层未知款守卫
+  }
+  return out;
+}
+/** 按款号精确查官网产品（大小写不敏感；保留连字符结构完全相等，禁止前缀/子串/去连字符碰撞命中） */
+export function findProductBySkuExact(sku) {
+  const k = canonSku(sku);
+  if (!k) return null;
+  const hit = allProductsFlat().find((p) => canonSku(p.sku) === k);
+  return hit || null;
+}
+
 /** 按客户消息/已采集品类匹配最相关的 2~3 款产品（带真实产品页链接 + 产品图），用于回复与自动发图 */
 export function findMatchingProducts(text, slots = {}, lang = 'en', limit = 3) {
   const kb = loadKb();
   const links = siteLinks(lang);
   const rawHay = `${text || ''} ${slots.product || ''}`.trim();
   if (!rawHay) return [];
+  // 完整产品页 URL：直接按 /p/<slug> 精确取对应款
+  const urlSlug = rawHay.match(/\/p\/([A-Za-z0-9-]+)/);
+  if (urlSlug) {
+    const hit = allProductsFlat().find((p) => String(p.slug || '').toLowerCase() === urlSlug[1].toLowerCase());
+    if (hit) return [productView(hit, lang)];
+  }
+  // 精确款号优先：只要客户写了具体款号，就只认完全匹配的那一款；查不到返回空（交给未知款守卫，绝不拿同品牌近似款顶替）
+  const explicitSkus = extractExplicitSkus(rawHay);
+  if (explicitSkus.length) {
+    const exact = [];
+    for (const sku of explicitSkus) {
+      const p = findProductBySkuExact(sku);
+      if (p && !exact.some((x) => x.sku === p.sku)) exact.push(p);
+    }
+    // 若显式 token 其实是产品 slug（如 xinyufei-309-backpack），按 slug 精确兜底，不当成未知款号
+    if (!exact.length) {
+      for (const m of rawHay.matchAll(/[A-Za-z0-9][A-Za-z0-9_-]*/g)) {
+        const tok = m[0].toLowerCase();
+        const hit = allProductsFlat().find((p) => String(p.slug || '').toLowerCase() === tok);
+        if (hit && !exact.some((x) => x.sku === hit.sku)) exact.push(hit);
+      }
+    }
+    return exact.slice(0, limit).map((p) => productView(p, lang));
+  }
   const hay = normalizeColors(rawHay);
   const words = queryWords(hay);
   const hitCats = matchCategories(kb, hay);

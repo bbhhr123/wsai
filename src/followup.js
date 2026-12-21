@@ -18,7 +18,8 @@ function normText(text) {
 }
 
 const STOP_PATTERNS = [
-  /\b(?:stop\s+(?:messaging|sending|texting|contacting|following(?:\s+up)?|whatsapp(?:ing)?)|don't\s+(?:message|text|contact|send|disturb)|do\s+not\s+(?:message|text|contact|send)|not\s+interested|no\s+longer\s+interested|remove\s+me|leave\s+me\s+alone|unsubscribe|no\s+more\s+(?:messages|follow[-\s]?ups?)|no\s+need(?:\s+to\s+(?:message|contact|send))?)\b/i,
+  // 只拦截“停止联系/拒聊”的全局表达；"no need for samples"、"don't send a catalog" 属于局部拒绝，不能判停联（v0.7.40）
+  /\b(?:stop\s+(?:messaging|sending|texting|contacting|following(?:\s+up)?|whatsapp(?:ing)?)|don'?t\s+(?:message|text|contact|disturb)\s+me|do\s+not\s+(?:message|text|contact|disturb)\s+me|don'?t\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:messages?|texts?|follow[-\s]?ups?|whatsapps?)|don'?t\s+send\s+(?:me\s+)?anything|not\s+interested|no\s+longer\s+interested|remove\s+me|leave\s+me\s+alone|unsubscribe|no\s+more\s+(?:messages|follow[-\s]?ups?)|no\s+need\s+(?:to\s+(?:message|text|contact|send)|for\s+(?:any\s+)?(?:more\s+)?(?:messages|follow[-\s]?ups?)|anymore))\b/i,
   /\b(?:interest\s+nahi|nahi\s+chahiye|mat\s+bhejo|bhejna\s+band|band\s+karo|baat\s+nahi\s+karni|message\s+mat\s+karo|pareshan\s+mat\s+karo)\b/i,
   /(?:不要发|别发了|别再发|不要再发|不需要了|没兴趣|不感兴趣|停止联系|别再联系|拉黑|删除我)/,
   /(?:لا\s+تراسلني|غير\s+مهتم)/i,

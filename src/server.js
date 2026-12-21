@@ -509,8 +509,9 @@ app.post('/api/contacts/:jid/status', async (c) => {
   if (status === 'ai') {
     patch.bot_turns = 0; patch.needs_human = 0;
     patch.ai_next_followup_at = 0; // 不清零 ai_followups / ai_followup_done：达到上限后永久不再自动沉默跟进
-    // 交还 AI 只解除「人工接管」暂停；客户明确约定未来再聊的暂停仍然保留，不安排沉默跟进
-    const keepHold = !!(curContact.ai_followup_hold && curContact.ai_followup_hold_reason && curContact.ai_followup_hold_reason !== 'human_takeover');
+    // 交还 AI 只解除「人工接管」暂停；客户明确约定未来再聊的暂停仍然保留，不安排沉默跟进。
+    // 客户明确停联（customer_stop）后，人工把状态改回 AI 视为人工判断恢复，解除停联锁。
+    const keepHold = !!(curContact.ai_followup_hold && curContact.ai_followup_hold_reason && curContact.ai_followup_hold_reason !== 'human_takeover' && curContact.ai_followup_hold_reason !== 'customer_stop');
     patch.ai_followup_hold = keepHold ? 1 : 0;
     patch.ai_followup_hold_ts = keepHold ? (Number(curContact.ai_followup_hold_ts) || 0) : 0;
     patch.ai_followup_hold_reason = keepHold ? String(curContact.ai_followup_hold_reason || '') : '';
