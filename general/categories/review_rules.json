@@ -1,17 +1,17 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（通用销售 / 谈判）",
     "path": [
       "review_rules"
     ],
-    "count": 40
+    "count": 41
   },
-  "exportedAt": "2026-12-21T14:28:21.750Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     {
       "id": "rv_1797793278765_gen_1",
@@ -185,7 +185,8 @@
       "severity": "high",
       "excerpt": "客户: Send me catalog and MOQ → AI: We've got over 1300 styles... Are you looking to stock up for wholesale...",
       "why": "客户明确要目录，AI 不直接发可点击分类链接，先追问批发/品牌/数量，目录链接直到人工才发出。",
-      "rule": "客户索要目录/catalog/designs 时，直接发可点击的官网分类链接；客户点名多个品类就逐个给对应分类链接，不要先追问数量、logo或采购用途，也不要只写 orientcarry.com 域名或空口说 Here you go。"
+      "rule": "客户索要目录/catalog/designs 时先看需求是否清楚：第一次泛泛要目录、还没说品类/用途/数量时，先用一句口语化的话问清想看的品类（如 backpacks / handbags / travel bags）和大概数量，不直接甩总目录，也不空口说 Here you go；客户已点名具体品类或多个品类，就直接给对应分类链接（多品类逐个给），并顺手问清数量/定制，不重复追问品类；客户第二次及以上坚持要目录时给分类导航/总目录链接。",
+      "updatedAt": "2026-12-21 22:42"
     },
     {
       "id": "rv_1797797458358_gen_13",
@@ -290,7 +291,8 @@
       "severity": "high",
       "excerpt": "Send pictures / Both / Yr send kro Jo ap k pass ha",
       "why": "客户明确说 Send pictures、Both、把手上有的都发来，AI 仍连续用哪类包/什么款式/多少数量反问，未发图片、链接或产品卡片。",
-      "rule": "客户说 Both/all/whatever you have 时表示全都要，不要再重复追问要哪一类；客户明确说 Send pictures/show me/send what you have 时，立即发最多1~2张真实产品卡片或分类链接+代表款，最多再问一个问题。"
+      "rule": "客户明确说 Both/all/whatever you have 或已点名品类并说 Send pictures/show me/send what you have 时，不要再重复追问要哪一类；直接发最多1~2张真实产品卡片或对应分类链接+代表款，最多再问一个需求问题。若只是第一次泛泛要图片、完全没说品类，先口语化问一句想看哪类包/用途，不直接甩总目录。",
+      "updatedAt": "2026-12-21 22:42"
     },
     {
       "id": "rv_1797797458358_gen_20",
@@ -395,7 +397,8 @@
       "severity": "high",
       "excerpt": "客户: Can you provide catalog → AI: which type of bags are you looking for, and roughly what quantity do you need?",
       "why": "先读懂并回应当前请求：客户要目录直接给对应分类/总目录链接，不机械反问品类数量。",
-      "rule": "所有规则是判断原则而不是关键词脚本：先读懂客户最新一句的真实意图和上下文（包括短句、拼写错误、罗马字母外语），先回答他刚问的事再推进；客户要目录/图片就直接给分类链接或1~2张真实产品卡片，不机械反问；不确定或冲突时优先满足明确请求，仍不确定转人工。"
+      "rule": "所有规则是判断原则而不是关键词脚本：先读懂客户最新一句的真实意图和上下文（包括短句、拼写错误、罗马字母外语），先回应客户刚说的重点再推进；客户泛泛要目录/图片且没说品类/需求方向时，先用一句口语化问题问清品类/用途和大概数量，再针对性给对应分类链接或1~2张真实产品卡片，不直接甩总目录；客户已点名品类或坚持索要时直接给对应分类链接/真实卡片，不机械反问；不确定或冲突时先满足明确请求，仍不确定转人工。",
+      "updatedAt": "2026-12-21 22:42"
     },
     {
       "id": "rv_1797824186194_gen_27",
@@ -594,6 +597,20 @@
       "severity": "high",
       "customer": "C0125",
       "jid": "923418559494@s.whatsapp.net"
+    },
+    {
+      "id": "rv_1797864132094_gen_audit_13",
+      "ts": 1797864132094,
+      "createdAt": "2026-12-21 22:42",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "general",
+      "customer": "全部会话",
+      "type": "first_reply_concrete",
+      "severity": "high",
+      "excerpt": "客户首句 Hello! Can I get more info on this? → AI 只回空泛问候/公司介绍，或直接发完整目录",
+      "why": "首轮接待太模板化或直接甩目录，没有承接并问清客户需求，容易让客户觉得像机器人或自己翻目录。",
+      "rule": "首轮接待拒绝空泛客服腔和直接甩目录：客户只说 Hello / Can I get more info / interested 时，用 1~2 句口语化短句自然承接并直接问清 1~2 个关键需求（想看哪类包/用途 + 大概数量或是否定制 logo），可给一两个方向让客户好回答；不要只回 How can I help you / 只介绍公司 / 直接发总目录。客户第一次泛泛要目录/图片但没说品类时，先问需求再针对性推荐；已点名品类/多品类才给对应分类链接并继续追问数量/定制，客户二次坚持或需求清楚后再给目录/匹配款。"
     }
   ]
 }

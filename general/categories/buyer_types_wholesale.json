@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "buyer_types.wholesale",
     "label": "买家类型 / 批发商",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T14:28:21.748Z",
+  "exportedAt": "2026-12-21T14:48:14.796Z",
   "items": [
     "批发商/进口商：关心稳定供货、款式齐全、起订量、包装与混装；先问目标市场、主要品类、预计采购量和是否要 logo/贴牌。",
     "强调可长期配合、按确认样生产和 QC 流程，不承诺具体价格或交期。"

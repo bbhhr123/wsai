@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "closing_dialogues_v8",
     "label": "成交对话 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "总结成交：用两三句复述客户需求与匹配方案，再问“Shall we confirm the style first, then the quantity?”只推进一个小确认。",
     "选择成交：给两个都可接受的下一步选项，例如“Would you prefer standard packaging or logo packaging?”降低“要不要买”的压力。",

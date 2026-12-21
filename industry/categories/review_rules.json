@@ -1,8 +1,8 @@
 {
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
-  "libraryVersion": "2026-12-21-v3",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v4",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（箱包行业）",
@@ -11,7 +11,7 @@
     ],
     "count": 19
   },
-  "exportedAt": "2026-12-21T14:28:21.750Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     {
       "id": "rv_1797793278765_ind_1",

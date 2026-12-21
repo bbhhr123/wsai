@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "cross_culture_v7.russia_cis",
     "label": "跨文化沟通 / 俄罗斯 / 独联体",
@@ -12,7 +12,7 @@
     ],
     "count": 3
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "俄罗斯/CIS 买家：沟通偏直接、务实，重视规格、价格透明和可靠性；俄语沟通有助建立信任。",
     "沟通要点：给事实、参数、书面规格和清晰步骤，少夸张形容词；回复稳定；尊重承诺，不编造。",

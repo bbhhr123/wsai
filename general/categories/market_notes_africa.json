@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "market_notes.africa",
     "label": "市场备注 / 非洲",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.797Z",
   "items": [
     "非洲买家重视信任、价格敏感度和沟通耐心；先确认品类、数量、目的城市与地址邮编，再交由业务员正式报价；不轻视、不刻板化。"
   ]

@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "market_notes.north_america",
     "label": "市场备注 / 北美",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.797Z",
   "items": [
     "北美买家通常看重款式卖点、包装与稳定的补货节奏；沟通直接、口语化，问清渠道（批发/零售/电商）、数量和包装/条码需求；不承诺交期与认证。"
   ]

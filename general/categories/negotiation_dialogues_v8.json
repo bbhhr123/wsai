@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "negotiation_dialogues_v8",
     "label": "谈判对话案例 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 15
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     {
       "scene": "客户嫌贵",
@@ -76,8 +76,8 @@
     {
       "scene": "要目录/更多款",
       "customer": "Send me your catalog.",
-      "reply": "Sure. Are you looking for a specific category, or should I send the main categories first so you can pick a few styles? Once you pick two or three, I will check them properly for you.",
-      "cn": "先给分类/目录，请客户选两三款；客户没选款前不自动乱推单款。"
+      "reply": "Sure! What kind of bags are you mainly looking for — totes, crossbody, backpacks, or something else? And roughly how many pieces do you need? I'll pick a few styles that fit for you.",
+      "cn": "先口语化问清想看的品类/用途和大概数量，再按需求给最相关分类链接或挑两三款；不直接甩总目录，不自动乱推单款。"
     },
     {
       "scene": "已读不回后跟进",

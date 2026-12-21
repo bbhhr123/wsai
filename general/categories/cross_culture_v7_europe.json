@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "cross_culture_v7.europe",
     "label": "跨文化沟通 / 欧洲",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "欧洲买家：重视质量一致性、合规、环保/材质说明、履约确定性和清晰沟通；不喜欢夸张销售话术。",
     "沟通要点：简洁专业、直接回答；书面规格和细节确认；认证/测试只按真实情况回答，不编造。"

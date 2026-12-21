@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "cross_culture_v7.africa",
     "label": "跨文化沟通 / 非洲",
@@ -12,7 +12,7 @@
     ],
     "count": 3
   },
-  "exportedAt": "2026-12-21T14:28:21.749Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "非洲买家（尼日利亚/肯尼亚/南非/加纳等）：关系与信任很重要，价格敏感，支付和物流风险关注度高；避免一概而论，每个客户不同。",
     "沟通要点：友好、耐心、清晰；用简单英语短句；确认数量、地址和邮编再转人工报价；不催单。",

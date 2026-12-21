@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "ai_tone_guard_v8",
     "label": "AI 语气红线 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-21T14:28:21.750Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "禁止复读：客户反复问同一件事时，必须换句式、换角度、换例子；发现上一句已说过类似内容，就改用更具体的解释或选择题。",
     "禁止连续盘问：一轮最多一个主要问题；先给一条价值/解释，再问一个容易回答的问题。",

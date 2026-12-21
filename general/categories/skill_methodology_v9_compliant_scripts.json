@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v12",
-  "libraryUpdatedAt": "2026-12-21 21:37",
+  "libraryVersion": "2026-12-21-v13",
+  "libraryUpdatedAt": "2026-12-21 22:42",
   "category": {
     "id": "skill_methodology_v9.compliant_scripts",
     "label": "销售方法论技能包 v9（精炼） / 合规客户沟通话术",
@@ -12,7 +12,7 @@
     ],
     "count": 12
   },
-  "exportedAt": "2026-12-21T14:28:21.750Z",
+  "exportedAt": "2026-12-21T14:48:14.799Z",
   "items": [
     "回复前先锁定场景与最终成品；信息不足时用「[待确认：…]」保留缺口并给出条件式可发送版本，不凭空补全关键事实。",
     "事实分层：区分已核实事实、客户提供信息、客户单方陈述、合理假设和待确认项；不把客户自述当成已核实事实。",

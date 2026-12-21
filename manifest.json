@@ -3,16 +3,16 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 22:28",
-  "reason": "audit-v0.7.37",
-  "reasonLabel": "audit-v0.7.37",
+  "generatedAt": "2026-12-21 22:48",
+  "reason": "reception-catalog-v0.7.38",
+  "reasonLabel": "reception-catalog-v0.7.38",
   "libraries": [
     {
       "id": "general",
       "name": "通用销售谈判库",
-      "version": "2026-12-21-v12",
-      "updatedAt": "2026-12-21 21:37",
-      "count": 610,
+      "version": "2026-12-21-v13",
+      "updatedAt": "2026-12-21 22:42",
+      "count": 611,
       "rawFile": "general/sales_playbook.json",
       "categories": [
         {
@@ -1089,7 +1089,7 @@
           "path": [
             "review_rules"
           ],
-          "count": 40,
+          "count": 41,
           "file": "general/categories/review_rules.json"
         },
         {
@@ -1147,9 +1147,9 @@
     {
       "id": "industry",
       "name": "行业技能库（箱包）",
-      "version": "2026-12-21-v3",
-      "updatedAt": "2026-12-21 21:37",
-      "count": 54,
+      "version": "2026-12-21-v4",
+      "updatedAt": "2026-12-21 22:42",
+      "count": 55,
       "rawFile": "industry/bags.json",
       "categories": [
         {
@@ -1167,7 +1167,7 @@
           "path": [
             "dialogue_tips"
           ],
-          "count": 14,
+          "count": 15,
           "file": "industry/categories/dialogue_tips.json"
         },
         {
