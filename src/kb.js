@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
+import { scoreRuleCards } from './rulecards.js';
 
 const KB_FILE = path.join(ROOT, 'data', 'kb', 'kb.json');
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
@@ -163,9 +164,11 @@ const SAMPLE_MENTION_RE = /\bsamples?\b|\bsampling\b|打样|样品|寄样|索样
 const ASKS_MOQ_RE = /\bmoq\b|minimum\s*(?:order|quantity)|起订量|起订/i;
 
 /** 按对话内容/阶段挑选销售方法片段，仅把最相关的片段注入系统提示词（不整库塞给模型，也不含价格/交期数据） */
-export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
+export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opts = {}) {
   const pb = loadSalesPlaybook();
   const hay = `${text || ''} ${slots?.market || ''} ${slots?.product || ''} ${slots?.role || ''}`.toLowerCase();
+  // 规则卡路由只吃“客户本轮原文/译文/图片识别”，不吃历史备注，避免旧备注里的“拒绝/嫌贵/过敏”污染当前轮
+  const routeText = (opts && typeof opts.routeText === 'string') ? opts.routeText : text;
   const s = String(text || '').toLowerCase();
   const out = [];
   out.push(`【销售方法知识库：${pb.title || '外贸销售精英方法论'}】`);
@@ -181,89 +184,14 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '') {
     if (repeatV8) out.push(`- 对话原则（反复问/必须换说法）：${pickV8(pb.dialogue_principles_v8, seedV8 + 4)}`);
   }
   if (Array.isArray(pb.ai_tone_guard_v8) && pb.ai_tone_guard_v8.length) out.push(`- 回复红线：${pickV8(pb.ai_tone_guard_v8, 2)}`);
-  // v9 销售方法论（4 套销售方法论 + 合规话术，共精炼 56 条）：按阶段/意图从相关主题里只挑 1~3 条，避免整库灌入挤掉核心规则
-  const smV9 = pb.skill_methodology_v9 || {};
-  const pickSmV9 = (key, re, offset, exclude = '') => {
-    const arr = Array.isArray(smV9[key]) ? smV9[key].map((x) => String(x || '').trim()).filter(Boolean) : [];
-    if (!arr.length) return '';
-    const hits = re ? arr.filter((x) => re.test(x)) : [];
-    let pool = hits.length ? hits : arr;
-    let line = pool[Math.abs(seedV8 + offset) % pool.length];
-    if (line === exclude && pool.length > 1) line = pool[(Math.abs(seedV8 + offset) + 1) % pool.length];
-    return line || '';
-  };
-  const pushSmV9 = (key, label, re, offset, exclude = '') => {
-    const line = pickSmV9(key, re, offset, exclude);
-    if (line) out.push(`${label}${line}`);
-    return line;
-  };
-  if (stage === 'new' || /(?:need|want|looking for|interested|more info|details|require|import|buy|purchase|market|usage|purpose|quantity|qty|custom|\blogo\b|询盘|采购|想找|需要|了解一下|详情|数量|定制|用途)/i.test(hay)) {
-    const d1 = pushSmV9('discovery', '- 技能包·需求与商机：', /首次|模糊|现状|提问|复述|下一步|已确认|角色|预算|痛点|PI|记录/i, 0);
-    if (stage === 'new' || /(?:need|want|looking for|more info|details|询盘|想找|了解|定制)/i.test(hay)) {
-      pushSmV9('discovery', '- 技能包·需求与商机：', /现状|问题|影响|提问|复述|下一步|角色|已确认|记录|供应商|预算/i, 6, d1);
-    }
-  }
-  if (/price|expensive|cheaper|cheapest|discount|budget|competitor|other supplier|compare|贵|价格|优惠|折扣|预算|比价|同行|压价/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /竞争|对手|总成本|结果|赢区|输区|降价|评估标准/i, 2);
-  } else if (/payment|invoice|\bpi\b|order|confirm|deposit|付款|订单|确认|合同/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /共同计划|下一步|客户动作|订单|付款|承诺|事实卡/i, 7);
-  } else if (/boss|owner|manager|procurement|purchasing|decision|approval|team|老板|负责人|采购|决策|审批|流程/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /决策链|单线|第二联系人|引荐|决策人|权力|越级/i, 4);
-  } else if (/factory|audit|certificat|tender|验厂|认证|招标|合规/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /招标|验厂|认证|合规|资质|围标|证书/i, 10);
-  } else if (/consider|thinking|later|犹豫|考虑|再想|晚点|回头/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /退出|止损|沉没成本|长期/i, 9);
-  } else if (/objection|worried|concern|quality|trust|not sure|担心|质量|犹豫/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /事实卡|未知|不可承诺|验证|保留/i, 3);
-  } else if (/already have|other supplier|switch|change supplier|现有|已有|换供应商/i.test(hay)) {
-    pushSmV9('deal_strategy', '- 技能包·重点商机：', /事实卡|未知|保留|决策链|下一步|退出/i, 3);
-  }
-  const smHealthHay = /health|medical|doctor|clinic|symptom|allerg|medicine|treatment|disease|rash|redness|swelling|bleed|病|健康|医疗|症状|过敏|药|医生|治疗|红肿|水疱|破皮|疼痛|不适/i.test(hay);
-  if (!smHealthHay && (stage !== 'new' || /price|discount|expensive|cheaper|cheapest|think|consider|objection|worried|quality|trust|sample|style|photo|catalog|follow|贵|价格|优惠|折扣|考虑|担心|质量|款式|目录|跟进|犹豫/i.test(hay))) {
-    let p1 = '';
-    if (/price|expensive|cheaper|cheapest|discount|budget|贵|价格|优惠|折扣|预算|压价/i.test(hay)) {
-      p1 = pushSmV9('buyer_psychology', '- 技能包·买家心理：', /价格异议|框架效应|损失厌恶|选择|假紧迫|假折扣|降低风险/i, 4);
-      pushSmV9('buyer_psychology', '- 技能包·买家心理：', /价格异议|框架效应|损失厌恶|选择|假紧迫|假折扣|降低风险/i, 9, p1);
-    } else if (/quality|trust|risk|worried|concern|质量|担心|风险|信任/i.test(hay)) {
-      p1 = pushSmV9('buyer_psychology', '- 技能包·买家心理：', /降低风险|社会认同|假紧迫|假稀缺|承诺一致|真实/i, 4);
-      pushSmV9('buyer_psychology', '- 技能包·买家心理：', /降低风险|社会认同|假紧迫|假稀缺|承诺一致|真实/i, 9, p1);
-    } else if (/consider|thinking|later|hesitat|not sure|犹豫|考虑|再想|晚点|回头/i.test(hay)) {
-      p1 = pushSmV9('buyer_psychology', '- 技能包·买家心理：', /选择|降低行动摩擦|承诺一致|沉没成本|损失厌恶/i, 4);
-      pushSmV9('buyer_psychology', '- 技能包·买家心理：', /选择|降低行动摩擦|承诺一致|沉没成本|损失厌恶/i, 9, p1);
-    } else if (/sample|打样|样品/i.test(hay)) {
-      p1 = pushSmV9('buyer_psychology', '- 技能包·买家心理：', /互惠|降低风险|承诺一致|真实/i, 4);
-      pushSmV9('buyer_psychology', '- 技能包·买家心理：', /互惠|降低风险|承诺一致|真实/i, 9, p1);
-    } else {
-      p1 = pushSmV9('buyer_psychology', '- 技能包·买家心理：', /先讲客户|FAB|承诺一致|降低行动摩擦|客户已投入|按客户语言/i, 4);
-    }
-  }
-  if (/no reply|no response|didn'?t reply|not reply|没回|不回|已读|follow.?up|跟进/i.test(hay)) {
-    pushSmV9('target_accounts', '- 技能包·目标客户：', /没回复|频率|停止|拒绝|退订|价值假设|时机|轰炸/i, 6);
-  } else if (/wholesale|distributor|dealer|reseller|importer|brand|amazon|shopify|e-?commerce|online store|bulk|first order|trial order|small order|批发|经销|代理|品牌|电商|独立站|试单|小单/i.test(hay)) {
-    const t1 = pushSmV9('target_accounts', '- 技能包·目标客户：', /可服务性|画像|购买信号|优先级|首触达|低门槛|匹配度|名单|联系方式|敏感|营销/i, 1);
-    if (/brand|amazon|shopify|e-?commerce|online store|first order|trial order|品牌|电商|独立站|试单/i.test(hay)) {
-      pushSmV9('target_accounts', '- 技能包·目标客户：', /可服务性|画像|购买信号|优先级|首触达|低门槛|匹配度|名单|联系方式|敏感|营销/i, 4, t1);
-    }
-  }
-  // 合规客户沟通话术：所有非首轮对话带 1 条事实/口径自检；报价、高风险、拒绝场景再补 1 条对应边界
-  const smComplianceRisk = smHealthHay || /tax|legal|loan|invest|profit|guarantee|税|法律|贷款|投资|收益|保证/i.test(hay);
-  if (smComplianceRisk || stage !== 'new' || /price|quote|discount|certificat|audit|refund|complain|reject|stop|no need|报价|价格|折扣|证书|退款|投诉|拒绝|不需要/.test(hay)) {
-    const c1 = pushSmV9(
-      'compliant_scripts',
-      '- 技能包·合规话术：',
-      smHealthHay ? /健康\/医疗|健康类沟通/i : (smComplianceRisk ? /金融|法律|税务|持牌/i : /事实分层|回复前先锁定|产品型号|报价或对比|禁止绝对化|发送前逐句自检|数字必须/i),
-      1,
-    );
-    if (smHealthHay) {
-      if (/停用|就医|医生/.test(c1)) pushSmV9('compliant_scripts', '- 技能包·合规话术：', /健康\/医疗/i, 7, c1);
-      else pushSmV9('compliant_scripts', '- 技能包·合规话术：', /停用|就医|医生/i, 7, c1);
-    } else if (smComplianceRisk) {
-      if (!/高风险/.test(c1)) pushSmV9('compliant_scripts', '- 技能包·合规话术：', /高风险/i, 7, c1);
-    } else if (/price|quote|quotation|discount|expensive|cheaper|budget|报价|价格|折扣|优惠|贵/i.test(hay)) {
-      pushSmV9('compliant_scripts', '- 技能包·合规话术：', /报价|同口径|包含项|排除项|竞品|降价|数字/i, 6, c1);
-    } else if (/no need|not interested|stop|unsubscribe|reject|拒绝|不需要|别发|停止/i.test(hay)) {
-      pushSmV9('compliant_scripts', '- 技能包·合规话术：', /拒绝|沉默|主因|追问|方案/i, 10, c1);
-    }
+  // v0.7.34 规则卡引擎（56 条技能方法论）：多语言概念归一 + 多意图同时召回 + 优先级/阶段评分 + 冲突/高风险门控
+  // 纯本地计算，不调用模型；规则卡命中顺序为 需求→重点商机→买家心理→目标客户→合规话术，预算不足时尾段自动让位
+  const routedV10 = scoreRuleCards(pb, routeText, slots || {}, stage);
+  for (const line of routedV10.lines) out.push(line);
+  if (process.env.WSAI_RULE_DEBUG === '1') {
+    try {
+      console.log('[rulecards]', JSON.stringify({ stage, concepts: routedV10.debug.concepts, flags: routedV10.debug.flags, cards: routedV10.debug.cards.map((c) => c.id), groups: routedV10.debug.groups }));
+    } catch {}
   }
   const ind = loadIndustryPlaybook();
   // 对话复盘沉淀的规则：通用销售/谈判与行业规则分开注入；完整注入全部规则（新规则在前，单条最多220字，总预算6500字）

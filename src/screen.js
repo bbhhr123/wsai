@@ -1129,7 +1129,9 @@ function buildMessages(contact, history, settings, opts = {}) {
   const slotsForPolicy = { ...(contact.slots || {}), product: contact.slots?.product || imgBrief.productTitle || '' };
   const policy = buildSalesPolicy(history, slotsForPolicy, matched, intentText);
   const quote = buildQuoteState(history, contact.slots || {}, matched, intentText);
-  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBrief.text} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
+  // v0.7.34：沉默跟进场景把阶段切到 followup，规则卡只注入跟进纪律/止损/上限/合规，不再被旧报价词带偏
+  const playbookStage = opts.mode === 'followup' ? 'followup' : (contact.stage || 'new');
+  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBrief.text} ${contact.note || ''}`, contact.slots || {}, playbookStage, { routeText: `${intentText} ${imgBrief.text}` });
   const recentInboundWindow = history.filter((m) => m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
   const moqSat = moqClearlySatisfied(recentInboundWindow, contact.slots || {}, settings);
   let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx, quote, moqSat);
@@ -1233,11 +1235,22 @@ async function requestAiTurn(contact, history, settings, mode = 'reply') {
 }
 
 // 取客户“本轮”意图文本：通常只看最后一条来信；若最后一条很短（如 "send it" / "是"）才合并上一条，避免旧消息的目录意图一直重复触发
-function latestIntentText(history) {
-  const ins = (history || []).filter((m) => m.dir === 'in').map((m) => String(m.text || '').trim()).filter(Boolean);
-  const last = ins[ins.length - 1] || '';
-  const prev = ins[ins.length - 2] || '';
-  return last.length > 0 && last.length < 16 && prev ? `${prev} ${last}` : last;
+// 仅真正的上下文指代短句才合并上一条；“目录/价格/send catalog/不需要”等自身已表达明确意图，绝不拖带旧消息
+const SHORT_CONTEXT_REF_RE = /^(?:yes|yeah|yep|ok|okay|sure|fine|please|pls|send|send it|send me|share|share it|show me|show|go ahead|proceed|it|this|that|them|是|好|好的|要|发|发我|发一下|发过来|发来|看看|可以|行)[\s,!?？。.]*$/i;
+export function latestIntentText(history) {
+  // v0.7.34：客户原文 + 非中文原文的中文译文一起送给规则卡检索，客户换语言/换说法也能命中同一业务概念
+  const rows = (history || []).filter((m) => m.dir === 'in').map((m) => ({
+    text: String(m.text || '').trim(),
+    translated: String(m.translated || '').trim(),
+  })).filter((x) => x.text);
+  const last = rows[rows.length - 1] || { text: '', translated: '' };
+  const prev = rows[rows.length - 2] || { text: '', translated: '' };
+  const trLast = last.translated && last.translated.toLowerCase() !== last.text.toLowerCase() ? last.translated : '';
+  if (last.text.length > 0 && last.text.length < 16 && prev.text && SHORT_CONTEXT_REF_RE.test(last.text)) {
+    const trPrev = prev.translated && prev.translated.toLowerCase() !== prev.text.toLowerCase() ? prev.translated : '';
+    return [prev.text, trPrev, last.text, trLast].filter(Boolean).join(' ');
+  }
+  return [last.text, trLast].filter(Boolean).join(' ');
 }
 
 // ---------- 销售纪律：先诊断需求，再决定是否给链接/产品图 ----------
@@ -1949,7 +1962,7 @@ export async function suggestReplies(jid) {
   const slotsForPolicySug = { ...(contact.slots || {}), product: contact.slots?.product || imgBriefSug.productTitle || '' };
   const policy = buildSalesPolicy(history, slotsForPolicySug, matchedSug, intentText);
   const quote = buildQuoteState(history, contact.slots || {}, matchedSug, intentText);
-  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBriefSug.text} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new');
+  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBriefSug.text} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new', { routeText: `${intentText} ${imgBriefSug.text}` });
   const langLabel = langNameSafe(lang);
   const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
   const imgCtxSug = imgHitSug ? formatImageRecognitionForPrompt(imgHitSug.rec, lang) : '';

@@ -138,6 +138,7 @@ try {
     'send me photo', 'cheapest handbags 50 pcs show me photo', 'I will visit your website and reply tomorrow',
     'I need bag but worried quality', 'my budget is 2 usd', 'can you make custom logo', 'do you have real factory',
     'reply now urgent', 'my boss and procurement manager handle decision', 'who is the decision maker in your team',
+    'cold outreach buyer list',
   ];
   const queries = seeds.slice();
   for (let i = 0; i < 700; i++) {
@@ -161,7 +162,8 @@ try {
 try {
   const kbSrc = read('src/kb.js');
   const kmSrc = read('src/kbmanage.js');
-  assert(kbSrc.includes("'skill_methodology_v9'") && kbSrc.includes("'compliant_scripts'") && kbSrc.includes('pushSmV9'), 'kb.js 未接入技能包');
+  const rcSrc = read('src/rulecards.js');
+  assert((kbSrc.includes('scoreRuleCards') && rcSrc.includes('skill_methodology_v9') && rcSrc.includes('compliant_scripts')) || (kbSrc.includes("'skill_methodology_v9'") && kbSrc.includes("'compliant_scripts'") && kbSrc.includes('pushSmV9')), 'kb.js 未接入技能包');
   assert(kmSrc.includes('skill_methodology_v9:') && kmSrc.includes('compliant_scripts:'), 'kbmanage.js 缺少中文标签');
   check('静态检查：kb.js 注入与 kbmanage.js 中文标签已接入', true);
 } catch (e) { check('静态检查：kb.js 注入与 kbmanage.js 中文标签已接入', false, e.message); }
