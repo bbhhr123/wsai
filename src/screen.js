@@ -4,7 +4,7 @@ import * as db from './db.js';
 import { chat, extractJson, translateToLang } from './llm.js';
 import { settingSpec } from './models.js';
 import { buildKbContext, categoryDigest, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign, buildSalesPlaybookContext } from './kb.js';
-import { formatImageRecognitionForPrompt, latestImageRecognition, recognizedProductViews } from './vision.js';
+import { formatTurnImageRecognitionForPrompt, collectTurnImageRecognitions, collectConversationImageRecognitions, summarizeImageRecognitions, turnImageBrief, recognizedProductViews } from './vision.js';
 import { ssePublish } from './realtime.js';
 import { analyzeFollowupIntent, lastCustomerTurnTexts, effectiveMinIdleMs, FOLLOWUP_LIMITS } from './followup.js';
 
@@ -133,6 +133,22 @@ const T = {
     th: 'รับทราบครับ ผมเข้าใจที่คุณหมายถึง ขอตรวจดูให้ดีก่อนแล้วจะกลับมาตอบเรื่องนี้ครับ',
     zh: '明白，我理解你的意思，我认真确认一下再回你。',
     default: 'Got it — I understand what you mean. Let me take a proper look and get back to you on this.',
+  },
+  images_received: {
+    en: "Got it — I've received all the styles you sent. I'll check them for you. Let me know if you have any color or logo requirements.",
+    es: 'Entendido — he recibido todos los estilos que envió. Los revisaré para usted. Avíseme si tiene algún requisito de color o logo.',
+    fr: 'C’est noté — j’ai bien reçu tous les modèles que vous avez envoyés. Je vais les vérifier pour vous. Dites-moi si vous avez des préférences de couleur ou de logo.',
+    ar: 'تمام — استلمت جميع الموديلات التي أرسلتها. سأراجعها لك. أخبرني إذا كانت لديك أي متطلبات للألوان أو الشعار.',
+    ru: 'Понял — я получил все модели, которые вы отправили. Я проверю их для вас. Сообщите, если есть пожелания по цвету или логотипу.',
+    pt: 'Entendi — recebi todos os estilos que você enviou. Vou verificar para você. Me avise se tiver algum requisito de cor ou logotipo.',
+    de: 'Verstanden — ich habe alle von Ihnen gesendeten Modelle erhalten. Ich prüfe sie für Sie. Lassen Sie mich wissen, wenn Sie Wünsche zu Farbe oder Logo haben.',
+    it: 'Capito — ho ricevuto tutti i modelli che hai inviato. Li controllo per te. Fammi sapere se hai requisiti di colore o logo.',
+    tr: 'Anladım — gönderdiğiniz tüm modelleri aldım. Sizin için kontrol edeceğim. Renk veya logo ile ilgili bir isteğiniz varsa bana bildirin.',
+    id: 'Baik — semua model yang Anda kirim sudah saya terima. Akan saya cek untuk Anda. Beri tahu saya jika ada permintaan warna atau logo.',
+    vi: 'Đã rõ — tôi đã nhận tất cả mẫu bạn gửi. Tôi sẽ kiểm tra giúp bạn. Hãy cho tôi biết nếu bạn có yêu cầu về màu sắc hoặc logo.',
+    th: 'รับทราบครับ ผมได้รับทุกรุ่นที่คุณส่งมาแล้ว เดี๋ยวผมตรวจสอบให้ครับ แจ้งได้เลยหากมีข้อกำหนดเรื่องสีหรือโลโก้',
+    zh: '收到，您发的款式图片我都看到了，我帮您核对一下。颜色或 logo 有要求可以告诉我。',
+    default: "Got it — I've received all the styles you sent. I'll check them for you. Let me know if you have any color or logo requirements.",
   },
 };
 const QUOTE_T = {
@@ -344,18 +360,27 @@ function normTimeline(t) {
 }
 
 export function normalizeSlots(raw, prev = {}) {
-  const s = { ...prev, ...(raw || {}) };
+  const r = raw || {};
+  const p = prev || {};
+  const s = { ...p, ...r };
+  const rawQty = Number(r.qty_num);
+  const qtyNum = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : (Number(p.qty_num) || 0);
+  const rawTiers = Array.isArray(r.qty_tiers) ? r.qty_tiers.map((n) => Math.max(0, Math.round(Number(n) || 0))).filter((n) => n > 0).slice(0, 4) : [];
+  const prevTiers = Array.isArray(p.qty_tiers) ? p.qty_tiers.map((n) => Math.max(0, Math.round(Number(n) || 0))).filter((n) => n > 0).slice(0, 4) : [];
+  const rawRole = normRole(r.role || p.role);
+  const rawTl = normTimeline(r.timeline || p.timeline);
   const out = {
-    market: String(s.market || '').trim(),
-    role: normRole(s.role),
-    product: String(s.product || '').trim(),
-    qty_num: Math.max(0, Math.round(Number(s.qty_num) || 0)),
-    custom: s.custom === true ? true : s.custom === false ? false : null,
-    timeline: normTimeline(s.timeline),
-    business: s.business === true ? true : s.business === false ? false : null,
-    address: String((raw && raw.address) || prev.address || '').trim().slice(0, 200),
-    zip: String((raw && raw.zip) || prev.zip || '').trim().slice(0, 20),
-    notes: String(s.notes || '').slice(0, 300),
+    market: String(r.market || p.market || '').trim().slice(0, 120),
+    role: rawRole === 'unknown' ? normRole(p.role) : rawRole,
+    product: String(r.product || p.product || '').trim().slice(0, 200),
+    qty_num: Math.max(0, Math.round(qtyNum)),
+    qty_tiers: rawTiers.length ? rawTiers : prevTiers,
+    custom: r.custom === true ? true : r.custom === false ? false : (p.custom === true ? true : p.custom === false ? false : null),
+    timeline: rawTl === 'unknown' ? normTimeline(p.timeline) : rawTl,
+    business: r.business === true ? true : r.business === false ? false : (p.business === true ? true : p.business === false ? false : null),
+    address: String(r.address || p.address || '').trim().slice(0, 200),
+    zip: String(r.zip || p.zip || '').trim().slice(0, 20),
+    notes: String(r.notes || p.notes || '').slice(0, 300),
   };
   return out;
 }
@@ -613,6 +638,137 @@ export function styleConfirmedFromHistory(history, matched) {
     return false;
   });
 }
+const EXW_RE = /\bex[-\s]?works?\b|\bexw\b|\bex[-\s]?factory\b|出厂价|工厂交货/i;
+const OTHER_INCOTERM_RE = /\b(?:fob|cif|cfr|ddp|dap|ddu)\b/i;
+/** 按客户来信顺序判断最新贸易术语：说 EXW 后若又改口 FOB/DDP/否定 EXW，则不再按 EXW 处理 */
+export function detectExw(texts) {
+  const lines = (Array.isArray(texts) ? texts : [texts]).flatMap((x) => String(x || '').split('\n'));
+  let exw = false;
+  for (const line of lines) {
+    if (/\b(?:not|no)\s+(?:exw|ex[-\s]?works?|ex[-\s]?factory)\b|不做\s*exw/i.test(line)) exw = false;
+    else if (EXW_RE.test(line)) exw = true;
+    else if (OTHER_INCOTERM_RE.test(line)) exw = false;
+  }
+  return exw;
+}
+
+/** 解析客户给出的数量档位（如 “300 MOQ / 500 MOQ” → [300,500]），档位不能相加成 800 */
+export function extractQtyTiers(text) {
+  const s = String(text || '');
+  const nums = [];
+  const add = (n) => { const v = Math.round(Number(n) || 0); if (v >= 20 && v <= 1000000 && !nums.includes(v)) nums.push(v); };
+  for (const m of s.matchAll(/\b(\d{2,6})\s*(?:moq|pcs?|pieces?|units?|bags?|backpacks?|handbags?|totes?|件|个)/gi)) add(m[1]);
+  for (const m of s.matchAll(/\bmoq\b\s*[:：=]?\s*(\d{2,6})/gi)) add(m[1]);
+  for (const m of s.matchAll(/\b(?:qty|quantity|order quantity|数量|订购数量)\s*[:：=]?\s*(\d{2,6})/gi)) add(m[1]);
+  if (nums.length < 2) return nums;
+  // 乘式/每款数量写法（如 20 styles x 30 pcs each）不是档位
+  if (/\b(?:each|per\s+(?:style|color|colour|design)|每款|每个)\b/i.test(s) || /\d+\s*(?:款|styles?|designs?)\s*[x×*]\s*\d+/i.test(s)) return [Math.max(...nums)];
+  return nums;
+}
+function categorySlugOfText(text) {
+  const t = String(text || '');
+  if (/women'?s?\s+bags?|ladies\s+bags?|women'?s?\s+handbags?|女士包|女包|女手提/i.test(t)) return 'womens-bags';
+  if (/children|kids?|儿童|书包/i.test(t)) return 'kids';
+  if (/laptop|电脑包/i.test(t)) return 'laptop';
+  if (/crossbody|sling|斜挎/i.test(t)) return 'crossbody';
+  if (/clutch|手拿/i.test(t)) return 'clutches';
+  if (/tote|托特/i.test(t)) return 'totes';
+  if (/travel|duffel|duffle|weekender|luggage|旅行/i.test(t)) return 'travel';
+  if (/backpack|rucksack|双肩|背包/i.test(t)) return 'backpacks';
+  if (/(?:^|[^a-z])men(?:'s)?\b|briefcase|messenger|男包/i.test(t)) return 'mens';
+  if (/mummy|diaper|baby|妈咪|母婴/i.test(t)) return 'mummy';
+  if (/chest|waist|fanny|胸包|腰包/i.test(t)) return 'chest';
+  return '';
+}
+
+const SCREEN_CAT_GROUPS = {
+  'womens-bags': ['womens-bags', 'totes', 'crossbody', 'clutches'],
+  backpacks: ['backpacks', 'laptop', 'school', 'kids', 'mummy'],
+  travel: ['travel'], mens: ['mens', 'chest'], totes: ['totes', 'womens-bags'], crossbody: ['crossbody', 'womens-bags'],
+  clutches: ['clutches', 'womens-bags'], laptop: ['laptop', 'backpacks'], school: ['school', 'backpacks', 'kids'],
+  kids: ['kids', 'school', 'backpacks'], mummy: ['mummy', 'backpacks'], chest: ['chest', 'mens'],
+};
+export function categoryCompatibleSlug(cat, required) {
+  if (!cat || !required) return true;
+  if (cat === required) return true;
+  return !!(SCREEN_CAT_GROUPS[required] && SCREEN_CAT_GROUPS[required].includes(cat));
+}
+// 去掉与已确认品类不符的分类链接行（女包客户回复里出现 /c/backpacks 等）
+function stripWrongCategoryLinks(text, requiredCat, base = 'orientcarry.com') {
+  if (!requiredCat || !text) return text;
+  const host = String(base || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+  const esc = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`${esc}\\/[a-z]{2,5}\\/c\\/([a-z0-9-]+)`, 'gi');
+  return String(text).split('\n').filter((line) => {
+    let bad = false;
+    for (const m of line.matchAll(re)) { if (!categoryCompatibleSlug(String(m[1] || '').toLowerCase(), requiredCat)) bad = true; }
+    return !bad;
+  }).join('\n').replace(/\n{2,}/g, '\n').trim();
+}
+
+// 摘要/槽位事实纠偏：档位不是合计、EXW 不需要地址、未明确下单不能写确认订购
+export function sanitizeAiSummary(summary, { tiers = [], exw = false, lastCustomerText = '' } = {}) {
+  let out = String(summary || '').trim();
+  if (!out) return out;
+  const saysOrder = /\b(?:i(?:'ll| will)?\s+(?:take|order)|confirm\s+(?:the\s+|my\s+)?order|place\s+(?:the\s+|an\s+)?order|i\s+confirm|let'?s\s+go\s+with|下单|确认订|我要订|订购)/i.test(String(lastCustomerText || ''));
+  if (tiers.length >= 2) {
+    const t1 = tiers[0], t2 = tiers[1];
+    const pairRe = new RegExp(`(?:确认)?(?:订购|下单|采购|购买)?\\s*${t1}\\s*(?:和|及|与|and|/|、)\\s*${t2}\\s*(?:件|pcs?|pieces?)?`, 'gi');
+    out = out.replace(pairRe, (m) => (saysOrder ? m : `回复数量档位 ${t1}/${t2} 件（档位非合计，实际下单数量待确认）`));
+    if (!saysOrder) out = out.replace(/确认订购/g, '回复数量档位');
+  }
+  if (exw) {
+    out = out.replace(/[，,；;]?\s*(?:需|待|请)?(?:确认)?(?:具体)?(?:款式)?(?:和|及|与)?(?:收货)?城市[^，。；;]*/g, '；已确认 EXW，按款式和数量出 EXW 报价')
+      .replace(/[，,；;]?\s*(?:需|待|请)?(?:确认)?(?:具体)?(?:收货)?地址(?:和邮编|及邮编|、邮编)?[^，。；;]*/g, '；已确认 EXW，按款式和数量出 EXW 报价')
+      .replace(/[，,；;]?\s*(?:需|待|请)?(?:确认)?(?:具体)?(?:款式)?(?:和|及|与)?(?:收货)?邮编[^，。；;]*/g, '；已确认 EXW，按款式和数量出 EXW 报价');
+  }
+  return out.replace(/\s+/g, ' ').slice(0, 300);
+}
+
+/** 本轮对话状态卡：把系统已确认事实（图片、品类、数量档位、EXW、人工最后回复）硬注入提示词与后置守卫 */
+export function buildConversationStateCard({ history = [], slots = {}, quote = null, turnImgs = [], allImgs = [] } = {}) {
+  const hist = Array.isArray(history) ? history : [];
+  const inbound = hist.filter((m) => m && m.dir === 'in').map((m) => String(m.text || '').trim()).filter(Boolean);
+  const recentIn = inbound.slice(-6);
+  const allSum = summarizeImageRecognitions(allImgs && allImgs.length ? allImgs : turnImgs, 'zh');
+  const turnSum = summarizeImageRecognitions(turnImgs || [], 'zh');
+  const tiers = extractQtyTiers(recentIn.join('\n'));
+  const exw = detectExw(recentIn);
+  const productText = [slots?.product || '', ...recentIn].join(' ');
+  const catSlug = categorySlugOfText(productText) || allSum.category || '';
+  const kb = loadKb();
+  const catName = catSlug ? ((kb.categories || []).find((c) => c.slug === catSlug)?.name || catSlug) : '';
+  // 人工最后回复
+  let lastHuman = null;
+  let lastHumanIdx = -1;
+  let lastInIdx = -1;
+  hist.forEach((m, i) => {
+    if (!m) return;
+    if (m.dir === 'in') lastInIdx = i;
+    if (m.dir === 'out' && m.sender === 'human') { lastHuman = m; lastHumanIdx = i; }
+  });
+  const humanPending = !!(lastHuman && lastHumanIdx > lastInIdx);
+  const lines = ['【本轮对话状态卡（系统实时计算，优先级高于模型记忆；冲突时以本卡为准）】'];
+  const totalImgs = allImgs?.length || 0;
+  if (totalImgs || turnImgs?.length) {
+    lines.push(`- 客户已发图片：累计 ${totalImgs} 张，本轮新发 ${turnImgs.length} 张。图片已收到，禁止要求客户重发/补发图片、照片、链接或再问 which styles/pictures；按已收款式继续推进。`);
+    if (allSum.cats?.length) lines.push(`- 图片识别品类：${allSum.cats.slice(0, 4).map((c) => `${c.slug}×${c.count}`).join('；')}${allSum.screenshots ? `；${allSum.screenshots} 张为网站截图` : ''}${allSum.bestList?.length ? `；高/中置信款式：${allSum.bestList.slice(0, 3).map((b) => `${b.title}[${b.sku || '-'}]`).join('；')}` : '；没有高置信确认款式（低置信候选不能当确认款）'}`);
+    if (allSum.ocrText) lines.push(`- 图片 OCR 文字（合并）：${allSum.ocrText.slice(0, 360)}`);
+  }
+  if (catSlug) lines.push(`- 已确认品类：${catName}（${catSlug}）。不要跨品类推荐或发链接；不要重复问客户要哪类包。`);
+  if (tiers.length >= 2) lines.push(`- 客户数量档位：${tiers.join(' / ')} 件（这是可选档位/每档数量，不是合计 ${tiers.reduce((a, b) => a + b, 0)}；除非客户明确说下单，摘要不得写“确认订购”）。`);
+  else if (tiers.length === 1 || Number(slots?.qty_num) > 0) lines.push(`- 已知数量：${tiers[0] || slots.qty_num} 件；不要再问数量。`);
+  if (exw) lines.push('- 贸易术语：客户已确认 EXW / ex factory。禁止再问收货城市、地址、邮编或运费；直接按已选款式+数量准备 EXW 报价并转人工核算。');
+  if (quote?.styleConfirmed) lines.push('- 款式：客户已发来款式图片/链接或已接受推荐（款式已确认），不要问“which styles do you want / 想看哪些款”。');
+  if (tiers.length || exw || allSum.bestList?.length) lines.push('- 以上已确认信息不得再次询问；先正面回应客户最新一句，再推进下一步。');
+  if (lastHuman) {
+    const txt = String(lastHuman.translated || lastHuman.text || '').replace(/\s+/g, ' ').slice(0, 180);
+    lines.push(`- 人工最后回复：${txt || '（人工已回复）'}${humanPending ? '（人工回复后客户尚未再发新消息 → 禁止自动跟进/抢话；仅接待客户新消息）' : ''}`);
+    if (humanPending) lines.push('- 人工已接手且客户未回：AI 不得另起话题、不得编造爆款、不得自动跟进；保持人工主线。');
+  }
+  return lines.join('\n');
+}
+
 export function buildQuoteState(history, slots, matched, intentText) {
   const hist = Array.isArray(history) ? history : [];
   const s = slots || {};
@@ -620,18 +776,22 @@ export function buildQuoteState(history, slots, matched, intentText) {
   // 报价上下文：本轮在问价，或最近 4 条客户来信/业务员追问仍处于报价流程（例如客户接着只发地址+邮编）
   const recentInForQuote = hist.filter((m) => m && m.dir === 'in').slice(-4).map((m) => String(m.text || ''));
   const recentOutForQuote = hist.filter((m) => m && m.dir === 'out').slice(-4).map((m) => String(m.text || ''));
-  const asked = isQuoteRequest(intentText) || recentInForQuote.some((t) => isQuoteRequest(t)) || recentOutForQuote.some((t) => QUOTE_HISTORY_ASK_RE.test(t));
+  const asked = isQuoteRequest(intentText) || recentInForQuote.some((t) => isQuoteRequest(t)) || recentOutForQuote.some((t) => QUOTE_HISTORY_ASK_RE.test(t))
+    || EXW_RE.test(`${intentText || ''}\n${recentInForQuote.join('\n')}`);
   const styleConfirmed = styleConfirmedFromHistory(hist, matched);
   const qtyMatch = inboundTexts.match(/(?:^|[^\d])(\d{2,6})\s*(?:pcs|pc|pieces|units?|bags?|backpacks?|handbags?|totes?|luggage|个|只|件)/i) || inboundTexts.match(/(?:qty|quantity|order quantity|数量|订购数量)\s*[:：=]?\s*(\d{2,6})/i);
   const qtyFromText = qtyMatch ? Number(qtyMatch[1]) : 0;
-  const qty = Math.max(0, Math.round(Number(s.qty_num) || qtyFromText || 0));
+  const tiers = extractQtyTiers(recentInForQuote.slice(-3).join('\n'));
+  const qty = tiers.length >= 2 ? Math.max(...tiers) : Math.max(0, Math.round(Number(tiers[0]) || Number(s.qty_num) || qtyFromText || 0));
+  const exw = detectExw(inboundTexts);
   const addrSlot = String(s.address || '').trim();
   const zipSlot = String(s.zip || '').trim();
   const addrLooksReal = addrSlot.length >= 8 && (/\d/.test(addrSlot) || /\b(?:street|road|avenue|building|house|apt|suite|block|sector|city|district|province|state|zip|postal)\b/i.test(addrSlot));
   const hasAddress = addrLooksReal || ADDRESS_TEXT_RE.test(inboundTexts) || ADDRESS_STANDALONE_RE.test(inboundTexts);
   const hasZip = zipSlot.length >= 3 || ZIP_TEXT_RE.test(inboundTexts) || ZIP_STANDALONE_RE.test(inboundTexts) || /^\s*\d{4,6}\s*$/.test(String(intentText || ''));
-  const allProvided = qty > 0 && hasAddress && hasZip;
-  return { asked, styleConfirmed, qty, hasAddress, hasZip, allProvided };
+  // EXW / ex factory 不需要收货地址和邮编：款式+数量即可转人工出 EXW 报价
+  const allProvided = qty > 0 && (exw || (hasAddress && hasZip));
+  return { asked, styleConfirmed, qty, hasAddress, hasZip, allProvided, exw, tiers };
 }
 const QUOTE_STYLE_OK_RE = /style|type of bags?|picture|photo|image|link|recommend|款式|类型|图片|照片|链接|推荐|modelo|foto|imagen|enlace|recomend|mod[eè]le|photo|lien|recommand|modell|art der tasche|foto|bild|empfehl|modello|foto|consigli|model|fotoğraf|öner|mẫu|ảnh|đề xuất|รุ่น|รูป|แนะนำ|موديل|صورة|رابط|نوصي|модел|фото|ссылк|рекоменд/i;
 const QUOTE_QTY_OK_RE = /quantity|qty|pcs|pieces|amount|数量|多少|cuánt|cantidad|quantité|quantit|quantidade|quantità|menge|stück|stk|كمية|количеств|adet|jumlah|số lượng|ปริมาณ/i;
@@ -804,10 +964,18 @@ const LINK_T = {
   vi: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Danh mục ${catName}: ${catUrl}\n` : ''}Toàn bộ catalog: ${catalog}\nThiết kế riêng / OEM-ODM: ${custom}`,
   zh: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `${catName}分类：${catUrl}\n` : ''}产品总目录：${catalog}\n定制设计/OEM-ODM：${custom}`,
 };
-function catalogLinkText(lang, links, matched = []) {
+function categoryDisplayName(slug) {
+  if (!slug) return '';
+  const kb = loadKb();
+  const c = (kb.categories || []).find((x) => x.slug === slug);
+  return c?.name || String(slug).replace(/-/g, ' ');
+}
+function catalogLinkText(lang, links, matched = [], categorySlug = '') {
   const first = matched.find((p) => p && p.category);
-  const catUrl = first ? links.category(first.category) : '';
-  const vars = { catName: first?.categoryName || 'products', catUrl, catalog: links.catalog, categories: links.categories, custom: links.custom, quote: links.quote };
+  // 已确认品类优先于候选产品：女包客户绝不因低置信候选/空匹配补出背包链接
+  const slug = categorySlug || first?.category || '';
+  const catUrl = slug ? links.category(slug) : '';
+  const vars = { catName: (first && !categorySlug ? first.categoryName : categoryDisplayName(slug)) || first?.categoryName || 'products', catUrl, catalog: links.catalog, categories: links.categories, custom: links.custom, quote: links.quote };
   const f = LINK_T[String(lang || 'en').toLowerCase().slice(0, 2)] || LINK_T.en;
   return f(vars);
 }
@@ -862,6 +1030,75 @@ function stripProductPageLinks(text, base = 'orientcarry.com') {
   return s;
 }
 
+// —— 生成后事实守卫：已发图片还让客户重发/选款、已给品类还问哪类、已给数量还问数量、已 EXW 还问地址、编造爆款 ——
+const GUARD_RE = {
+  reaskCategory: /\b(?:which|what)\s+(?:type|kind)\s+of\s+(?:bags?|products?|handbags?)|what\s+(?:type|kind)\s+of\s+(?:bag|handbag)|which\s+(?:type|kind)\s+of\s+(?:bag|handbag)|想看哪(?:种|类|些)|要什么(?:样|类型)的包/i,
+  reaskImages: /\b(?:send|share|show)\b[^.!?\n]{0,50}\b(?:pictures?|photos?|images?|pics?|screenshots?|styles?\s+you\s+(?:want|need|like|are looking for)|links?)\b|\b(?:could|can)\s+you\s+(?:send|share|show)\b[^.!?\n]{0,40}\b(?:pictures?|photos?|images?|pics?|screenshots?|links?)\b|请?(?:再)?发(?:我)?(?:一下)?(?:图片|照片|款式图|截图|链接)|重发图片/i,
+  reaskStyles: /\bwhich\s+(?:styles?|ones?|designs?|models?)\b[^.!?\n]{0,55}\b(?:want|need|order|interested|prefer|choose|pick)|which\s+(?:styles?|ones?|designs?|models?)\s+(?:from|do you)|what\s+styles?\s+do\s+you\s+want|您?想(?:要|选|订)哪(?:些|款|几款)/i,
+  reaskQty: /\bhow many\s+(?:pcs|pieces|units?|bags?|handbags?|backpacks?|totes?|items?|moq|quantity|orders?)\b|\bhow many\s+(?:do you|would you|are you|will you|can you)\b|\bwhat(?:'s| is)\s+(?:your|the)\s+(?:order\s+)?quantity\b|\bwhat quantity\b|\bwhich quantity\b|\bquantity\s+(?:do you|are you|you need)\b|\blet me know\s+(?:the\s+)?(?:quantity|qty)\b|多少(?:件|个|只)|数量(?:是|多少)/i,
+  askAddress: /\b(?:shipping|delivery|postal|your)\s+(?:address|city|zip|postcode|postal code)\b|\b(?:city|zip|postcode|postal code)\b[^.!?\n]{0,30}\b(?:calculate|estimate|check|quote|freight|shipping)\b|(?:收货|邮寄)?(?:地址|城市|邮编)/i,
+  bestseller: /\b(?:most ordered|best[-\s]?sell(?:ing|er)?|hot[-\s]?sell(?:ing|er)?|top[-\s]?sell(?:ing|er)?|most popular|our best\s+(?:seller|style)|the\s+best\s+selling)\b|最畅销|爆款|最热卖|热卖款/i,
+};
+function dropSentences(text, re, prot = []) {
+  if (!text || !re.test(text)) return String(text || '');
+  const lines = String(text).split('\n');
+  const out = [];
+  for (const line of lines) {
+    // 保护 URL 不被句号切碎
+    const urls = [];
+    const safeLine = line.replace(/https?:\/\/[^\s)]+/gi, (u) => { urls.push(u); return `\u0000U${urls.length - 1}\u0000`; });
+    const parts = safeLine.match(/[^.!?。！？]+[.!?。！？]*/g) || [safeLine];
+    const kept = parts.filter((p) => !re.test(p));
+    let merged = kept.join('').trim();
+    merged = merged.replace(/\u0000U(\d+)\u0000/g, (_, i) => urls[Number(i)] || '');
+    if (merged) out.push(merged);
+  }
+  return out.join('\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{2,}/g, '\n').trim();
+}
+/** 生成后硬守卫（纯函数，可回归测试）；上下文字段来自本轮状态卡计算 */
+export function enforceReplyGuards(replies, ctx = {}) {
+  const lang = ctx.lang || 'en';
+  const hasImages = Number(ctx.turnImgsCount || 0) > 0 || Number(ctx.allImgsCount || 0) > 0;
+  const knownCat = !!ctx.knownCategory;
+  const hasQty = Number(ctx.qty || 0) > 0 || (Array.isArray(ctx.tiers) && ctx.tiers.length > 0);
+  const exw = !!ctx.exw;
+  const catSlug = ctx.categorySlug || '';
+  const base = ctx.base || 'orientcarry.com';
+  const fallbackKey = Number(ctx.turnImgsCount || 0) > 0 || hasImages ? 'images_received' : 'ack_fresh';
+  const out = [];
+  for (const raw of Array.isArray(replies) ? replies : []) {
+    if (!raw || !raw.t) continue;
+    let t = String(raw.t);
+    let zh = String(raw.zh || '');
+    let changed = false;
+    const applyDrop = (re) => {
+      if (!re.test(t)) return;
+      const nt = dropSentences(t, re);
+      if (nt !== t) { t = nt; changed = true; }
+    };
+    if (hasImages) { applyDrop(GUARD_RE.reaskImages); applyDrop(GUARD_RE.reaskStyles); }
+    if (knownCat) applyDrop(GUARD_RE.reaskCategory);
+    if (hasQty) applyDrop(GUARD_RE.reaskQty);
+    if (exw) applyDrop(GUARD_RE.askAddress);
+    applyDrop(GUARD_RE.bestseller);
+    const beforeStrip = t;
+    t = stripWrongCategoryLinks(t, catSlug, base);
+    if (t !== beforeStrip) changed = true;
+    if (zh) zh = stripWrongCategoryLinks(zh, catSlug, base);
+    if (changed) {
+      if (!t) { t = pickT(fallbackKey, lang); zh = pickT(fallbackKey, 'zh'); }
+      else {
+        // 同步清理中文展示译文里的同类违规句；清空则留空由前端/模型自行展示
+        for (const re of [GUARD_RE.reaskCategory, GUARD_RE.reaskImages, GUARD_RE.reaskStyles, GUARD_RE.reaskQty, GUARD_RE.askAddress, GUARD_RE.bestseller]) {
+          if (re.test(zh)) zh = dropSentences(zh, re);
+        }
+      }
+    }
+    if (t) out.push({ ...raw, t, zh });
+  }
+  return out;
+}
+
 /**
  * 链接/承诺统一硬兜底（纯函数，便于回归测试）：
  * 1) 未达到分享条件：清掉模型擅自给的官网链接或空口承诺；
@@ -876,8 +1113,9 @@ export function enforceLinkAndPromise(replies, { policy, quote = {}, links, matc
   const styleConfirmed = !!(quote && quote.styleConfirmed);
   const specific = !!(policy && policy.specificStyleKnown);
   const base = links && links.base;
+  const catSlug = (policy && policy.categorySlug) || '';
   const qualify = () => ({ t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') });
-  const catalog = () => ({ t: catalogLinkText(lang, links, matched), zh: catalogLinkText('zh', links, matched) });
+  const catalog = () => ({ t: catalogLinkText(lang, links, matched, catSlug), zh: catalogLinkText('zh', links, matched, catSlug) });
   let out = (Array.isArray(replies) ? replies : []).filter((r) => r && r.t).map((r) => ({ ...r }));
   if (!canShare && !willSendCards) {
     out = out.map((r) => (hasOfficialLink(r.t, base, links) ? qualify() : r));
@@ -887,14 +1125,14 @@ export function enforceLinkAndPromise(replies, { policy, quote = {}, links, matc
       const t = stripProductPageLinks(r.t, base);
       const zh = r.zh ? stripProductPageLinks(r.zh, base) : '';
       // 关键修复：剥离 /p/ 产品页链接后若正文还有产品名，不能把中文译文替换成无关的“分类+总目录”链接（会出现英文产品名配中文链接的错位气泡）
-      if (!t) return { ...r, t: catalogLinkText(lang, links, matched), zh: zh || catalogLinkText('zh', links, matched) };
+      if (!t) return { ...r, t: catalogLinkText(lang, links, matched, catSlug), zh: zh || catalogLinkText('zh', links, matched, catSlug) };
       return { ...r, t, zh: zh || '' };
     }).filter((r) => r && r.t);
   }
   if (!willSendCards && autoLink && !out.some((r) => hasOfficialLink(r.t, base, links))) {
     const useProduct = !!(policy.qualified && specific && matched[0]?.url && matched[0]?.title && (policy.repeated || policy.signals >= 4));
-    const tg = useProduct ? productLinkText(lang, matched, links) : catalogLinkText(lang, links, matched);
-    const zh = useProduct ? productLinkText('zh', matched, links) : catalogLinkText('zh', links, matched);
+    const tg = useProduct ? productLinkText(lang, matched, links) : catalogLinkText(lang, links, matched, catSlug);
+    const zh = useProduct ? productLinkText('zh', matched, links) : catalogLinkText('zh', links, matched, catSlug);
     const last = out[out.length - 1];
     if (!last) out.push({ t: tg, zh });
     else if (String(last.t || '').length <= 48 && !/[?？\n]/.test(last.t)) {
@@ -935,7 +1173,7 @@ function safeKbNotes(raw, limit = 2500) {
   return kept.join('\n').trim().slice(0, limit);
 }
 
-function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx = '', quote = null, moqSat = false) {
+function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx = '', quote = null, moqSat = false, stateCard = '') {
   const company = companyFacts(settings);
   const kb = loadKb();
   const stageLabel = STAGE_LABELS[contact.stage || 'new'] || '新询盘';
@@ -973,7 +1211,7 @@ ${categoryDigest()}
 
 【本轮相关产品/FAQ 参考】
 ${kbCtx || '（无）'}
-
+${stateCard ? `\n${stateCard}\n` : ''}
 【销售方法知识库（外贸销售精英方法，每轮都要按此和客户聊）】
 ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的问题；不报价、不编造。'}
 
@@ -995,7 +1233,7 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
   在线报价：${links.quote}
 - 当前销售状态：本轮客户明确索要资料=${pol.asked ? '是' : '否'}；客户索要资料次数=${pol.askCount}；需求是否清晰=${pol.qualified ? '是' : '否'}；当前允许在回复中给链接=${pol.canShare ? '是' : '否'}；本轮允许给链接=${pol.autoLink ? '是' : '否'}；本轮允许发产品图=${pol.canImages ? '是' : '否'}；客户本轮是否已锁定具体某一款=${pol.specificStyleKnown ? '是' : '否'}。
 - 硬规则：客户明确索要目录/画册/图片/款式/网站时，必须当轮直接兑现，不能以“先问品类”为由让客户空等；未明确索要且需求不清晰时，正常先诊断需求，不主动硬塞链接。
-  1) 本轮客户明确索要资料=是（catalog / 目录 / photos / 图片 / pics / design / 设计 / Pars ke pic / 画册 / 网站 / 款式等）时：立即给最相关分类链接或总目录链接，或由系统随回复发 1~2 张真实产品卡片；如果客户说了具体品类/用途，给对应分类链接；如果只是泛泛要目录/图片，给总目录或分类链接并请客户看中 2~3 款后发款号/截图。绝不只回“稍后发/等下发”却不带任何链接或卡片，绝不先反问“你要哪种包/数量多少”而让客户空等。
+  1) 本轮客户明确索要资料=是（catalog / 目录 / photos / 图片 / pics / design / 设计 / Pars ke pic / 画册 / 网站 / 款式等）时：立即给最相关分类链接或总目录链接，或由系统随回复发 1~2 张真实产品卡片；如果客户说了具体品类/用途，给对应分类链接；如果只是泛泛要目录/图片，给总目录或分类链接并请客户看中 2~3 款后告诉款号即可。绝不只回“稍后发/等下发”却不带任何链接或卡片，绝不先反问“你要哪种包/数量多少”而让客户空等。
   2) 需求未清晰且客户本轮没有明确索要资料时：不要一上来就发目录/产品链接/产品图；先自然承接并只问最关键的一项（用途/品类方向/数量/定制），再推进。
   3) 只有“当前允许给链接=是”时，才可以在回复中给真实链接：客户已锁定具体款式时，可给该款产品页链接（/p/...）；客户只是泛泛要目录、热销款、更多照片、best sellers、catalog 而还没选定具体款式时，给最相关的分类链接或总目录链接，不要乱甩单个不相关的产品页链接；若客户已说清品类和数量并问“最便宜/最低价/高性价比”，或说“Ok show me / 看看”接受你上一条推荐：可从【本轮相关产品/FAQ 参考】Matched products 里选 1~2 款真实产品推荐，由系统随消息发真实产品图卡片。
   4) 发产品图/产品卡片的硬规则：本轮允许发产品图=是时，系统会自动发送匹配到的 1~2 张真实产品图卡片（卡片自带产品名+真实产品页链接）。你的 replies 只需 1 句简短自然的介绍，绝对不要再单独输出只有产品标题/只有 /p/ 链接的回复，否则会重复气泡。本轮允许发产品图=否时，绝不承诺发图/发款，也不要说“Here are our collections / Here you go / these two styles”之类却没有实际链接或卡片的话。
@@ -1003,11 +1241,14 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
   5) 链接直接放在消息正文里，保持句子短、像真人随手发 WhatsApp；任何链接都不能编造或改写。
   6) 身份一致：被问到姓名时只使用系统给你的业务员身份，绝不临时自称 Sarah/Anna 等其他英文名。
   7) 客户约定未来再聊（“明天/晚点/看完目录再回复/let you know/let me check/kal dekhenge”等）、明确拒绝或人工已接管时：只礼貌确认并等待，不再补发链接、不主动追问、不安排沉默跟进（wait_for_customer=true，next_followup_minutes=0）。
+  8) 客户已经发来图片/多张截图时：视为已收到全部款式，禁止说 “send me the styles you want / send photos or links / which styles do you want” 或让客户重发/补发/重选；禁止把识别置信度低的候选款说成确定款，禁止跨品类推荐或发链接。先正面确认收到，再推进数量/颜色/定制/报价。
+  9) 客户已经说过的品类、款式、数量、EXW 或已回答的问题，禁止再次询问；每轮先回应客户最新一句。人工最后回复后客户还没回新消息时，不要另起话题或编造 bestseller / most ordered / hot-selling 等卖点。
 
-【报价纪律（硬性规定，优先级高于销售方法；先确认款式，再问清数量/地址/邮编）】
-- 当前状态：款式是否已确认=${qt.styleConfirmed ? '是' : '否'}；订购数量=${qt.qty > 0 ? qt.qty : '未提供'}；真实邮寄地址=${qt.hasAddress ? '已有' : '未提供'}；邮编=${qt.hasZip ? '已有' : '未提供'}；本轮客户是否在询价=${qt.asked ? '是' : '否'}。
-- 报价前提（顺序不能跳）：必须先确认款式——客户已发来款式图片/款式链接，或客户让我们推荐且我们已经推荐了几款他需要的类型的包。款式未确认前，无论客户怎么问价，都先确认款式/用途（可请客户发图片/链接，或先推荐几款合适的包），绝不能进入报价、不能报价格、不能说“稍等做报价单”。
-- 款式已确认且客户询价时，必须清楚问齐三样：① 订购数量 ② 邮寄地址（国家、城市、街道）③ 邮编；最好让客户全部提供，缺哪项就礼貌追问哪项。追问时必须顺带说明为什么要这些信息（算准单价与运费、避免报错价），并且不要复制上一轮已经发过的同一句话，要换角度/换顺序/换说法。
+【报价纪律（硬性规定，优先级高于销售方法；先确认款式，再问清数量；非 EXW 才需要地址/邮编）】
+- 当前状态：款式是否已确认=${qt.styleConfirmed ? '是' : '否'}；订购数量=${qt.qty > 0 ? qt.qty : '未提供'}${qt.tiers && qt.tiers.length >= 2 ? `（客户报的是数量档位 ${qt.tiers.join('/')}，不是合计）` : ''}；贸易术语=${qt.exw ? '客户已确认 EXW / ex factory' : '未确认（默认按需运费流程）'}；真实邮寄地址=${qt.hasAddress ? '已有' : '未提供'}；邮编=${qt.hasZip ? '已有' : '未提供'}；本轮客户是否在询价=${qt.asked ? '是' : '否'}。
+- 报价前提（顺序不能跳）：必须先确认款式——客户已发来款式图片/款式链接，或客户让我们推荐且我们已经推荐了几款他需要的类型的包。款式未确认前，无论客户怎么问价，都先确认款式/用途（仅在客户还没发过任何图片时才能请客户发图片/链接），绝不能进入报价、不能报价格、不能说“稍等做报价单”。客户已发来图片就是已提供款式参考，不得再让客户重发。
+- 客户已确认 EXW / ex factory 时：不需要也不允许追问收货城市、地址、邮编或运费；款式已确认且有数量时直接准备 EXW 报价，回复“好的稍等，我给你制作 EXW 报价单”并 action="handoff"。
+- 款式已确认且客户询价（非 EXW）时，必须清楚问齐三样：① 订购数量 ② 邮寄地址（国家、城市、街道）③ 邮编；最好让客户全部提供，缺哪项就礼貌追问哪项。追问时必须顺带说明为什么要这些信息（算准单价与运费、避免报错价），并且不要复制上一轮已经发过的同一句话，要换角度/换顺序/换说法。
 - 如果客户只提供了订购数量、仍未提供真实地址：按这个中心意思回复——目前只有订购数量，没有真实地址，无法估算运费，只能先给一个大概的出厂参考单价（不含运费，最终价格会随数量和运输浮动），请稍后我给你制作报价单。绝不编造任何具体金额或运费数字；措辞可以自然变化但中心思想不能变。
 - 如果客户要求先报人民币/CNY 价格，或说“先把价格告诉我，之后我再发全部资料/我的代理会联系你”：先接住客户（可以按 CNY 准备/先给参考），再解释原因（单价随数量变，运费看到货地址和邮编才知道，不想给错价误导他），然后给低门槛下一步：请客户先告诉订购数量，先给大概 CNY 出厂参考单价（不含运费、随运输浮动），地址和邮编可以稍后由客户或代理提供；绝不要复读“请把数量、地址、邮编都发我”的原句，也不要说“不给信息就不报价”。
 - 如果客户已提供订购数量 + 真实邮寄地址 + 邮编：回复“好的稍等，我给你制作报价单”（用客户语言自然表达，意思一致），并标记 action="handoff"；系统会同时强制转人工接管、停止 AI 托管并提醒老板。
@@ -1025,7 +1266,7 @@ ${playbookCtx || '先诊断需求、再推荐；一次只问一个最关键的�
 ${safeKbNotes(settings.kb_notes, 2500) || '（无）'}
 
 【红线（绝对不能违反）】
-1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时严格按【报价纪律（硬性规定）】执行：先确认款式，再问清订购数量、邮寄地址、邮编；只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考单价（不含运费、会随运输浮动）并稍后出正式报价单；全部齐全才说“好的稍等，我给你制作报价单”。
+1. 绝不编造任何具体价格、单价、总价、运费数字、折扣；客户问价时严格按【报价纪律（硬性规定）】执行：先确认款式，${qt.exw ? '客户已确认 EXW 时只需款式+数量，绝不追问地址/邮编/运费，直接说明按 EXW 准备报价单并转人工核算' : '再问清订购数量、邮寄地址、邮编；只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考单价（不含运费、会随运输浮动）并稍后出正式报价单；全部齐全才说“好的稍等，我给你制作报价单”'}。
 2. 不承诺交期、不承诺认证、不谈付款折扣；不说定金。付款只说 100% before shipment。
 3. 不编造客户没问的优惠、政策或案例；不确定就说"我确认一下再回复您"。
 4. 只发真实官网/产品链接（以参考里给出的为准）；未达到允许条件时不主动发链接/产品图，达到条件时也不编造不存在的链接、型号或目录文件；不重复发送与最近消息相同或高度相似的话（换角度、换说法）。
@@ -1081,19 +1322,6 @@ function mergeProductLists(primary, secondary, limit = 3) {
   }
   return out;
 }
-function imageRecognitionBrief(hit) {
-  if (!hit || !hit.rec) return { text: '', productTitle: '' };
-  const rec = hit.rec;
-  const strong = rec.best && (rec.confidence === 'high' || rec.confidence === 'medium');
-  const parts = [
-    strong ? rec.best.title : '', strong ? rec.best.sku : '', strong ? rec.best.categoryName : '',
-    rec.is_bag === false ? 'non-bag image' : (rec.category_name || ''),
-    ...(Array.isArray(rec.colors) ? rec.colors : []),
-    ...(Array.isArray(rec.style_keywords) ? rec.style_keywords.slice(0, 5) : []),
-    rec.search_query || '',
-  ];
-  return { text: parts.filter(Boolean).join(' '), productTitle: strong ? String(rec.best.title || '') : '' };
-}
 // 产品匹配兜底：当前句没命中品类时，依次看槽位里的 product、图片识别、最近聊天上下文（倒序逐条匹配，避免多条消息里不同品类互相污染）
 function matchTurnProducts(history, intentText, slots, imgBrief, recViews, lang, limit = 2) {
   const s = slots || {};
@@ -1108,7 +1336,8 @@ function matchTurnProducts(history, intentText, slots, imgBrief, recViews, lang,
     const t = String(m?.text || '').trim();
     if (t && !seen.has(t)) { seen.add(t); candidates.push(t); }
   }
-  let out = (recViews || []).slice(0, 1);
+  let out = [];
+  if (recViews?.length) out = mergeProductLists(out, recViews.slice(0, limit), limit);
   for (const text of candidates) {
     if (!String(text || '').trim()) continue;
     if (out.length >= limit) break;
@@ -1121,23 +1350,31 @@ function matchTurnProducts(history, intentText, slots, imgBrief, recViews, lang,
 function buildMessages(contact, history, settings, opts = {}) {
   const inboundTexts = history.filter((m) => m.dir === 'in').slice(-4).map((m) => m.text).join(' ');
   const intentText = latestIntentText(history);
-  const imgHit = latestImageRecognition(history);
-  const imgBrief = imageRecognitionBrief(imgHit);
-  const recViews = imgHit ? recognizedProductViews(imgHit.rec, contact.lang || 'en') : [];
-  const kbCtx = buildKbContext(`${inboundTexts} ${imgBrief.text} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, contact.lang || 'en');
-  const matched = matchTurnProducts(history, intentText, contact.slots || {}, imgBrief, recViews, contact.lang || 'en', 2);
-  const slotsForPolicy = { ...(contact.slots || {}), product: contact.slots?.product || imgBrief.productTitle || '' };
+  // 多图轮次：本轮新发的全部图片 + 整个会话累计已收图片，统一聚合识别结果（不再只看最后一张）
+  const turnImgs = collectTurnImageRecognitions(history);
+  const allImgs = collectConversationImageRecognitions(history, 12);
+  const imgBrief = turnImageBrief(turnImgs.length ? turnImgs : allImgs);
+  const activeImgs = turnImgs.length ? turnImgs : allImgs;
+  const recViews = recognizedProductViews(activeImgs.map((x) => x.rec).filter(Boolean), contact.lang || 'en');
+  const slotsRaw = contact.slots || {};
+  const kbCtx = buildKbContext(`${inboundTexts} ${imgBrief.text} ${slotsRaw.product || ''} ${contact.note || ''}`, slotsRaw, contact.lang || 'en');
+  let matched = matchTurnProducts(history, intentText, slotsRaw, imgBrief, recViews, contact.lang || 'en', 2);
+  const slotsForPolicy = { ...slotsRaw, product: slotsRaw.product || imgBrief.productTitle || imgBrief.summary?.categoryName || '' };
+  const catSlugCandidate = categorySlugOfText(`${slotsForPolicy.product} ${imgBrief.text} ${intentText}`) || imgBrief.summary?.category || '';
+  if (catSlugCandidate) matched = matched.filter((p) => categoryCompatibleSlug(p && p.category, catSlugCandidate));
   const policy = buildSalesPolicy(history, slotsForPolicy, matched, intentText);
-  const quote = buildQuoteState(history, contact.slots || {}, matched, intentText);
+  policy.categorySlug = catSlugCandidate;
+  const quote = buildQuoteState(history, slotsRaw, matched, intentText);
+  const stateCard = buildConversationStateCard({ history, slots: slotsRaw, quote, turnImgs, allImgs });
   // v0.7.34：沉默跟进场景把阶段切到 followup，规则卡只注入跟进纪律/止损/上限/合规，不再被旧报价词带偏
   const playbookStage = opts.mode === 'followup' ? 'followup' : (contact.stage || 'new');
-  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBrief.text} ${contact.note || ''}`, contact.slots || {}, playbookStage, { routeText: `${intentText} ${imgBrief.text}` });
+  const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBrief.text} ${contact.note || ''}`, slotsRaw, playbookStage, { routeText: `${intentText} ${imgBrief.text}` });
   const recentInboundWindow = history.filter((m) => m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
-  const moqSat = moqClearlySatisfied(recentInboundWindow, contact.slots || {}, settings);
-  let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx, quote, moqSat);
-  if (imgHit) {
-    const imgCtx = formatImageRecognitionForPrompt(imgHit.rec, contact.lang || 'en');
-    if (imgCtx) system += `\n\n${imgCtx}\n- 图片识别使用规则：上面的识别结果是系统刚为客户这张图片做的，不要对客户说“系统识别/识别结果”；只用它来自然回应客户。若置信度 high 可直接按该款介绍；medium 需礼貌确认；low/none 不能硬认款式。若客户图片是官网截图且图中有标题/SKU，优先按图中真实文字匹配。`;
+  const moqSat = moqClearlySatisfied(recentInboundWindow, slotsRaw, settings);
+  let system = buildSystemPrompt(settings, contact, kbCtx, policy, playbookCtx, quote, moqSat, stateCard);
+  if (activeImgs.length) {
+    const imgCtx = formatTurnImageRecognitionForPrompt(turnImgs, allImgs, contact.lang || 'en');
+    if (imgCtx) system += `\n\n${imgCtx}`;
   }
   if (settings.extra_prompt) system += `\n\n【补充规则】\n${String(settings.extra_prompt).slice(0, 1500)}`;
   const msgs = [{ role: 'system', content: system }];
@@ -1432,7 +1669,17 @@ export async function aiRespond(jid, sendWithPacing) {
   let replies = normReplies(parsed).slice(0, 2);
 
   const lang = customerOutLang(cFresh, parsed.lang, history);
-  const lead = scoreLead({ ...(cFresh.slots || {}), ...(parsed.slots || {}) }, settings);
+  // 数量档位（如 300 MOQ / 500 MOQ）：按最高档参与 MOQ 判定，绝不把档位相加成 800
+  const qtyTiersEarly = extractQtyTiers(recentInboundWindow);
+  const parsedSlotsForLead = { ...(parsed.slots || {}) };
+  if (qtyTiersEarly.length >= 2) {
+    parsedSlotsForLead.qty_num = Math.max(...qtyTiersEarly);
+    parsedSlotsForLead.qty_tiers = qtyTiersEarly;
+  } else if (qtyTiersEarly.length === 1) {
+    parsedSlotsForLead.qty_num = qtyTiersEarly[0];
+    parsedSlotsForLead.qty_tiers = qtyTiersEarly;
+  }
+  const lead = scoreLead({ ...(cFresh.slots || {}), ...parsedSlotsForLead }, settings);
   const slots = lead.slots;
   const { grade: aiGrade, score, allCore } = lead;
   // 人工手动设置的 A/B/C 等级优先：AI 仍更新分数/摘要，但不覆盖 grades_manual 锁定的等级，并按该等级执行销售动作
@@ -1445,15 +1692,21 @@ export async function aiRespond(jid, sendWithPacing) {
   let status = cFresh.status;
   let needsHuman = cFresh.needs_human || 0;
 
-  // 本轮客户意图 + 图片识别 + 销售资格 + 报价状态（先算好，后续状态机/红线/链接与发图共用）
+  // 本轮客户意图 + 全部图片识别（多图聚合）+ 销售资格 + 报价状态（先算好，后续状态机/红线/守卫/链接与发图共用）
   const links = siteLinks(lang);
-  const imgHit = latestImageRecognition(history);
-  const imgBrief = imageRecognitionBrief(imgHit);
-  const recViews = imgHit ? recognizedProductViews(imgHit.rec, lang) : [];
-  const matched = matchTurnProducts(history, inboundRecent, slots, imgBrief, recViews, lang, 2);
-  const slotsForPolicy = { ...slots, product: slots.product || imgBrief.productTitle || '' };
+  const turnImgs = collectTurnImageRecognitions(history);
+  const allImgs = collectConversationImageRecognitions(history, 12);
+  const activeImgs = turnImgs.length ? turnImgs : allImgs;
+  const imgBrief = turnImageBrief(activeImgs);
+  const recViews = recognizedProductViews(activeImgs.map((x) => x.rec).filter(Boolean), lang);
+  let matched = matchTurnProducts(history, inboundRecent, slots, imgBrief, recViews, lang, 2);
+  const slotsForPolicy = { ...slots, product: slots.product || imgBrief.productTitle || imgBrief.summary?.categoryName || '' };
+  const catSlugCandidate = categorySlugOfText(`${slotsForPolicy.product} ${imgBrief.text} ${inboundRecent}`) || imgBrief.summary?.category || '';
+  if (catSlugCandidate) matched = matched.filter((p) => categoryCompatibleSlug(p && p.category, catSlugCandidate));
   const policy = buildSalesPolicy(history, slotsForPolicy, matched, inboundRecent);
+  policy.categorySlug = catSlugCandidate;
   const quote = buildQuoteState(history, slots, matched, inboundRecent);
+  const qtyTiers = qtyTiersEarly.length ? qtyTiersEarly : extractQtyTiers(recentInboundWindow);
   const quoteReady = quote.asked && quote.styleConfirmed && quote.allProvided;
 
   // 全自动成交模式：A 类高意向 / 信息完整不再强行转人工停聊 —— 标记「待处理」提醒人工报价，但 AI 继续跟进
@@ -1499,13 +1752,23 @@ export async function aiRespond(jid, sendWithPacing) {
         if (SAMPLE_MENTION_RE.test(r.t)) {
           const cleaned = stripSampleSentences(r.t);
           if (cleaned) r.t = cleaned;
-          else r.t = pickT('qualify_first', lang);
+          else r.t = pickT(activeImgs.length ? 'images_received' : 'ack_fresh', lang);
         }
         if (SAMPLE_MENTION_RE.test(r.zh || '')) r.zh = stripSampleSentences(r.zh);
       }
     }
   }
   if (blocked > 0 && replies.every((r) => r.t === pickT('price_safe', lang))) replies = [replies[0]];
+
+  // 生成后事实守卫（在报价兜底之前）：已发图不重发/不再选款、已给品类/数量/EXW 不重复问、删编造爆款、清跨品类错链接
+  if (action !== 'close') {
+    replies = enforceReplyGuards(replies, {
+      lang, turnImgsCount: turnImgs.length, allImgsCount: allImgs.length,
+      knownCategory: !!policy.categorySlug, categorySlug: policy.categorySlug,
+      qty: quote.qty, tiers: qtyTiers, exw: quote.exw, base: links.base,
+    });
+    if (!replies.length) replies = [{ t: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), lang), zh: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), 'zh') }];
+  }
 
   // 报价纪律硬兜底：先确认款式 → 再问清数量/地址/邮编 → 分情况回复（反复追问时换角度解释原因、不复制旧句）
   if (action !== 'close' && quote.asked) {
@@ -1592,7 +1855,7 @@ export async function aiRespond(jid, sendWithPacing) {
         console.warn('[ai] 出站语言守卫：翻译失败，已丢弃该条', jid, String(e?.message || e).slice(0, 100));
       }
     }
-    replies = fixed.length ? fixed : [{ t: pickT(quoteReady ? 'quote_ready' : 'qualify_first', lang), zh: pickT(quoteReady ? 'quote_ready' : 'qualify_first', 'zh') }];
+    replies = fixed.length ? fixed : [{ t: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), lang), zh: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), 'zh') }];
   }
   // 产品图发送列表已在上面按产品卡片策略算好（cardsToSend），这里不再重复计算
 
@@ -1687,10 +1950,13 @@ export async function aiRespond(jid, sendWithPacing) {
   const nextAt = (status === 'ai' && !waitForCustomer && followupOn && quotaLeft) ? now + minIdleMs : 0;
   const finalHold = waitForCustomer || status === 'human';
   const finalHoldReason = waitForCustomer ? (holdReason || 'future_appointment') : (status === 'human' ? 'human_takeover' : '');
+  const lastCustomerMsg = [...history].reverse().find((m) => m && m.dir === 'in');
+  const cleanSummary = sanitizeAiSummary(String(parsed.summary || cFresh.summary || ''), { tiers: qtyTiers, exw: quote.exw, lastCustomerText: String(lastCustomerMsg?.text || '') });
+  const quoteLabel = quote.exw ? '款式+数量+客户确认 EXW（无需地址邮编）' : '款式+数量+真实地址+邮编';
   db.updateContact(jid, {
     ...patch,
     slots, grade, score,
-    summary: String(parsed.summary || cFresh.summary || '').slice(0, 300),
+    summary: cleanSummary.slice(0, 300),
     lang, status, needs_human: needsHuman,
     bot_turns: (cFresh.bot_turns || 0) + 1,
     last_ts: now,
@@ -1703,7 +1969,7 @@ export async function aiRespond(jid, sendWithPacing) {
   try {
     const gradeChanged = (cFresh.grade || '') !== (grade || '');
     const statusChanged = (cFresh.status || '') !== status;
-    if (quoteHandoff) db.addEvent(jid, 'handoff', `报价信息已齐（款式+数量+真实地址+邮编），已停止 AI 托管并转人工，等待制作报价单`);
+    if (quoteHandoff) db.addEvent(jid, 'handoff', `报价信息已齐（${quoteLabel}），已停止 AI 托管并转人工，等待制作报价单`);
     else if (handoffNow) db.addEvent(jid, 'handoff', `AI 请求人工接管${action === 'handoff' ? '' : '（客户需要人工跟进）'}`);
     else if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类，已礼貌收尾`);
     else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）${grade === 'A' ? '，标记待人工报价/PI，AI 继续跟进' : ''}`);
@@ -1758,6 +2024,14 @@ export async function aiFollowup(jid, sendWithPacing) {
   const recent = db.getRecentMessages(jid, 24);
   const last = recent[recent.length - 1];
   if (!last || last.dir !== 'out') return { skipped: 'awaiting_reply' };
+  // 硬守卫②.5：人工最后回复晚于客户最后来信（人工已接手且客户未回）→ 永不自动跟进，保持人工主线
+  const fuLastHuman = [...recent].reverse().find((m) => m && m.dir === 'out' && m.sender === 'human');
+  const fuLastIn = [...recent].reverse().find((m) => m && m.dir === 'in');
+  if (fuLastHuman && (!fuLastIn || Number(fuLastHuman.ts || 0) > Number(fuLastIn.ts || 0))) {
+    db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold: 1, ai_followup_hold_ts: Date.now(), ai_followup_hold_reason: 'human_takeover' });
+    try { db.addEvent(jid, 'ai', '检测到人工最后回复后客户尚未再发新消息：已暂停自动跟进，等待客户回复'); } catch {}
+    return { skipped: 'human_takeover' };
+  }
   if (Date.now() - (Number(last.ts) || Number(contact.last_ts) || 0) < minIdleMs) return { skipped: 'too_soon' };
   // 硬守卫③：最后一段客户来信已约定“明天/晚点/看完再回复/let you know”等 → 暂停，不调用模型
   const turnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(recent));
@@ -1790,7 +2064,15 @@ export async function aiFollowup(jid, sendWithPacing) {
 
   const fuRecentIn = history.filter((m) => m && m.dir === 'in').slice(-6).map((m) => String(m.text || '')).join('\n');
   const lang = customerOutLang(contact, parsed.lang, history);
+  const fuTurnImgs = collectTurnImageRecognitions(history);
+  const fuAllImgs = collectConversationImageRecognitions(history, 12);
+  const fuImgBrief = turnImageBrief(fuAllImgs);
+  const fuTiers = extractQtyTiers(fuRecentIn);
+  const fuExw = detectExw(fuRecentIn);
+  const fuCat = categorySlugOfText(`${cNow.slots?.product || ''} ${fuImgBrief.text} ${fuRecentIn}`) || fuImgBrief.summary?.category || '';
   let replies = normReplies(parsed).slice(0, 2);
+  if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
+  replies = enforceReplyGuards(replies, { lang, turnImgsCount: fuTurnImgs.length, allImgsCount: fuAllImgs.length, knownCategory: !!fuCat, categorySlug: fuCat, qty: Number(cNow.slots?.qty_num) || 0, tiers: fuTiers, exw: fuExw });
   if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
   const fuAskedSample = SAMPLE_ASK_RE.test(`${latestIntentText(history)}\n${fuRecentIn}`);
   for (const r of replies) {
@@ -1798,7 +2080,7 @@ export async function aiFollowup(jid, sendWithPacing) {
     if (!rl.ok) { r.t = pickT('price_safe', lang); r.zh = r.zh || '价格取决于数量、定制和目的地，方便告诉我大概数量和是否需要定制 logo 吗？'; }
     if (PRICE_RE.test(r.zh || '')) r.zh = r.zh.replace(PRICE_RE, '具体价格由业务员确认');
     if (!fuAskedSample) {
-      if (SAMPLE_MENTION_RE.test(r.t)) { const cleaned = stripSampleSentences(r.t); r.t = cleaned || pickT('qualify_first', lang); }
+      if (SAMPLE_MENTION_RE.test(r.t)) { const cleaned = stripSampleSentences(r.t); r.t = cleaned || pickT(fuAllImgs.length ? 'images_received' : 'ack_fresh', lang); }
       if (SAMPLE_MENTION_RE.test(r.zh || '')) r.zh = stripSampleSentences(r.zh);
     }
   }
@@ -1820,7 +2102,7 @@ export async function aiFollowup(jid, sendWithPacing) {
         console.warn('[ai-fu] 出站语言守卫：翻译失败，已丢弃该条', jid, String(e?.message || e).slice(0, 100));
       }
     }
-    replies = fixed.length ? fixed : [{ t: pickT('qualify_first', lang), zh: pickT('qualify_first', 'zh') }];
+    replies = fixed.length ? fixed : [{ t: pickT(fuAllImgs.length ? 'images_received' : 'ack_fresh', lang), zh: pickT(fuAllImgs.length ? 'images_received' : 'ack_fresh', 'zh') }];
   }
   const sent = [];
   let fuRaced = false;
@@ -1866,7 +2148,10 @@ export async function aiFollowup(jid, sendWithPacing) {
   if (!cAfter || cAfter.status !== 'ai' || cAfter.ai_followup_hold || Number(cAfter.ai_followup_on ?? 1) === 0 || Number(cAfter.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') return { skipped: 'raced', bubbles: sent.length };
   fuFailCount.delete(jid);
   const now = Date.now();
-  const lead = scoreLead({ ...(cNow.slots || {}), ...(parsed.slots || {}) }, settings);
+  const parsedSlotsFu = { ...(parsed.slots || {}) };
+  if (fuTiers.length >= 2) { parsedSlotsFu.qty_num = Math.max(...fuTiers); parsedSlotsFu.qty_tiers = fuTiers; }
+  else if (fuTiers.length === 1) { parsedSlotsFu.qty_num = fuTiers[0]; parsedSlotsFu.qty_tiers = fuTiers; }
+  const lead = scoreLead({ ...(cNow.slots || {}), ...parsedSlotsFu }, settings);
   const manualGrade = cNow.grade_manual && ['A', 'B', 'C'].includes(cNow.grade) ? cNow.grade : '';
   const patch = applyAiProfile(jid, cNow, parsed, manualGrade ? { ...lead, grade: manualGrade } : lead);
   const nextDelayMs = effectiveMinIdleMs(settings); // 严格按设置里的沉默间隔
@@ -1875,7 +2160,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   db.updateContact(jid, {
     ...patch,
     slots: lead.slots, grade: cNow.grade || lead.grade, score: cNow.score || lead.score,
-    summary: String(parsed.summary || cNow.summary || '').slice(0, 300), lang,
+    summary: sanitizeAiSummary(String(parsed.summary || cNow.summary || ''), { tiers: fuTiers, exw: fuExw, lastCustomerText: String([...history].reverse().find((m) => m && m.dir === 'in')?.text || '') }).slice(0, 300), lang,
     ai_followups: count, ai_last_followup_at: now,
     ai_followup_done: maxReached ? 1 : (Number(cNow.ai_followup_done) || 0),
     ai_next_followup_at: maxReached ? 0 : now + nextDelayMs,
@@ -1953,19 +2238,25 @@ export async function suggestReplies(jid) {
   const moqSatSug = moqClearlySatisfied(recentInSug, contact.slots || {}, settings);
   const asksMoqSug = isAskingMoqQuestion(`${intentText}\n${recentInSug}`);
   const sampleSug = SAMPLE_ASK_RE.test(`${intentText}\n${recentInSug}`);
-  const imgHitSug = latestImageRecognition(history);
-  const imgBriefSug = imageRecognitionBrief(imgHitSug);
-  const recViewsSug = imgHitSug ? recognizedProductViews(imgHitSug.rec, lang) : [];
+  const sugTurnImgs = collectTurnImageRecognitions(history);
+  const sugAllImgs = collectConversationImageRecognitions(history, 12);
+  const sugActiveImgs = sugTurnImgs.length ? sugTurnImgs : sugAllImgs;
+  const imgBriefSug = turnImageBrief(sugActiveImgs);
+  const recViewsSug = recognizedProductViews(sugActiveImgs.map((x) => x.rec).filter(Boolean), lang);
   const kbCtx = String(buildKbContext(`${intentText} ${imgBriefSug.text} ${contact.slots?.product || ''} ${contact.note || ''}`, contact.slots || {}, lang) || '').slice(0, 1900);
-  const wantsCatSug = wantsCatalogOrDesign(intentText);
-  const matchedSug = matchTurnProducts(history, intentText, contact.slots || {}, imgBriefSug, recViewsSug, lang, 2);
-  const slotsForPolicySug = { ...(contact.slots || {}), product: contact.slots?.product || imgBriefSug.productTitle || '' };
+  const matchedSug0 = matchTurnProducts(history, intentText, contact.slots || {}, imgBriefSug, recViewsSug, lang, 2);
+  const slotsForPolicySug = { ...(contact.slots || {}), product: contact.slots?.product || imgBriefSug.productTitle || imgBriefSug.summary?.categoryName || '' };
+  const sugCatSlug = categorySlugOfText(`${slotsForPolicySug.product} ${imgBriefSug.text} ${intentText}`) || imgBriefSug.summary?.category || '';
+  const matchedSug = sugCatSlug ? matchedSug0.filter((p) => categoryCompatibleSlug(p && p.category, sugCatSlug)) : matchedSug0;
   const policy = buildSalesPolicy(history, slotsForPolicySug, matchedSug, intentText);
+  policy.categorySlug = sugCatSlug;
   const quote = buildQuoteState(history, contact.slots || {}, matchedSug, intentText);
+  const sugStateCard = buildConversationStateCard({ history, slots: contact.slots || {}, quote, turnImgs: sugTurnImgs, allImgs: sugAllImgs });
+  const wantsCatSug = wantsCatalogOrDesign(intentText);
   const playbookCtx = buildSalesPlaybookContext(`${intentText} ${imgBriefSug.text} ${contact.note || ''}`, contact.slots || {}, contact.stage || 'new', { routeText: `${intentText} ${imgBriefSug.text}` });
   const langLabel = langNameSafe(lang);
   const conv = history.filter((m) => String(m.text || '').trim()).slice(-10).map((m) => `${m.dir === 'in' ? '客户' : '我方'}：${String(m.text).slice(0, 260)}`).join('\n');
-  const imgCtxSug = imgHitSug ? formatImageRecognitionForPrompt(imgHitSug.rec, lang) : '';
+  const imgCtxSug = sugActiveImgs.length ? formatTurnImageRecognitionForPrompt(sugTurnImgs, sugAllImgs, lang) : '';
   const sys = `你是 ${company.name || 'Orient Carry'} 的业务员 "${id.en}"（中文名 ${id.cn}）本人，帮自己回复 WhatsApp 客户。请给出 3 条不同推进策略的中文回复建议：要像真人业务员在 WhatsApp 上随手打字，口语自然、简短（15~55 字），不要客服腔和邮件模板（不要“您好，感谢询价/很高兴为您服务/请随时联系”这类开场），每条只推进一个重点，可以直接发送。
 【身份】你就是业务员 ${id.en}（${id.cn}）本人，绝不能自称 AI/助手/机器人，也不要编造其他名字、同事或头衔。
 【公司】${company.name || 'Orient Carry'}，${company.intro || ''}；官网 ${company.website || 'orientcarry.com'}；起订量：${moqPromptLine(settings, company, moqSatSug)}；付款：${company.payment || '100% before shipment'}；地址只说 China。
@@ -1978,14 +2269,15 @@ ${playbookCtx}
 【官网链接纪律（先诊断后推荐）】当前状态：客户索要资料次数=${policy.askCount}；需求清晰=${policy.qualified ? '是' : '否'}；允许给链接=${policy.canShare ? '是' : '否'}。
 - 需求没聊清楚前，绝不要让建议里出现任何官网链接、产品链接或承诺发产品图；客户一上来要目录/图片/设计时，建议应自然回应并问清最关键的一项（先问品类/用途，再问数量或定制）。
 - 只有当“允许给链接=是”时，才可把最相关的真实链接写进建议：总目录 ${links.catalog} ｜ 全部分类 ${links.categories} ｜ OEM/ODM 定制设计 ${links.custom} ｜ 在线报价 ${links.quote}；只能使用这些真实链接和下面参考里的产品链接，绝不编造 URL。
-【报价纪律（硬性规定）】当前状态：款式已确认=${quote.styleConfirmed ? '是' : '否'}；订购数量=${quote.qty > 0 ? quote.qty : '未提供'}；真实邮寄地址=${quote.hasAddress ? '已有' : '未提供'}；邮编=${quote.hasZip ? '已有' : '未提供'}。
-- 报价前提：必须先确认款式（客户发来图片/款式链接，或客户让我们推荐且我们已推荐几款对应类型的包）；款式没确认前先请客户发图/链接或问清用途并推荐款式，不进入报价。
-- 款式确认且客户询价：建议里要说明为什么要这些信息（单价随款式/数量变，运费看到货地址+邮编才算得准，不想报错价误导客户）；反复追问时不要复制上一句，要换角度解释并给低门槛下一步（先要数量→先给大概 CNY 出厂参考价→地址邮编可稍后/代理提供→再出正式报价单）；只给数量没有真实地址时，说明“目前只有数量没有真实地址，无法估算运费，可先给大概出厂参考单价（不含运费、会随运输浮动），稍后制作报价单”；三样齐全时建议“好的稍等，我给你制作报价单”（用客户语言）。不编造具体价格/运费。
+【报价纪律（硬性规定）】当前状态：款式已确认=${quote.styleConfirmed ? '是' : '否'}；贸易术语=${quote.exw ? 'EXW 出厂价（客户已确认，无需地址/邮编/运费）' : '未确认' }；订购数量=${quote.qty > 0 ? quote.qty : '未提供'}${Array.isArray(quote.tiers) && quote.tiers.length >= 2 ? `（客户给的是数量档位 ${quote.tiers.join(' / ')}，不是合计，绝不能写成已确认订购）` : ''}；真实邮寄地址=${quote.hasAddress ? '已有' : '未提供'}；邮编=${quote.hasZip ? '已有' : '未提供'}${sugAllImgs.length ? `；客户已发图片=${sugAllImgs.length} 张（已收到全部款式，禁止建议重发图片/重选款式）` : ''}。
+${quote.exw ? '- EXW 报价：客户已确认 EXW/出厂价，只需要款式+数量，不要再问收货地址、城市、邮编或运费；建议直接确认按 EXW 准备报价单（转人工核算）。' : `- 报价前提：必须先确认款式（客户发来图片/款式链接，或客户让我们推荐且我们已推荐几款对应类型的包）；${sugAllImgs.length ? '款式看不清时不要硬认，按已发图片的包型/颜色推进确认，绝不让客户重发图片；' : '款式没确认前先请客户发图/链接或问清用途并推荐款式，'}不进入报价。
+- 款式确认且客户询价：建议里要说明为什么要这些信息（单价随款式/数量变，运费看到货地址+邮编才算得准，不想报错价误导客户）；反复追问时不要复制上一句，要换角度解释并给低门槛下一步（先要数量→先给大概 CNY 出厂参考价→地址邮编可稍后/代理提供→再出正式报价单）；只给数量没有真实地址时，说明“目前只有数量没有真实地址，无法估算运费，可先给大概出厂参考单价（不含运费、会随运输浮动），稍后制作报价单”；三样齐全时建议“好的稍等，我给你制作报价单”（用客户语言）。不编造具体价格/运费。`}
 【补充知识库】${safeKbNotes(settings.kb_notes, 800) || '（无）'}
+${sugStateCard}
 【产品摘要】${categoryDigest()}
 【相关产品/FAQ】${kbCtx || '（无）'}
 ${imgCtxSug ? `${imgCtxSug}\n请结合该图片识别结果给建议：高置信可直接按该款介绍并推进；中置信先礼貌确认；低置信不要硬认款式。不要对客户提“系统识别”。\n` : ''}【客户】${contact.country || '未知'}｜阶段 ${STAGE_LABELS[contact.stage || 'new'] || '新询盘'}｜备注 ${String(contact.note || '无').slice(0, 200)}
-【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；问价时严格按报价纪律：先确认款式，款式确认后先问清订购数量+邮寄地址+邮编，只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考价（不含运费、会随运输浮动）并稍后出报价单，三样齐全才说好的稍等制作报价单；需求没清楚前不能甩目录或产品链接，需求清楚后客户要资料时给最相关的真实链接。
+【红线】不编造具体价格/运费/交期/折扣，不提定金，地址只说 China；${quote.exw ? '客户已确认 EXW：绝不再问地址/城市/邮编/运费，直接按款式+数量准备 EXW 报价单' : '问价时严格按报价纪律：先确认款式，款式确认后先问清订购数量+邮寄地址+邮编，只给数量没有真实地址时说明无法估算运费、可先给大概出厂参考价（不含运费、会随运输浮动）并稍后出报价单，三样齐全才说好的稍等制作报价单'}；需求没清楚前不能甩目录或产品链接，需求清楚后客户要资料时给最相关的真实链接。
 【对话】
 ${conv || '（暂无）'}
 输出要求：只输出 3 行，每行严格三列，列之间用竖线 | 分隔：
@@ -2068,16 +2360,37 @@ ${conv || '（暂无）'}
     const fb = [];
     if (moqSatSug && !asksMoqSug) fb.push({ label: sampleSug ? '样品政策' : '认可数量', zh: pickT(sampleSug ? 'sample_ok' : 'moq_ok', 'zh'), target: pickT(sampleSug ? 'sample_ok' : 'moq_ok', lang) });
     else if (sampleSug && !asksMoqSug) fb.push({ label: '样品政策', zh: pickT('sample_ok', 'zh'), target: pickT('sample_ok', lang) });
-    if (quote.asked && quote.styleConfirmed && !quote.allProvided) {
+    if (quote.asked && quote.allProvided) {
+      fb.push({ label: '确认报价单', zh: pickT('quote_ready', 'zh'), target: pickT('quote_ready', lang) });
+    } else if (quote.asked && quote.styleConfirmed && !quote.allProvided) {
       const qf = pickQuoteFallbackReply(lang, quote, history, recentInSug);
       fb.push({ label: '说明报价原因', zh: qf.zh, target: qf.t });
     }
-    fb.push(
-      { label: '确认需求', zh: '这批大概要多少个？款式和 logo 要求也告诉我一下，我帮你把价格算准。', target: '' },
-      { label: '确认目的国', zh: '你那边是发到哪个国家？我按目的地帮你把运输方案也一起算进去。', target: '' },
-      { label: '推进款式', zh: '如果款式还没定，我可以先推荐几款合适的；你有偏好的类型或数量告诉我，我帮你挑。', target: '' },
-    );
+    if (quote.qty <= 0) fb.push({ label: '确认数量', zh: '这批大概要多少个？款式和 logo 要求也告诉我一下，我帮你把价格算准。', target: '' });
+    if (!quote.exw) fb.push({ label: '确认目的国', zh: '你那边是发到哪个国家？我按目的地帮你把运输方案也一起算进去。', target: '' });
+    if (!sugAllImgs.length) fb.push({ label: '推进款式', zh: '如果款式还没定，我可以先推荐几款合适的；你有偏好的类型或数量告诉我，我帮你挑。', target: '' });
+    else fb.push({ label: '确认细节', zh: '款式我都看到了，颜色、logo 或包装有想法的话可以一起告诉我，我按你的要求整理。', target: '' });
     out = fb.slice(0, 3);
+  }
+  // 建议栏同样执行事实守卫：已发图/已知品类/已知数量/EXW 时不出现重问或错品类链接
+  {
+    const hasSugImgs = sugAllImgs.length > 0;
+    const sugTiers = extractQtyTiers(recentInSug);
+    const hasSugQty = Number(quote.qty) > 0 || sugTiers.length > 0;
+    const bad = (s) => {
+      const zh = String(s.zh || ''), tg = String(s.target || '');
+      const all = `${zh} ${tg}`;
+      if (hasSugImgs && (GUARD_RE.reaskImages.test(all) || GUARD_RE.reaskStyles.test(all))) return true;
+      if (sugCatSlug && GUARD_RE.reaskCategory.test(all)) return true;
+      if (hasSugQty && GUARD_RE.reaskQty.test(all)) return true;
+      if (quote.exw && GUARD_RE.askAddress.test(all)) return true;
+      if (GUARD_RE.bestseller.test(all)) return true;
+      if (sugCatSlug && (stripWrongCategoryLinks(zh, sugCatSlug, links.base) !== zh || stripWrongCategoryLinks(tg, sugCatSlug, links.base) !== tg)) return true;
+      return false;
+    };
+    const kept = out.filter((s) => !bad(s));
+    if (kept.length) out = kept;
+    else out = [{ label: quote.allProvided ? '确认报价单' : '自然承接', zh: pickT(quote.allProvided ? 'quote_ready' : 'ack_fresh', 'zh'), target: pickT(quote.allProvided ? 'quote_ready' : 'ack_fresh', lang) }];
   }
   // 客户索要微信：保证至少有一条建议带微信号（译文同步给出客户语言）
   const wx = wechatIdOf(settings);
@@ -2087,7 +2400,7 @@ ${conv || '（暂无）'}
   // 样品硬性规定：客户没主动要样品时，过滤掉模型建议里擅自提寄样/做样的选项
   if (!sampleSug) {
     out = out.filter((s) => !SAMPLE_MENTION_RE.test(s.zh || '') && !SAMPLE_MENTION_RE.test(s.target || ''));
-    if (!out.length) out = [{ label: '先问需求', zh: pickT('qualify_first', 'zh'), target: pickT('qualify_first', lang) }];
+    if (!out.length) out = [{ label: '自然承接', zh: pickT('ack_fresh', 'zh'), target: pickT('ack_fresh', lang) }];
   }
   // 报价纪律：客户询价时，保证至少一条建议符合当前报价流程（反复追问自动换角度、不复制旧句）
   const prevAiSug = history.filter((m) => m && m.dir === 'out' && (m.sender === 'ai' || !m.sender)).slice(-10).map((m) => String(m.text || '')).filter(Boolean);
@@ -2125,7 +2438,7 @@ ${conv || '（暂无）'}
     }
     if (out.length < 3) {
       out = out.concat([
-        { label: '推进款式', zh: '你更偏向哪几款？发图片或说类型都行，我帮你确认细节。', target: '' },
+        { label: '推进款式', zh: sugAllImgs.length ? '你更偏向哪几款？告诉我包型、颜色或数量，我帮你确认细节。' : '你更偏向哪几款？发图片或说类型都行，我帮你确认细节。', target: '' },
         { label: '确认定制', zh: '颜色、logo 或包装有想法的话也可以一起告诉我。', target: '' },
       ]).slice(0, 3);
     }

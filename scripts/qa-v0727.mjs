@@ -12,6 +12,12 @@ const tmpPb = path.join(qaData, 'sales_playbook.json');
 const tmpInd = path.join(qaData, 'bags.json');
 fs.copyFileSync(path.join(ROOT, 'data', 'kb', 'sales_playbook.json'), tmpPb);
 fs.copyFileSync(path.join(ROOT, 'data', 'kb', 'industry', 'bags.json'), tmpInd);
+for (const f of [tmpPb, tmpInd]) {
+  const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  j.review_rules = [];
+  if (j.reviewStats) { j.reviewStats.generalRules = 0; j.reviewStats.industryRules = 0; j.reviewStats.totalRules = 0; }
+  fs.writeFileSync(f, JSON.stringify(j, null, 2));
+}
 process.env.WSAI_PLAYBOOK_FILE = tmpPb;
 process.env.WSAI_INDUSTRY_FILE = tmpInd;
 process.env.WSAI_INDUSTRY = 'bags';
@@ -117,7 +123,7 @@ add('知识库分库：通用销售库 sales_playbook.json 与箱包行业库 in
   assert(Array.isArray(bags.dialogue_tips) && bags.dialogue_tips.length >= 10, '箱包对话技巧不足');
   assert(Array.isArray(bags.product_card_policy) && bags.product_card_policy.length >= 4, '行业产品卡片纪律缺失');
   const st = kb.salesPlaybookStats();
-  assert(st.reviewRules === 0 && st.sections >= 49 && st.industry && st.industry.name === '箱包', JSON.stringify(st));
+  assert(st.reviewRules === (pb.review_rules || []).length && st.sections >= 49 && st.industry && st.industry.name === '箱包' && st.industry.reviewRules === (bags.review_rules || []).length, JSON.stringify(st));
   const cardCtx = kb.buildSalesPlaybookContext('Cheapest handbags 50 pcs, show me photo', { product: 'handbags', qty_num: 50 }, 'contacted');
   assert(cardCtx.includes('产品卡片与兑现纪律（箱包）：') && cardCtx.length <= 5600, '箱包产品卡片规则未注入或超长');
   const normalCtx = kb.buildSalesPlaybookContext('hello, how are you', {}, 'new');

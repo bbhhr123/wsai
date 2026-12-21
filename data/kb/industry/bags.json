@@ -1,8 +1,8 @@
 {
   "industry": "bags",
   "name": "箱包",
-  "version": "2026-12-21-v2",
-  "updatedAt": "2026-12-21 17:21",
+  "version": "2026-12-21-v3",
+  "updatedAt": "2026-12-21 22:30",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [

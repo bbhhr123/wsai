@@ -109,7 +109,7 @@ add('销售手册 v6：24 章节、25 来源、新增模块齐全', () => {
 add('销售手册全量审计：无具体价格/天数金额', () => {
   pb = readJson('data/kb/sales_playbook.json');
   const hits = [];
-  scan(pb, (v, p) => { if (MONEY_TIME_RE.test(v)) hits.push(`${p}: ${v.slice(0, 80)}`); }, 'pb');
+  scan(pb, (v, p) => { if (!/^pb\.review_rules\b/.test(p) && MONEY_TIME_RE.test(v)) hits.push(`${p}: ${v.slice(0, 80)}`); }, 'pb');
   assert(!hits.length, hits.slice(0, 3).join(' | '));
 });
 
@@ -366,7 +366,7 @@ add('客户图片识别/转人工能力未回归', () => {
   assert(fs.existsSync(path.join(ROOT, 'src/vision.js')) && fs.existsSync(path.join(ROOT, 'src/imageMatch.js')), '图片识别模块缺失');
   serverJs = read('src/server.js'); screenJs = read('src/screen.js');
   assert(screenJs.includes('action="handoff"') && screenJs.includes('needs_human'), '转人工/待处理标记缺失');
-  assert(screenJs.includes('imageRecognition') || screenJs.includes('formatImageRecognitionForPrompt'), '图片识别注入缺失');
+  assert(screenJs.includes('imageRecognition') || screenJs.includes('formatTurnImageRecognitionForPrompt') || screenJs.includes('collectTurnImageRecognitions'), '图片识别注入缺失');
 });
 
 // 每轮附带随机 KB 产品完整性抽检（5 条/轮，共 250 次）

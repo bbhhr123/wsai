@@ -542,7 +542,7 @@ export function buildSalesPlaybookContext(text = '', slots = {}, stage = '', opt
   // 按整行截断，避免半句话；基础销售方法与复盘规则合计不超过 TOTAL_CTX_LIMIT（5600 字）
   // 命中场景的关键行前置，避免复盘规则占预算后把跨文化/贸易术语/行业术语技巧/样品/产品卡片/MOQ 等挤出上下文
   const rawLines = out.join('\n').split('\n').filter(sampleFilter);
-  const PRIORITY_LINE_RE = /^- (?:跨文化沟通|贸易术语概念|.*术语\/知识|.*对话技巧|产品卡片与兑现纪律|样品硬规则|MOQ (?:硬)?规则)(?:\([^)]*\)|（[^）]*）)?：/;
+  const PRIORITY_LINE_RE = /^- (?:跨文化沟通|贸易术语概念|.*术语\/知识|.*对话技巧|产品卡片与兑现纪律|样品硬规则|MOQ (?:硬)?规则|谈判战术|谈判对话|价格异议|异议应对话术|异议框架|异议处理(?:\([^)]*\))?|谈判策略|跟进实战|付款与信任|为什么收集信息|对话原则|成交对话)(?:\([^)]*\)|（[^）]*）)?：/;
   const headLine = rawLines[0] || '';
   const priorityLines = rawLines.slice(1).filter((line) => PRIORITY_LINE_RE.test(line));
   const restLines = rawLines.slice(1).filter((line) => !PRIORITY_LINE_RE.test(line));
@@ -862,7 +862,11 @@ export function searchProductsByText(text, lang = 'en', limit = 5) {
   if (!raw) return [];
   const hay = normalizeColors(raw).toLowerCase();
   const words = [...new Set((raw.toLowerCase().match(/[a-z0-9]{3,}/g) || []))].filter((w) => !STOP_WORDS.has(w) && w.length >= 3).slice(0, 18);
+  // 截图标题常被浏览器截断（如 "Structured Bag with Flap"）：用标题前缀唯一命中官网长标题
+  const lines = String(raw).split(/[\n|/]+/).map((x) => x.replace(/[.…]+\s*$/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 8 && /[a-z]{2,}/i.test(x)).slice(0, 12);
+  const prefixLines = lines.map((l) => l.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')).filter((w) => w.length >= 2)).filter((lw) => lw.length >= 3);
   const scored = [];
+  const prefixHits = new Map();
   for (const p of allProductsFlat()) {
     const sku = String(p.sku || '').toLowerCase();
     const slug = String(p.slug || '').toLowerCase();
@@ -877,11 +881,34 @@ export function searchProductsByText(text, lang = 'en', limit = 5) {
       else if (String(p.summary || '').toLowerCase().includes(w)) score += 1;
       if (sku.includes(w)) score += 4;
     }
+    // 标题前缀匹配：至少 3 个词共同前缀，且允许 OCR 最后一个词听错/少词（如 "Twin Handles" vs "Twin Buckle Straps"）
+    let prefixLine = '';
+    if (prefixLines.length) {
+      const tw = title.split(/\s+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ''));
+      const hitLine = prefixLines.find((lw) => {
+        let common = 0;
+        while (common < lw.length && common < tw.length && tw[common] === lw[common]) common++;
+        if (lw.length >= 5) return common >= 3 && common >= lw.length - 1;
+        return common === lw.length;
+      });
+      if (hitLine) prefixLine = hitLine.join(' ');
+    }
+    if (prefixLine) {
+      score += 30;
+      reason = reason || 'title_prefix';
+      prefixHits.set(p, prefixLine.length);
+    }
     const catRe = CATEGORY_HINTS.find(([s]) => s === p.category);
     if (catRe && catRe[1].test(hay)) score += 6;
     // 只有高置信文本信号（SKU/slug/标题精确）或足够多词命中才进候选，避免无意义泛匹配
     if (score < 12) continue;
     scored.push({ p, score, reason });
+  }
+  // 只有唯一一个产品符合该标题前缀时才提升为高置信（+120 后 ≥150，可被文字精确采纳）；多个同前缀款只做候选
+  if (prefixHits.size === 1) {
+    const [onlyP] = [...prefixHits.keys()];
+    const hit = scored.find((x) => x.p === onlyP);
+    if (hit && hit.score < 140) { hit.score += 120; hit.reason = hit.reason || 'title_prefix'; }
   }
   scored.sort((a, b) => b.score - a.score || String(b.p.t || '').length - String(a.p.t || '').length);
   const seen = new Set();

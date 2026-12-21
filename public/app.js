@@ -1944,22 +1944,39 @@ function renderMessages() {
     }
     const side = m.dir === 'in' ? 'in' : 'out';
     const mediaHtml = mediaHtmlOf(m);
-    // 客户图片识别标签：识别到官网款式时显示款式名+置信度，便于业务员快速了解客户看中的款
+    // 客户图片识别标签：提示文字（识别到的款式/型号/文字）下方附对应官网产品链接，业务员可直接点开给客户报价
     let imgRecHtml = '';
     if (m.dir === 'in' && m.type === 'image' && m.meta && m.meta.startsWith('{')) {
       const mj = parseJsonSafe(m.meta);
       const rec = mj && mj.image_recognition;
       if (rec && typeof rec === 'object') {
         const confMap = { high: '高', medium: '中', low: '低' };
-        if (rec.is_bag === false) imgRecHtml = `<div class="img-rec muted">已识别：非箱包图片</div>`;
+        const vt = `${rec.visible_text || ''} ${(Array.isArray(rec.product_titles) ? rec.product_titles.join(' ') : '')}`.replace(/\s+/g, ' ').trim();
+        // 对应产品链接：优先后端确认的 product_link/best；旧消息兜底用 OCR 里出现的型号匹配候选
+        let plink = rec.product_link && /^https?:\/\//i.test(rec.product_link.url || '') ? rec.product_link : null;
+        if (!plink && rec.best && /^https?:\/\//i.test(rec.best.url || '') && (rec.confidence === 'high' || rec.confidence === 'medium')) plink = { ...rec.best, confidence: rec.confidence };
+        if (!plink && vt && Array.isArray(rec.candidates)) {
+          const lowVt = vt.toLowerCase();
+          const hitC = rec.candidates.find((c) => c && /^https?:\/\//i.test(c.url || '') && c.sku && String(c.sku).length >= 4 && lowVt.includes(String(c.sku).toLowerCase()));
+          if (hitC) plink = { ...hitC, confidence: 'medium' };
+        }
+        const ocrLine = vt ? `<div class="img-rec-ocr" title="${esc(vt)}">识别文字：${esc(vt.slice(0, 120))}</div>` : '';
+        let hintLine = '';
+        if (rec.is_bag === false) hintLine = `<div class="img-rec muted">已识别：非箱包图片</div>`;
         else if (rec.best) {
           const conf = confMap[rec.confidence] || '低';
           const t = `${rec.best.title || ''}${rec.best.sku ? ` · ${rec.best.sku}` : ''}`.slice(0, 90);
-          imgRecHtml = `<div class="img-rec" title="${esc(rec.description_zh || '')}"><span class="img-rec-tag">款 ${esc(conf)}</span>${esc(t)}</div>`;
+          hintLine = `<div class="img-rec" title="${esc(rec.description_zh || '')}"><span class="img-rec-tag">款 ${esc(conf)}</span>${esc(t)}${ocrLine}</div>`;
         } else if (rec.description_zh) {
-          imgRecHtml = `<div class="img-rec muted" title="${esc(rec.description_zh)}">已识别：${esc(String(rec.description_zh).slice(0, 46))}</div>`;
+          hintLine = `<div class="img-rec muted" title="${esc(rec.description_zh)}">已识别：${esc(String(rec.description_zh).slice(0, 46))}${ocrLine}</div>`;
         } else if (rec.error) {
-          imgRecHtml = `<div class="img-rec muted">图片识别暂不可用</div>`;
+          hintLine = `<div class="img-rec muted">图片识别暂不可用</div>`;
+        } else if (ocrLine) {
+          hintLine = `<div class="img-rec muted">${ocrLine}</div>`;
+        }
+        if (hintLine) {
+          const linkHtml = plink ? `<div class="img-rec-link"><a href="${esc(plink.url)}" target="_blank" rel="noopener noreferrer">打开产品链接${plink.sku ? `（${esc(plink.sku)}）` : ''}</a>${plink.confidence === 'medium' ? '<span class="img-rec-link-tip">待确认</span>' : ''}</div>` : '';
+          imgRecHtml = `${hintLine}${linkHtml}`;
         }
       }
     }

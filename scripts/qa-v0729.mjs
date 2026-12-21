@@ -75,6 +75,9 @@ function canCheck() {
 }
 
 // 4) 行业库术语/技巧/复盘规则（元数据保留、两库分开）
+const basePbStats = JSON.parse(fs.readFileSync(playbookFile, 'utf8')).reviewStats || {};
+const baseIndRules = Number(basePbStats.industryRules || 0);
+const baseGenRules = Number(basePbStats.generalRules || 0);
 let ir = m.mutateKb({ library: 'industry', section: 'glossary', action: 'add', text: 'QA729 箱包术语测试' });
 m.mutateKb({ library: 'industry', section: 'dialogue_tips', action: 'add', text: 'QA729 箱包技巧测试' });
 let rr = m.mutateKb({ library: 'industry', section: 'review_rules', action: 'add', text: 'QA729 行业复盘规则' });
@@ -88,7 +91,7 @@ const genTouched = JSON.parse(fs.readFileSync(playbookFile, 'utf8')).core.length
 check('行业库增删改与复盘规则元数据保留/分库统计',
   ruleBefore && ruleBefore.scope === 'industry' && ruleBefore.industry === 'bags' && ruleBefore.reviewer === 'manual'
   && ruleAfter.rule === 'QA729 行业复盘规则修改' && ruleAfter.createdAt === ruleBefore.createdAt
-  && pbAfter.reviewStats.industryRules === 1 && pbAfter.reviewStats.generalRules === 0 && genTouched > 0
+  && pbAfter.reviewStats.industryRules === baseIndRules + 1 && pbAfter.reviewStats.generalRules === baseGenRules && genTouched > 0
   && ind.sections.find((s) => s.id === 'glossary').items.some((it) => it.text === 'QA729 箱包术语测试')
   && ind.sections.find((s) => s.id === 'dialogue_tips').items.some((it) => it.text === 'QA729 箱包技巧测试'));
 
@@ -145,7 +148,7 @@ const ctx = kb.buildSalesPlaybookContext('Please show me photo of this backpack'
 const st = kb.salesPlaybookStats();
 check('网页修改后知识库上下文与统计立即生效',
   ctx.includes('QA729 行业复盘规则修改') && ctx.includes('QA729 箱包术语测试') && ctx.includes('QA729 箱包技巧测试')
-  && st.industry.reviewRules === 1 && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(st.updatedAt));
+  && st.industry.reviewRules === baseIndRules + 1 && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(st.updatedAt));
 
 // 9) HTTP 接口鉴权、并发写入、设置保存
 const port = 4498;
@@ -180,7 +183,7 @@ try {
     unauth.status === 401 && lr.status === 200 && parallel.every((s) => s === 200)
     && after === before + 10 && badText.status === 400 && settingsRes.status === 200
     && sj.settings?.kb_notes === 'QA729 补充资料' && sj.settings?.extra_prompt === 'QA729 提示词'
-    && html.includes('id="tabKb"') && html.includes('?v=41'));
+    && html.includes('id="tabKb"') && html.includes('?v=42'));
 } finally {
   try { server.kill(); } catch {}
   await sleep(400);

@@ -50,6 +50,54 @@ function enqueue(jid, fn) {
   return next;
 }
 
+// 图片识别独立并发池：同一客户连发多张图并行识别（默认并发 4，可用 VISION_CONCURRENCY 调整），不占用文字消息串行队列；
+// AI 回复前按客户等待本批图片识别完成（有上限），超时则用已完成结果先回复，避免客户久等。
+const imagePending = new Map();
+const imageWaiters = new Map();
+const visionQueue = [];
+let visionActive = 0;
+const VISION_CONCURRENCY = Math.max(1, Math.min(6, Number(process.env.VISION_CONCURRENCY || 4)));
+function drainVisionQueue() {
+  while (visionActive < VISION_CONCURRENCY && visionQueue.length) {
+    const job = visionQueue.shift();
+    visionActive++;
+    Promise.resolve().then(job).catch(() => {}).finally(() => { visionActive--; drainVisionQueue(); });
+  }
+}
+function runVisionJob(fn) {
+  return new Promise((resolve) => {
+    visionQueue.push(() => Promise.resolve().then(fn).then(resolve, () => resolve()));
+    drainVisionQueue();
+  });
+}
+function incImagePending(jid) { imagePending.set(jid, (imagePending.get(jid) || 0) + 1); }
+function decImagePending(jid) {
+  const n = Math.max(0, (imagePending.get(jid) || 0) - 1);
+  if (n > 0) { imagePending.set(jid, n); return; }
+  imagePending.delete(jid);
+  const set = imageWaiters.get(jid);
+  if (set) { imageWaiters.delete(jid); for (const fn of set) { try { fn(); } catch {} } }
+}
+function waitForJidImages(jid, timeoutMs = 60000) {
+  if (!(imagePending.get(jid) > 0)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const s = imageWaiters.get(jid);
+      if (s) { s.delete(finish); if (!s.size) imageWaiters.delete(jid); }
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    if (timer.unref) timer.unref();
+    let set = imageWaiters.get(jid);
+    if (!set) { set = new Set(); imageWaiters.set(jid, set); }
+    set.add(finish);
+  });
+}
+
 // AI 回复防抖：客户连续发几条（像真人聊天那样）时合并成一轮再回，避免机器人式逐条秒回/重复回复
 const aiReplyTimers = new Map();
 function cancelScheduledAi(jid) {
@@ -64,6 +112,11 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
   const t = setTimeout(() => {
     aiReplyTimers.delete(jid);
     enqueue(jid, async () => {
+      // 客户本轮发了图片：等本批图片识别完成（最多 IMAGE_WAIT_MAX_MS）再生成回复，避免只看到 1 张就回复
+      if (imagePending.get(jid) > 0) {
+        const waitMs = Math.max(5000, Math.min(180000, Number(process.env.AI_IMAGE_WAIT_MAX_MS || 60000)));
+        await waitForJidImages(jid, waitMs);
+      }
       const c = db.getContact(jid);
       if (!c || c.status !== 'ai') return;
       const recent = db.getRecentMessages(jid, 1);
@@ -963,10 +1016,11 @@ async function handleOne(sock, m) {
       if (zh) { db.setTranslated(id, zh); ssePublish('translate', { jid, id, translated: zh }); }
     } catch (e) { console.warn('[tr] 译中失败:', e.message); }
   })();
-  // 客户发来图片：后台识别（OCR 标题/SKU/URL + 官网图片指纹 + 视觉复核），结果写入该消息 meta；
-  // 同一个 jid 队列保证 AI 回复会等图片识别完成后再生成（客户连发文字+图片也能带上识别结果）
+  // 客户发来图片：后台并发识别（OCR 标题/SKU/URL + 官网图片指纹 + 视觉复核），结果写入该消息 meta；
+  // 独立并发池不阻塞文字消息，AI 回复前等待本客户待识别图片完成（有超时上限），客户连发文字+多图也能全部带上
   if (type === 'image' && mediaName) {
-    enqueue(jid, async () => {
+    incImagePending(jid);
+    runVisionJob(async () => {
       try {
         const fp = path.join(config.mediaDir, mediaName);
         const rec = await recognizeInboundImage(fp, { lang: (db.getContact(jid) || {}).lang || 'en', mediaName });
@@ -976,9 +1030,11 @@ async function handleOne(sock, m) {
         metaObj.image_recognition = rec;
         db.updateMessage(id, { meta: JSON.stringify(metaObj) });
         ssePublish('refresh', { jid, kind: 'vision', id });
-        log(`[vision] 图片识别 ${id}: ok=${rec.ok} bag=${rec.is_bag} best=${rec.best?.sku || rec.best?.slug || '-'} conf=${rec.confidence} method=${rec.match_method}${rec.error ? ` err=${rec.error}` : ''}`);
+        log(`[vision] 图片识别 ${id}: ok=${rec.ok} bag=${rec.is_bag} cat=${rec.category || '-'} shot=${rec.is_screenshot} best=${rec.best?.sku || rec.best?.slug || '-'} conf=${rec.confidence} method=${rec.match_method}${rec.error ? ` err=${rec.error}` : ''}`);
       } catch (e) {
         console.warn('[vision] 图片识别异常:', String(e?.message || e).slice(0, 200));
+      } finally {
+        decImagePending(jid);
       }
     });
   }
@@ -1372,6 +1428,9 @@ export async function humanSend(jid, text, opts = {}) {
   if (t.length > 4000) throw new Error('内容过长（最多 4000 字）');
   const c = db.getContact(jid);
   if (!c) throw new Error('联系人不存在');
+  cancelScheduledAi(jid); // 人工已出手，撤掉尚未触发的 AI 回复定时器
+  // 立即落为人工接管：防止正在翻译/发送的几秒内，在途 AI 回复检查到旧状态后抢发
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
   const tr = await translateOutgoingText(jid, t, { direct: !!opts.direct });
   const out = tr.out;
   const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
@@ -1416,6 +1475,9 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   if (!c) throw new Error('联系人不存在');
   if (!buffer || !buffer.length) throw new Error('文件为空');
   if (buffer.length > 25 * 1024 * 1024) throw new Error('文件过大（最多 25MB）');
+  cancelScheduledAi(jid); // 人工已出手，撤掉尚未触发的 AI 回复定时器
+  // 立即落为人工接管：防止正在翻译/发送的几秒内，在途 AI 回复检查到旧状态后抢发
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
   const k = MEDIA_KINDS.includes(kind) ? kind : 'document';
   let mime = String(mimetype || '').split(';')[0].trim().toLowerCase();
   if (!mime || mime === 'application/octet-stream') mime = mimeFromFile(fileName);
@@ -1554,6 +1616,14 @@ export function resumeAi(jid) {
     }
     // 最后一条是我方发的：先看是否存在“客户约定/拒绝/人工接管”暂停标记；有则绝不安排自动跟进
     const cur = recent[recent.length - 1];
+    // 人工最后回复晚于客户最后来信：切回 AI 只恢复“接待客户新消息”，绝不自动跟进/抢话
+    const lastHumanOut = [...recent].reverse().find((m) => m && m.dir === 'out' && m.sender === 'human');
+    const lastCustIn = [...recent].reverse().find((m) => m && m.dir === 'in');
+    if (lastHumanOut && (!lastCustIn || Number(lastHumanOut.ts || 0) > Number(lastCustIn.ts || 0))) {
+      db.updateContact(jid, { ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
+      try { db.addEvent(jid, 'ai', '切回 AI：检测到人工最后回复后客户尚未发来新消息，AI 仅接待新消息，不自动跟进'); } catch {}
+      return { ok: true, skipped: 'human_takeover_recent' };
+    }
     const turnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(recent));
     if (c.ai_followup_hold || turnIntent.hold) {
       db.updateContact(jid, { ai_next_followup_at: 0, ...(turnIntent.hold ? { ai_followup_hold: 1, ai_followup_hold_ts: Date.now(), ai_followup_hold_reason: turnIntent.reason } : {}) });

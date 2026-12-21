@@ -29,7 +29,7 @@ try {
   const pipe = read('src/pipeline.js');
   const srv = read('src/server.js');
   const ok = bad.length === 0
-    && html.includes('/app.js?v=41') && html.includes('/style.css?v=41')
+    && html.includes('/app.js?v=42') && html.includes('/style.css?v=42')
     && html.includes('id="btnKbDownload"') && html.includes('id="btnKbDownloadLib"')
     && html.includes('id="chatBadge"') && html.includes('class="grade-pick"') && app.includes('setContactGrade') && app.includes('grade_manual') && app.includes('gradeOptionsHtml') && app.includes('id="infoGradeSelect"') && app.includes('id="pmGrade"') && srv.includes('grade_manual = grade ? 1 : 0') && read('src/screen.js').includes('manualGrade || aiGrade')
     && app.includes('function msgHasMeaningfulTranslation') && app.includes('function msgCanTranslate')
@@ -306,7 +306,7 @@ try {
   const man1 = await (await fetch(base + '/api/kb/manage', { headers: H })).json();
   assert(man1.kbBackup.lastSuccessAt && man1.kbBackup.lastCommit && man1.kbBackup.lastGithubCommit && !man1.kbBackup.lastError, 'status after http backup bad: ' + JSON.stringify(man1.kbBackup));
   const html = await (await fetch(base + '/')).text();
-  assert(html.includes('id="btnKbDownload"') && html.includes('?v=41'), 'html version/download button');
+  assert(html.includes('id="btnKbDownload"') && html.includes('?v=42'), 'html version/download button');
 
   // 客户等级手动修改 API：A/B/C 人工锁定、未评恢复自动、非法值拦截
   const Database = (await import('better-sqlite3')).default;

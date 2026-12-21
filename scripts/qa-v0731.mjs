@@ -33,7 +33,7 @@ try {
   const ok = bad.length === 0
     && versionOk && lock.version === pkg.version && lock.packages?.['']?.version === pkg.version
     && pkg.scripts?.['push:dual'] === 'node scripts/push-dual.mjs'
-    && html.includes('/app.js?v=41') && html.includes('/style.css?v=41')
+    && html.includes('/app.js?v=42') && html.includes('/style.css?v=42')
     && html.includes('自动备份到 GitHub 的 kb-backup 分支') && !html.includes('自动备份到 Gitee')
     && app.includes("state.kb.data?.kbBackup") && app.includes('kbBackupQueued') && app.includes('lastGithubCommit') && app.includes('GitHub 已同步')
     && !app.includes('自动同步 Gitee') && !app.includes('Gitee 备份')

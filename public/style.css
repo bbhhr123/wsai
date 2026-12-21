@@ -1218,6 +1218,11 @@ body { overflow: hidden; }
 .img-rec { margin-top: 5px; padding: 4px 8px; border-radius: 8px; background: rgba(0, 128, 105, .10); color: #075e54; font-size: 12px; line-height: 1.35; word-break: break-word; }
 .img-rec.muted { background: rgba(120, 130, 140, .10); color: #667; }
 .img-rec-tag { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 5px; background: #128c7e; color: #fff; font-size: 11px; font-weight: 600; }
+.img-rec-ocr { margin-top: 3px; color: #3d5a55; font-size: 11px; line-height: 1.35; word-break: break-word; }
+.img-rec-link { margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(18, 140, 126, .28); font-size: 12px; line-height: 1.35; }
+.img-rec-link a { color: #0b6e63; font-weight: 600; text-decoration: underline; word-break: break-all; }
+.img-rec-link a:hover { color: #064e46; }
+.img-rec-link-tip { margin-left: 6px; color: #8a6d1a; font-size: 11px; }
 
 /* v0.7.22 人工发送：中文默认翻译，直接发送按钮 + 上传说明直发勾选 */
 .cmp-btn.send-direct { width: auto; padding: 0 10px; font-size: 12.5px; color: #b8c7d1; border: 1px solid rgba(255, 255, 255, .16); border-radius: 9px; white-space: nowrap; }
@@ -1285,6 +1290,10 @@ input, textarea, select { box-sizing: border-box; }
 .img-rec { background: rgba(18, 140, 126, .22); color: #a7f3d0; border: 1px solid rgba(45, 212, 191, .22); }
 .img-rec.muted { background: rgba(148, 163, 184, .14); color: #cbd5e1; border-color: rgba(148, 163, 184, .18); }
 .img-rec-tag { background: #0f766e; color: #ecfeff; }
+.img-rec-ocr { color: #cbd5e1; }
+.img-rec-link { border-top-color: rgba(45, 212, 191, .25); }
+.img-rec-link a { color: #7dd3fc; }
+.img-rec-link-tip { color: #fcd34d; }
 
 /* PC 单证表：固定列宽 + 操作按钮可换行，任何桌面宽度都不再被右边界裁掉 */
 @media (min-width: 901px) {
