@@ -3,9 +3,9 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 17:06",
-  "reason": "rulecards-v0734\r",
-  "reasonLabel": "rulecards-v0734\r",
+  "generatedAt": "2026-12-21 17:18",
+  "reason": "v0.7.35",
+  "reasonLabel": "v0.7.35",
   "libraries": [
     {
       "id": "general",
