@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:43",
+  "libraryVersion": "2026-12-21-v10",
+  "libraryUpdatedAt": "2026-12-21 15:20",
   "category": {
     "id": "pain_points.by_type.shipping",
     "label": "痛点分析 / 按买家类型 / shipping",
@@ -13,7 +13,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-21T03:43:39.549Z",
+  "exportedAt": "2026-12-21T07:24:52.975Z",
   "items": [
     "物流/交期顾虑是确定性：只确认目的地、收货地址、邮编、数量与贸易条款意向；不估算运费、不承诺天数；需要确认时说明由业务员核算。"
   ]

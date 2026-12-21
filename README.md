@@ -1,7 +1,7 @@
 # wsai 知识库自动备份（GitHub 专用分支）
 
-- 最近备份时间（北京时间）：2026-12-21 11:43
-- 本次触发原因：天贸复盘回灌
+- 最近备份时间（北京时间）：2026-12-21 15:24
+- 本次触发原因：skill-methodology-v10
 - 备份位置：GitHub 仓库 `bbhhr123/wsai` 的 `kb-backup` 分支（与代码分支分开，互不干扰）
 - 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，服务器自动重新生成本目录并直接推送到 GitHub；每次提交都保留历史版本。
 - 项目代码仓库每次发布同步双备份到 Gitee 与 GitHub（同一版本号、同一标签、同一更新说明）；知识库只备份到 GitHub。
@@ -18,9 +18,9 @@
 
 ### 通用销售谈判库
 
-- 版本：2026-12-21-v9
-- 更新时间（北京时间）：2026-12-21 11:43
-- 条目总数：542 条（111 个分类）
+- 版本：2026-12-21-v10
+- 更新时间（北京时间）：2026-12-21 15:20
+- 条目总数：598 条（116 个分类）
 - 整库文件：[general/sales_playbook.json](general/sales_playbook.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -136,6 +136,11 @@
 | 售后复购增长 v8 | `after_sales_growth_v8` | 8 | [general/categories/after_sales_growth_v8.json](general/categories/after_sales_growth_v8.json) |
 | AI 语气红线 v8 | `ai_tone_guard_v8` | 10 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
 | 复盘规则（通用销售 / 谈判） | `review_rules` | 28 | [general/categories/review_rules.json](general/categories/review_rules.json) |
+| 销售方法论技能包 v9（精炼） / 需求与商机判断 | `skill_methodology_v9.discovery` | 12 | [general/categories/skill_methodology_v9_discovery.json](general/categories/skill_methodology_v9_discovery.json) |
+| 销售方法论技能包 v9（精炼） / 重点商机赢单策略 | `skill_methodology_v9.deal_strategy` | 11 | [general/categories/skill_methodology_v9_deal_strategy.json](general/categories/skill_methodology_v9_deal_strategy.json) |
+| 销售方法论技能包 v9（精炼） / 消费者心理与营销策略 | `skill_methodology_v9.buyer_psychology` | 13 | [general/categories/skill_methodology_v9_buyer_psychology.json](general/categories/skill_methodology_v9_buyer_psychology.json) |
+| 销售方法论技能包 v9（精炼） / 目标客户筛选与触达 | `skill_methodology_v9.target_accounts` | 8 | [general/categories/skill_methodology_v9_target_accounts.json](general/categories/skill_methodology_v9_target_accounts.json) |
+| 销售方法论技能包 v9（精炼） / 合规客户沟通话术 | `skill_methodology_v9.compliant_scripts` | 12 | [general/categories/skill_methodology_v9_compliant_scripts.json](general/categories/skill_methodology_v9_compliant_scripts.json) |
 
 ### 行业技能库（箱包）
 

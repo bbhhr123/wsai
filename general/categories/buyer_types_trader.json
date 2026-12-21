@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v9",
-  "libraryUpdatedAt": "2026-12-21 11:43",
+  "libraryVersion": "2026-12-21-v10",
+  "libraryUpdatedAt": "2026-12-21 15:20",
   "category": {
     "id": "buyer_types.trader",
     "label": "买家类型 / 贸易公司",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-21T03:43:39.548Z",
+  "exportedAt": "2026-12-21T07:24:52.974Z",
   "items": [
     "贸易公司/中间商：通常熟悉产品，沟通要干脆；先确认品类、规格、数量和目的港/收货地。",
     "尊重其客户关系，不追问终端客户隐私；可主动提供规格资料和配合样品安排。"
