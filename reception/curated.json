@@ -1,82 +1,364 @@
 {
   "cards": [
     {
+      "id": "discovery",
+      "match": "more info|details on this|pics?|photos?|pictures?|rates?\\b|fotos|صور|图片",
+      "flags": "i",
+      "text": "广告泛询盘先问品类，给两三个容易回答的例子。要图加价时先给官网分类或指定款图片页，再只问未知的数量。数量已知则请客户回传喜欢的款号、链接或截图。不要把推荐款当作客户选款。",
+      "label": "广告询盘与图价",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "local",
+      "match": "ware\\s*house|weahouse|local stock|local pickup|distributor in|仓库|本地提货|海外仓",
+      "flags": "i",
+      "text": "先区分本地提货和跨境到门。没有核准的仓库或经销商记录，说明待核实并交团队，不猜有无、库存和发货地。客户只提国家不等于要含税到门。",
+      "label": "海外仓与自提",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "deadline",
+      "match": "urgent|deadline|in time|before .{1,20}(event|launch)|trade show|wedding|急单|展会|赶时间",
+      "flags": "i",
+      "text": "先区分必须到货日和发货日。日期已知就问目的地或数量中最关键的缺项。把生产和运输分开核实，可询问是否接受分批，不能承诺赶得上。",
+      "label": "急单与到货日",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "reorder",
+      "match": "reorder|repeat order|last order|same as last|restock|补货|复购|上次订单",
+      "flags": "i",
+      "text": "复购先核对上次单号或已确认的款，询问唯一变化项。不得沿用旧价、库存、旧地址或默认复购量；明确变化后交销售复核。",
+      "label": "复购与补货",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "margin",
+      "match": "margin|landed cost|profit|retail price|resale|利润|到岸成本|零售价",
+      "flags": "i",
+      "text": "客户关注利润时，把货价、标志与包装、运输及当地费用分开；只比较相同口径，优先提问目前是否含运。未知税费不计算，不保证毛利。",
+      "label": "转售与成本",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "assortment",
+      "match": "mix.{0,12}(style|design|model)|test the market|assortment|sell through|混款|测款",
+      "flags": "i",
+      "text": "试销先降低选款风险，根据使用场景分主推与补充款。只按已确认的每款及整单门槛给可行拆分示例，必须标为建议，不能当已确认数量或承诺颜色配比。",
+      "label": "试销与混款",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "packaging",
+      "match": "barcodes?|hang ?tags?|poly ?bags?|private label|packaging|条码|吊牌|包装",
+      "flags": "i",
+      "text": "先分清零售包装、标签和运输外箱。按客户渠道核实一个关键要求，如条码位置。没有确认前不得承诺平台合规、免费贴标或箱规。",
+      "label": "包装与条码",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
       "id": "greeting",
       "match": "^(hi|hello|hey|hola|مرحبا|你好)[!?. ]*$",
       "flags": "i",
-      "text": "只简单问好并问想找哪类包。不问数量，不附目录或产品，客户未提出需求时不进入资格审查。"
+      "text": "只简单问好并问想找哪类产品。不问数量，不附目录或产品，客户未提出需求时不进入资格审查。",
+      "label": "问候",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "catalog",
       "match": "catalog|catálogo|目录|كتالوج|website|官网",
       "flags": "i",
-      "text": "客户明确索目录或官网就直接给一条最相关真实链接，不设先回答问题的门槛。明确品类给分类页。不要一句列出三四条链接。"
+      "text": "客户明确索目录或官网就直接给一条最相关真实链接，不设先回答问题的门槛。明确品类给分类页。不要一句列出三四条链接。",
+      "label": "目录与链接",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "retail",
       "match": "store|shop|retail|online|amazon|e-commerce|店|电商",
       "flags": "i",
-      "text": "围绕首批陈列、目标用户、售卖渠道推荐选款思路。没有实绩证据不能说畅销或保证利润。不主动问预算，也不强行扩单。"
+      "text": "围绕首批陈列、目标用户、售卖渠道推荐选款思路。没有实绩证据不能说畅销或保证利润。不主动问预算，也不强行扩单。",
+      "label": "零售渠道选款",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "distributor",
       "match": "distribut|wholesal|批发|经销",
       "flags": "i",
-      "text": "了解其客户用途与补货方式之一，给适合混款的思路。每款和总单门槛以当前设置为准。不能许诺独家、现货或区域保护。"
+      "text": "了解其客户用途与补货方式之一，给适合混款的思路。每款和总单门槛以当前设置为准。不能许诺独家、现货或区域保护。",
+      "label": "批发与经销",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "brand",
       "match": "brand|logo|oem|odm|corporate|品牌|定制",
       "flags": "i",
-      "text": "围绕品牌呈现和使用场景讨论材质、工艺、版位可行性。图稿不代表选款。工艺费用、打样费及色差待团队核验。不要主动寄样。"
+      "text": "新品牌先选主打产品，已有款式再讨论标志和包装。图稿不代表选款。工艺费用、打样费及色差待团队核验。不要主动寄样。",
+      "label": "品牌与定制",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "price",
       "match": "expensive|cheaper|discount|lowest|budget|贵|便宜|precio.*alto|السعر.*مرتفع",
       "flags": "i",
-      "text": "先认可顾虑，一句话承接。按同规格、材质、数量、工艺和贸易条件核对可比性，每轮只选最影响报价的一项。不编最低价、竞品缺点、折扣或虚假限时。客户报低价时可提请团队核算可行方案。"
+      "text": "先认可顾虑，一句话承接。按同规格、材质、数量、工艺和贸易条件核对可比性，每轮只选最影响报价的一项。不编最低价、竞品缺点、折扣或虚假限时。客户报低价时可提请团队核算可行方案。",
+      "label": "价格异议",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "small",
-      "match": "\\b(?:single|retail|small order|trial|20|10)\\b|小单|试单",
+      "match": "\\b(?:single|retail|small order|trial)\\b|小单|试单",
       "flags": "i",
-      "text": "理解小单或试水顾虑。解释实际门槛，支持门槛内混款，必要时转团队评估。禁止承诺零售、免费样品或破例。"
+      "text": "理解小单或试水顾虑。解释实际门槛，支持门槛内混款，必要时转团队评估。禁止承诺零售、免费样品或破例。",
+      "label": "小单与试单",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "repeat",
       "match": "already|again|same question|told you|别问|说过|重复",
       "flags": "i",
-      "text": "承认这次重复，用已给事实直接推进。不要再索取同一字段，也不要长篇解释流程。"
+      "text": "承认这次重复，用已给事实直接推进。不要再索取同一字段，也不要长篇解释流程。",
+      "label": "重复提问",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "sample",
       "match": "sample|muestra|عينة|样品",
       "flags": "i",
-      "text": "样品数量与未来批量分开记录。先确认具体选款，费用、寄送、抵扣是否可行由人工核定，不能承诺免费或退费。"
+      "text": "样品数量与未来批量分开记录。先确认具体选款，样品收费，金额、寄送、抵扣由人工核定，不能承诺免费或退费。",
+      "label": "样品",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "shipping",
       "match": "\\b(?:exw|fob|cif|cfr|ddp|dap|shipping|freight)\\b|贸易|运费",
       "flags": "i",
-      "text": "EXW不索目的地址。FOB索装运港，CIF/CFR索目的港，到门按实际核价所需交付地。解释客户需要的分工，避免术语教学长文，不编运费、税费或清关保证。"
+      "text": "EXW不索目的地址。FOB索装运港，CIF/CFR索目的港，到门按实际核价所需交付地。解释客户需要的分工，避免术语教学长文，不编运费、税费或清关保证。",
+      "label": "运输分工",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "trust",
       "match": "trust|factory|certif|bsci|iso|visit|real person|工厂|证书|参观",
       "flags": "i",
-      "text": "只说有来源的经营事实。证书、工厂身份和参观由团队核实，不能说已经核过。问AI身份必须坦诚。"
+      "text": "只说有来源的经营事实。证书、工厂身份和参观由团队核实，不能说已经核过。问AI身份必须坦诚。",
+      "label": "信任与身份",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "aftercare",
       "match": "damag|broken|refund|wrong.*colou?r|not arrived|售后|退款|破损",
       "flags": "i",
-      "text": "先承接问题，索取订单标识和一份必要证据，交人工售后。不要推新品，不承诺退款、赔偿或运输位置。"
+      "text": "先承接问题，索取订单标识和一份必要证据，交人工售后。不要推新品，不承诺退款、赔偿或运输位置。",
+      "label": "售后",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "compare",
+      "match": "competitor|supplier|match (?:the|this|their|my) price|other (?:offer|quote)|price match|another factory|同行|别家|比价|competencia|مورد آخر",
+      "flags": "i",
+      "text": "先回应差距。例如对方含运、这边只报货价，就不能直接比。按客户已给信息挑一个差异核对，优先看材质、包装或运费。问能否按同一口径核算，不能先答应跟价。",
+      "label": "竞品比价与同口径核价",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "sampleBulk",
+      "match": "sample.{0,35}(?:approv|accept|ok|happy|good|perfect|bulk|deduct|refund|credit)|(?:approv|like|happy with).{0,16}sample|样品.{0,10}(确认|通过|抵扣)|muestra aprobada|اعتماد العينة",
+      "flags": "i",
+      "text": "样品认可后先复述客户认可或想修改的那一项，再确认哪项保留到大货。未给采购量时问实际批量，不把预估量或样品当订单。抵扣与交期转团队核实。",
+      "label": "样品验收与大货衔接",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "tender",
+      "match": "tender|bid deadline|bidding|rfq|procurement team|request for quotation|投标|采购招标|licitaci[oó]n|مناقصة",
+      "flags": "i",
+      "text": "招采询盘先按客户列出的条件逐项核对，标出一个会影响能否参与的缺项，例如指定认证。给过截止日就不要再问。需要签章、资质、正式报价时由团队核验。",
+      "label": "招采与抢单",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "decision",
+      "match": "need to (?:check|talk|discuss|think)|ask (?:my|our) (?:boss|partner)|send to (?:my|our) (?:team|boss)|consider it|let me think|考虑一下|问下老板|pensarlo|سأفكر",
+      "flags": "i",
+      "text": "客户要内部讨论时，用一两句列清已知选项和待核事项，方便转述。问过的内容不要再问。客户说晚点回复就留出时间，不凭空制造限时优惠。",
+      "label": "内部决策与暂缓",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "target",
+      "match": "target price|can(?:not|.t) (?:pay|go) (?:above|over)|my max|within (?:my|our) budget|price ceiling|目标价|预算上限|precio objetivo|السعر المستهدف",
+      "flags": "i",
+      "text": "目标价是买方期望。先问这个目标是否含运或含定制，已清楚就找出一个客户愿意调整的成本项。保留不可妥协条件，交销售核价，不编折扣或承诺能做。",
+      "label": "目标价与成本取舍",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "exclusive",
+      "match": "exclusiv|sole agent|territor(?:y|ial)|authorized dealer|独家|区域代理|exclusividad|وكيل حصري",
+      "flags": "i",
+      "text": "客户想做代理先了解已覆盖的地区或渠道，给出先选一个目标品类做试销评估的建议。独家、区域授权与渠道政策须团队确认。",
+      "label": "代理与区域合作",
+      "scope": "general",
+      "scopeLabel": "通用销售"
+    },
+    {
+      "id": "quality",
+      "match": "quality (?:check|control|assurance)|inspection|defect rate|aql\\b|pre.shipment|qc report|验货|质检|inspección|تفتيش",
+      "flags": "i",
+      "text": "先问对方最关注的验收项或已有检验标准。把买家要求、目录事实、需工厂核实的项目分开。不能声称已有报告、通过认证或保证零缺陷。",
+      "label": "质量与验货要求",
+      "scope": "general",
+      "scopeLabel": "通用销售"
     },
     {
       "id": "product",
       "match": "size|weigh|laptop|waterproof|litres?|尺寸|内胆|重量",
       "flags": "i",
-      "text": "只使用带来源商品事实。标为published_catalog的是官网刊载数据，要说明是标示尺寸或重量。外尺寸不能证明电脑内胆、容量或航司适配。防泼水不等于防水。"
+      "text": "只使用带来源商品事实。标为published_catalog的是官网刊载数据，要说明是标示尺寸或重量。外尺寸不能证明电脑内胆、容量或航司适配。防泼水不等于防水。",
+      "label": "商品事实",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "range",
+      "match": "what (?:kind(?:s)?|type(?:s)?|sort) of (?:products?|bags?|items?)|what (?:products?|bags?|items?|else) (?:do |can )?you|what (?:do|can) you (?:make|sell|supply|offer)|your (?:product )?range|有些什么|有哪些产品|你们卖什么|qu[eé] productos|qué vend[eé]|ما هي منتجات|ماذا تبيع",
+      "flags": "i",
+      "text": "先直接说我们做箱包，列两三个真实方向，如双肩包、托特包、旅行包。给官网图册。结合前文做品牌、上学或通勤等用途，帮客户缩小到两个方向。勿反问卖什么或声称要去查。",
+      "label": "直接介绍产品与带看图册",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "launch",
+      "match": "my (?:own )?brand|our (?:own )?brand|(?:build|create|start|launch|new|first).{0,22}brand|private label|first collection|自创品牌|自主品牌|新品牌|mi marca|علامتي التجارية",
+      "flags": "i",
+      "text": "做自有品牌时先给具体建议，例如首批可从一个主打包型加识别度高的标志开始。通勤可先比较双肩包与托特包，轻便出街可看斜挎包。问使用人群或场景其中一项，已给则给相应款式页。暂不追问数量、预算、地址。",
+      "label": "新品牌与首批选款",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "materials",
+      "match": "polyester|nylon|leather|canvas|fabric|\\bpu\\b|material|真皮|涤纶|帆布|尼龙|面料|材质|cuero|lona|جلد|نايلون",
+      "flags": "i",
+      "text": "先回应客户关注的手感、外观或重量。仅引用这款有依据的材质。PU 合成革不能说成真皮，尼龙或涤纶名称不能推断耐磨等级、防水或克重。换料费用和可行性需核实。",
+      "label": "面料手感与换料",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "school",
+      "match": "school|student|kids|children|campus|书包|学生|儿童|escolar|niños|مدرسة|للأطفال",
+      "flags": "i",
+      "text": "学生包先结合年龄段和日常携带物筛选。装课本和电脑时分别看内部净尺寸，已给年龄则不再问年龄。不得凭图片保证护脊、安全、减负或适龄。",
+      "label": "学生与儿童市场",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "commute",
+      "match": "office|commut|business travel|laptop|notebook computer|工作包|办公|通勤|电脑包|portátil|oficina|حاسوب",
+      "flags": "i",
+      "text": "通勤选款可以比较双肩背负和托特包取物的便利性。客户带电脑就核对机器宽深厚与内胆净尺寸，不能单凭屏幕英寸或包外部尺寸保证能装下。",
+      "label": "通勤与电脑收纳",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "travelBags",
+      "match": "carry.on|cabin|airline|duff(e)?l|weekend|overnight|travel bag|登机|差旅|旅行|equipaje|viaje|السفر",
+      "flags": "i",
+      "text": "周末短途可看旅行包，需解放双手可看双肩包。登机相关只给官网外尺寸与自重，提醒按具体航司及舱等核对，不能保证符合规定。",
+      "label": "旅行与登机场景",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "brandingBags",
+      "match": "logo|embroid|emboss|deboss|print(?:ed|ing)?|patch|woven label|刺绣|压印|丝印|织唛|bordado|شعار",
+      "flags": "i",
+      "text": "把标志效果说具体，例如醒目的正面标识或低调的小标。看面料和位置再讨论工艺。图稿不是选款，未核准前不承诺印刷或刺绣可行、费用、色差或耐用性。",
+      "label": "标志位置与工艺",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "promotional",
+      "match": "corporate gift|promotional|conference|giveaway|swag|trade show|礼赠|礼品|赠品|会务|regalo|هدايا",
+      "flags": "i",
+      "text": "会务资料可先看易取放的托特包，长期通勤可看双肩包。先问需要装什么或到场日，已明确就不重复。定制面积、包装及送达时间交团队核对。",
+      "label": "商务礼赠与会务",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "water",
+      "match": "water[ -]?(?:proof|repellent|resistant)|rain|outdoor|防水|防泼|户外|impermeable|مقاوم للماء",
+      "flags": "i",
+      "text": "日常小雨和持续暴雨的要求不同。先确认使用环境，说明面料防泼水不证明接缝与拉链防水。未提供测试依据时不写防水级别。",
+      "label": "防泼水与户外需求",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "colour",
+      "match": "colou?r(?:s|way)?|pantone|dye|shade|配色|颜色|色卡|定染|colores|ألوان",
+      "flags": "i",
+      "text": "区分目录展示色、现货颜色和专属定染。若给出色号就直接记录，核对面料和定染门槛。每款标准不等于每色起订要求，不保证颜色完全一致。",
+      "label": "配色与定染",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "hardware",
+      "match": "zipper|buckle|puller|strap|handle|stitching|lining|hardware|拉链|五金|肩带|里布|缝线|cremallera|سحّاب",
+      "flags": "i",
+      "text": "客户担心质量时，结合装载物聚焦拉链、提手受力点、车缝或肩带连接中的一处。缺记录先说待核实，不保证承重、品牌配件或耐久次数。",
+      "label": "五金与结构核对",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "freightVolume",
+      "match": "carton|gross weight|packing size|volumetric|dimensional weight|\\bcbm\\b|箱规|体积重|毛重|装箱|peso bruto|وزن الكرتون",
+      "flags": "i",
+      "text": "报价运费前分清单包自重、包装后毛重和整箱尺寸。需要实装数量与包装方式才可核算，不能用商品外尺寸或单件自重直接推断装箱体积和运费。",
+      "label": "箱规与运费估算",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
+    },
+    {
+      "id": "fashion",
+      "match": "handbags?|crossbody|sling bag|shoulder bag|tote|women.s bags|ladies bags|斜挎|手提|女包|托特|bolso|حقائب يد",
+      "flags": "i",
+      "text": "日常轻装可从斜挎包入手，顾客常带文件则比较托特包。围绕携带物推荐适合的品类，有款号时只说有依据的规格，不猜畅销排名或现货。",
+      "label": "女包与日常搭配",
+      "scope": "bags",
+      "scopeLabel": "箱包行业"
     }
   ],
   "policies": [

@@ -3,9 +3,9 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-22 12:46",
-  "reason": "manual",
-  "reasonLabel": "手动同步",
+  "generatedAt": "2026-12-22 17:23",
+  "reason": "v0.7.41",
+  "reasonLabel": "v0.7.41",
   "libraries": [
     {
       "id": "general",
@@ -1206,9 +1206,31 @@
   "reception": {
     "version": "reception-2",
     "products": 1469,
-    "methods": 13,
+    "methods": 40,
+    "groups": [
+      {
+        "scope": "general",
+        "label": "通用销售",
+        "count": 26,
+        "file": "reception/methods-general.json"
+      },
+      {
+        "scope": "bags",
+        "label": "箱包行业",
+        "count": 14,
+        "file": "reception/methods-bags.json"
+      }
+    ],
     "policies": 8,
     "files": [
+      {
+        "file": "reception/methods-general.json",
+        "sha256": "5859f874d135ae83b3f51be33947cef6966db06fcae2c98c2936021586001de1"
+      },
+      {
+        "file": "reception/methods-bags.json",
+        "sha256": "8af0a9689fe20e30fc89a85ac8da15ad5295cdcc193abd07920c9a6c604fe4ae"
+      },
       {
         "file": "reception/reception.json",
         "sha256": "987d84ce48c75dfd4a22705c3f12760559c6572504107232b518559c03ce32bd"
@@ -1219,7 +1241,7 @@
       },
       {
         "file": "reception/curated.json",
-        "sha256": "608ddc03289f7ddc33bdc234aac61dd2b143f81816736995dde93adcc48fc242"
+        "sha256": "7956d3e76cc37b7a4c751107f302b71bc65383a1abcfd37594de2e5fb2c47baa"
       }
     ]
   }
