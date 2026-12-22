@@ -1,3 +1,10 @@
+# v0.8.2 · 2026-12-22
+
+- 【10 轮审计·权限范围补齐】/api/contacts/:jid/* 写操作（media-sync / about / add / refresh / profile / event / alert-seen / status / followup / grade / refresh-name / suggest）全部加 guardContact 范围校验；/api/messages/:id/*（translate / react / star / pin / delete / forward）加 guardMessage/目标联系人的范围校验，防止业务员通过猜 ID 操作其他工作空间或其他业务员的客户与消息。
+- 【10 轮审计·单证范围】/api/docs 列表按可见客户过滤；/api/docs/:id 查看/文字版/打印/状态/删除及新建时带客户 jid 的单证做同样的范围校验。
+- 【10 轮审计·状态接口】/api/wa/status 允许所有登录角色查看（按工作空间范围校验，默认取所属工作空间第一个账号），修复业务员/客服/只读账号每 20 秒轮询被 403 的问题。
+- 验证：qa-v080 8/8、qa-v0745 11/11、qa-v0744 8/8、静态体检 0 issues、
+pm run test:offline 20 套件全部通过。
 # v0.8.1 · 2026-12-22
 
 - 【交期/加急识别补齐】盲测 R3-9（“The bags have to be in our shop before opening day. Can you rush it?”）暴露出“加急/开业前/必须到店”这类口语交期问法没有命中交期守卫，被当成普通开拓需求去反问款式。现扩展 `detectDeliveryDateQuestion`：can you rush / rush order / urgent / asap / before opening|launch|event|deadline / have to be in our shop before / target|arrival date / 加急/赶货/开业前/到货日期 全部走交期核实分支（共情+问清目标到货日期+待人工确认排期，不空口承诺加急，状态保持 AI 接待并记录待核实任务）。

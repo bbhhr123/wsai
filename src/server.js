@@ -89,6 +89,25 @@ function userCanSeeContact(u, contact) {
   return true;
 }
 function contactInScope(c, contact) { return userCanSeeContact(curUser(c), contact); }
+/** 联系人存在且在可见范围内才放行；否则返回 404 响应 */
+function guardContact(c, jid) {
+  const ct = db.getContact(jid);
+  if (!ct || !contactInScope(c, ct)) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
+  return null;
+}
+/** 消息存在且所属联系人可见才放行；否则返回 404 响应 */
+function guardMessage(c, id) {
+  const m = db.getMessage(id);
+  if (!m || !contactInScope(c, db.getContact(m.jid))) return c.json({ error: '消息不存在或不在你的客户范围内' }, 404);
+  return null;
+}
+/** 单证（报价单/PI）范围：带客户 jid 时按客户可见范围；无客户的由当前登录成员共享 */
+function docInScope(c, doc) {
+  if (!doc) return false;
+  const jid = String(doc.customer_jid || '').trim();
+  if (!jid) return true;
+  return contactInScope(c, db.getContact(jid));
+}
 /** 让某用户的旧登录会话全部失效（停用/改密/删除时调用） */
 function purgeUserSessions(userId) {
   for (const [t, s] of tokens) { if (s && Number(s.userId) === Number(userId)) tokens.delete(t); }
@@ -196,6 +215,7 @@ app.post('/api/logout', (c) => {
 // 鉴权 + 权限中间件（/api/* 除 /api/login 外）
 const PATH_PERMS = [
   [/^\/api\/wa\/check-number$/, 'chat', 'chat'],
+  [/^\/api\/wa\/status$/, 'chat.view', 'chat'], // 所有登录角色可看自己工作空间账号的连接状态（内部仍做范围校验）
   [/^\/api\/kb(\/|$)/, 'kb.read', 'kb.edit'],
   [/^\/api\/settings$/, 'settings.write', 'settings.write'],
   [/^\/api\/llm(\/|$)/, 'settings.write', 'settings.write'],
@@ -369,9 +389,11 @@ function waAccInScope(c, accId) {
   return !!acc && (acc.workspace_id || 'default') === (u.workspace_id || 'default');
 }
 app.get('/api/wa/status', async (c) => {
-  const accId = c.req.query('accountId') || 'main';
+  const u = curUser(c);
+  const list = waAccountsForUser(u);
+  const accId = c.req.query('accountId') || (list[0] && list[0].id) || 'main';
   if (!waAccInScope(c, accId)) return c.json({ error: '没有权限查看该账号' }, 403);
-  return c.json({ wa: await waStatusPayload(accId), accounts: waAccountsForUser(curUser(c)) });
+  return c.json({ wa: await waStatusPayload(accId), accounts: list });
 });
 
 app.post('/api/wa/pair', async (c) => {
@@ -709,7 +731,7 @@ app.get('/api/contacts/:jid', (c) => {
 // 按需向手机拉取该会话最近历史，用于回填历史图片/文件的缺失媒体（每会话 5 分钟最多一次，结果通过历史同步事件异步写回）
 app.post('/api/contacts/:jid/media-sync', async (c) => {
   const jid = c.req.param('jid');
-  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const r = await requestChatHistoryForMedia(jid);
   return c.json(r, r.ok ? 200 : 400);
 });
@@ -717,6 +739,7 @@ app.post('/api/contacts/:jid/media-sync', async (c) => {
 // 单条消息「立即翻译」（历史/任意气泡按钮触发，译文落库后不再重复调模型）
 app.post('/api/messages/:id/translate', async (c) => {
   const id = c.req.param('id');
+  const g1 = guardMessage(c, id); if (g1) return g1;
   try {
     const r = await translateMessageById(id);
     return c.json({ ok: true, ...r });
@@ -728,7 +751,7 @@ app.post('/api/messages/:id/translate', async (c) => {
 // 头像资料卡：读取客户 WhatsApp 个性签名（About）
 app.get('/api/contacts/:jid/about', async (c) => {
   const jid = c.req.param('jid');
-  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const about = await fetchWaAbout(jid);
   return c.json({ about });
 });
@@ -736,6 +759,7 @@ app.get('/api/contacts/:jid/about', async (c) => {
 // 「添加联系人」：添加到 WhatsApp 联系人（与 WhatsApp 网页版行为一致，立即生效；可选同步到手机系统通讯录），同时保存本地客户库（昵称/备注/标签）
 app.post('/api/contacts/:jid/add', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const old = db.getContact(jid);
   if (!old) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
@@ -790,6 +814,7 @@ app.post('/api/contacts/:jid/add', async (c) => {
 /** 刷新客户资料：请手机刷新联系人资料（60 秒节流）+ 查 WhatsApp 用户名 + 按需补全昵称（用户主动触发，低频安全） */
 app.post('/api/contacts/:jid/refresh', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const c0 = db.getContact(jid);
   if (!c0) return c.json({ error: '联系人不存在' }, 404);
   const pdo = await requestWaContactRefresh();
@@ -802,6 +827,7 @@ app.post('/api/contacts/:jid/refresh', async (c) => {
 // 客户资料管理：昵称/名字/姓氏 / 备注 / 标签 / 跟进计划 / 销售阶段 / 意向金额 / 自动翻译开关（只改人工字段，不碰 AI 槽位）
 app.post('/api/contacts/:jid/profile', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const old = db.getContact(jid);
   if (!old) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
@@ -882,7 +908,7 @@ app.post('/api/contacts/:jid/profile', async (c) => {
 // 追加一条跟进/沟通记录（人工跟踪）
 app.post('/api/contacts/:jid/event', async (c) => {
   const jid = c.req.param('jid');
-  if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
+  const g1 = guardContact(c, jid); if (g1) return g1;
   let body = {};
   try { body = await c.req.json(); } catch {}
   const content = String(body.content || '').trim().slice(0, 800);
@@ -894,13 +920,14 @@ app.post('/api/contacts/:jid/event', async (c) => {
 
 const resumeGuard = new Map(); // jid -> 上次触发时间，防连点重复触发 AI
 app.post('/api/contacts/:jid/alert-seen', async c=>{
-  const jid=c.req.param('jid'),body=await c.req.json().catch(()=>null);
+  const jid=c.req.param('jid'); if(guardContact(c,jid))return c.json({error:'客户不存在'},404); const body=await c.req.json().catch(()=>null);
   if(!db.getContact(jid))return c.json({error:'客户不存在'},404);
   if(db.acknowledgeAlert(jid,body?.taskId,body?.clicks))pushContact(jid);
   return c.json({contact:db.getContact(jid)});
 });
 app.post('/api/contacts/:jid/status', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const curContact = db.getContact(jid);
   if (!curContact) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
@@ -941,6 +968,7 @@ app.post('/api/contacts/:jid/status', async (c) => {
 // 单个客户的沉默跟进开关（只影响自动沉默跟进，不影响 AI 接待客户来信；关闭后该客户不会被自动追问）
 app.post('/api/contacts/:jid/followup', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   const cur = db.getContact(jid);
   if (!cur) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
@@ -963,6 +991,7 @@ app.post('/api/contacts/:jid/followup', async (c) => {
 
 app.post('/api/contacts/:jid/grade', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
   let body = {};
   try { body = await c.req.json(); } catch {}
@@ -1018,6 +1047,7 @@ app.post('/api/send-media', async (c) => {
 app.post('/api/messages/:id/react', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  const g1 = guardMessage(c, c.req.param('id')); if (g1) return g1;
   try {
     const r = await reactToMessage(c.req.param('id'), body.emoji || '');
     return c.json({ ok: true, ...r });
@@ -1028,6 +1058,7 @@ app.post('/api/messages/:id/star', async (c) => {
   try { body = await c.req.json(); } catch {}
   const m = db.getMessage(c.req.param('id'));
   if (!m) return c.json({ error: '消息不存在' }, 404);
+  if (!contactInScope(c, db.getContact(m.jid))) return c.json({ error: '消息不存在或不在你的客户范围内' }, 404);
   const val = body.starred === undefined ? (m.starred ? 0 : 1) : (body.starred ? 1 : 0);
   db.updateMessage(m.id, { starred: val });
   ssePublish('refresh', { jid: m.jid, kind: 'star' });
@@ -1038,6 +1069,7 @@ app.post('/api/messages/:id/pin', async (c) => {
   try { body = await c.req.json(); } catch {}
   const m = db.getMessage(c.req.param('id'));
   if (!m) return c.json({ error: '消息不存在' }, 404);
+  if (!contactInScope(c, db.getContact(m.jid))) return c.json({ error: '消息不存在或不在你的客户范围内' }, 404);
   const val = body.pinned === undefined ? (m.pinned ? 0 : 1) : (body.pinned ? 1 : 0);
   db.updateMessage(m.id, { pinned: val });
   ssePublish('refresh', { jid: m.jid, kind: 'pin' });
@@ -1046,6 +1078,7 @@ app.post('/api/messages/:id/pin', async (c) => {
 app.delete('/api/messages/:id', (c) => {
   const m = db.getMessage(c.req.param('id'));
   if (!m) return c.json({ error: '消息不存在' }, 404);
+  if (!contactInScope(c, db.getContact(m.jid))) return c.json({ error: '消息不存在或不在你的客户范围内' }, 404);
   db.updateMessage(m.id, { deleted: 1, pinned: 0, starred: 0 });
   ssePublish('refresh', { jid: m.jid, kind: 'delete' });
   return c.json({ ok: true, id: m.id });
@@ -1053,6 +1086,8 @@ app.delete('/api/messages/:id', (c) => {
 app.post('/api/messages/:id/forward', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  const g1 = guardMessage(c, c.req.param('id')); if (g1) return g1;
+  if (!contactInScope(c, db.getContact(String(body.targetJid || '')))) return c.json({ error: '目标联系人不在你的客户范围内' }, 404);
   try {
     const r = await forwardMessage(c.req.param('id'), body.targetJid || '');
     return c.json({ ok: true, ...r });
@@ -1060,6 +1095,7 @@ app.post('/api/messages/:id/forward', async (c) => {
 });
 app.post('/api/contacts/:jid/refresh-name', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   try {
     const r = await refreshContactName(jid);
     return c.json(r, r.ok ? 200 : 400);
@@ -1068,6 +1104,7 @@ app.post('/api/contacts/:jid/refresh-name', async (c) => {
 
 app.post('/api/contacts/:jid/suggest', async (c) => {
   const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
   if (!db.getContact(jid)) return c.json({ error: '联系人不存在' }, 404);
   try {
     const r = await suggestReplies(jid);
@@ -1417,13 +1454,20 @@ app.get('/api/sales-board/check',c=>{
   return c.json({eligible:db.canDraftQuote(c.req.query('jid'))});
 });
 app.get('/api/docs', (c) => {
-  try{return c.json(db.listDocsPage(c.req.query()))}
-  catch(e){return c.json({error:e.message},400)}
+  try {
+    const data = db.listDocsPage(c.req.query());
+    const me = curUser(c);
+    if (me && me.role !== 'owner' && Array.isArray(data.items)) {
+      data.items = data.items.filter((d) => docInScope(c, d));
+      if (typeof data.total === 'number') data.total = data.items.length;
+    }
+    return c.json(data);
+  } catch (e) { return c.json({ error: e.message }, 400); }
 });
 
 app.get('/api/docs/:id', (c) => {
   const doc = db.getDoc(c.req.param('id'));
-  if (!doc) return c.json({ error: '单证不存在' }, 404);
+  if (!doc || !docInScope(c, doc)) return c.json({ error: '单证不存在' }, 404);
   return c.json({ doc });
 });
 
@@ -1431,6 +1475,9 @@ app.post('/api/docs', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '单证数据格式不正确' }, 400);
+  if (body.customer_jid) {
+    const g1 = guardContact(c, String(body.customer_jid)); if (g1) return g1;
+  }
   try {
     // 新版报价单：人民币录入 → 按汇率折算报价币种；客户端没带汇率/汇率无效时由服务端补实时汇率
     if (body && body.base_currency === 'CNY') {
@@ -1467,7 +1514,7 @@ app.post('/api/docs', async (c) => {
 // 一键复制用：返回排版好的全英文文字版报价单（WhatsApp/微信/邮件可直接粘贴）
 app.get('/api/docs/:id/text', async (c) => {
   const doc = db.getDoc(c.req.param('id'));
-  if (!doc) return c.json({ error: '单证不存在' }, 404);
+  if (!doc || !docInScope(c, doc)) return c.json({ error: '单证不存在' }, 404);
   c.header('Cache-Control', 'no-store');
   const en = await englishDocContext(doc);
   return c.json({ text: buildQuoteText(en.doc, en.company) });
@@ -1476,6 +1523,8 @@ app.get('/api/docs/:id/text', async (c) => {
 app.post('/api/docs/:id/status', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  const oldDoc = db.getDoc(c.req.param('id'));
+  if (!oldDoc || !docInScope(c, oldDoc)) return c.json({ error: '单证不存在' }, 404);
   let doc;
   try { doc = db.setDocStatus(c.req.param('id'), body.status); }
   catch { return c.json({error:'此单据已产生后续业务，请保留原始状态'},409); }
@@ -1484,12 +1533,14 @@ app.post('/api/docs/:id/status', async (c) => {
 });
 
 app.delete('/api/docs/:id', (c) => {
+  const oldDoc = db.getDoc(c.req.param('id'));
+  if (!oldDoc || !docInScope(c, oldDoc)) return c.json({ error: '单证不存在' }, 404);
   try { return db.deleteDoc(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '单证不存在' }, 404); } catch { return c.json({error:'此单据已被引用，不能删除'},409); }
 });
 
 app.get('/api/docs/:id/print', async (c) => {
   const doc = db.getDoc(c.req.param('id'));
-  if (!doc) return c.text('Doc not found', 404);
+  if (!doc || !docInScope(c, doc)) return c.text('Doc not found', 404);
   c.header('Cache-Control', 'no-store');
   const en = await englishDocContext(doc);
   return c.html(renderDocHtml(en.doc, en.company));
