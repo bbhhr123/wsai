@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1b2d">
+  <meta name="theme-color" content="#ffffff">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=841422eb2a1c13c6">
+  <link rel="stylesheet" href="/workbench.css?v=65b2eb6220dba925">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232563eb'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -46,12 +46,17 @@
         <button id="btnTeam" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span>团队与权限</span></button>
         <button id="btnSettings" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span>系统设置</span></button>
       </div>
-      <div class="w-nav-foot"><span id="navRoleHint" class="w-role-hint"></span></div>
+      <div class="w-nav-foot">
+        <button id="navToggle" class="w-nav-toggle" type="button" aria-expanded="true" title="收起或展开左侧菜单">
+          <span class="w-nav-ic" aria-hidden="true">«</span><span class="w-nav-label">收起菜单</span>
+        </button>
+        <span id="navRoleHint" class="w-role-hint"></span>
+      </div>
     </aside>
     <div class="w-main">
       <header class="w-topbar">
         <div class="w-top-left">
-          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒">🔔 提醒</button>
+          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒"><span class="top-btn-ic">🔔</span><span class="top-btn-tx">提醒</span></button>
         </div>
         <div class="w-top-right">
           <div id="sideCtx" class="side-ctx hidden">
@@ -317,7 +322,7 @@
             <div class="composer-main">
               <button id="btnAttach" class="cmp-btn" title="附件：图片 / 视频 / 文档 / 音频 / 快捷回复">＋</button>
               <button id="btnEmoji" class="cmp-btn" title="表情">😊</button>
-              <textarea id="msgInput" rows="1" title="Enter 发送（中文自动翻译成客户语言），Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入中文自动翻译发送"></textarea>
+              <textarea id="msgInput" rows="1" title="Enter 发送（中文自动翻译成客户语言），Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入消息…"></textarea>
               <button id="btnSuggest" class="cmp-btn cmp-suggest" title="AI 聊天建议">✨</button>
               <button id="btnSendDirect" class="cmp-btn send-direct" title="不翻译，原样发送（仅明确要直接发原文时用）">直接发送</button>
               <button id="btnSend" class="btn primary send-btn">发送</button>
@@ -480,7 +485,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=60ee2c4349be7b01"></script>
-  <script src="/workbench.js?v=c85653e85bd7d42e"></script>
+  <script src="/app.js?v=216f97af02e2ef31"></script>
+  <script src="/workbench.js?v=ad3146a74522b56e"></script>
 </body>
 </html>

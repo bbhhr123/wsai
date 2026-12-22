@@ -1,4 +1,4 @@
-/* WSAI v0.8.6 workbench shell: role navigation, management pages, responsive helpers */
+/* WSAI v0.8.7 workbench shell: role navigation, collapsible rail, mobile helpers */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -9,13 +9,22 @@
     support: '客服',
     viewer: '只读账号',
   };
+  const NAV_COLLAPSED_KEY = 'wsai.nav.collapsed';
+  let navTipEl = null;
+  let tipTarget = null;
+
+  function isDesktopRail() {
+    return window.matchMedia('(min-width: 861px)').matches;
+  }
 
   function highlightByView() {
     const activeTab = ['tabChats', 'tabCustomers', 'tabDocs', 'tabKb'].find((id) => {
       const el = $('#' + id);
       return el && el.classList.contains('active');
     });
-    $$('.w-nav-item').forEach((b) => b.classList.remove('active'));
+    $$('.w-nav-item').forEach((b) => {
+      if (!['btnTeam', 'btnSettings'].includes(b.id)) b.classList.remove('active');
+    });
     if (activeTab) $('#' + activeTab)?.classList.add('active');
   }
 
@@ -23,20 +32,21 @@
     const role = detail?.role || document.documentElement.dataset.role || '';
     const hint = $('#navRoleHint');
     if (hint) hint.textContent = role ? '当前身份：' + (roleLabels[role] || role) : '';
-    // Hide the management group label when every management item is hidden for this role.
+
     const mgmt = ['tabKb', 'btnTeam', 'btnSettings'].map((id) => $('#' + id)).filter(Boolean);
     const anyVisible = mgmt.some((el) => !el.classList.contains('hidden') && el.style.display !== 'none');
     const title = $('#navMgmtLabel');
     if (title) title.classList.toggle('hidden', !anyVisible);
-    // Business staff never see the management divider or management items.
+
     if (role === 'sales' || role === 'support' || role === 'viewer') {
       mgmt.forEach((el) => { if (el) el.classList.add('hidden'); });
       if (title) title.classList.add('hidden');
     }
-    // Explain empty workspace to sales/support who have no bound WhatsApp account yet.
+
     try {
       const st = window.__wsaiState;
-      const needTip = (role === 'sales' || role === 'support') && st && st.user && Array.isArray(st.waAccounts) && st.waAccounts.length === 0;
+      const needTip = (role === 'sales' || role === 'support') && st && st.user &&
+        Array.isArray(st.waAccounts) && st.waAccounts.length === 0;
       let tip = $('#wbBindTip');
       if (needTip) {
         if (!tip) {
@@ -47,17 +57,134 @@
           list?.parentNode?.insertBefore(tip, list);
         }
         tip.textContent = '尚未绑定 WhatsApp 账号：请联系管理员在「团队与权限」中为你绑定账号；绑定后才会显示对应账号的客户与会话。';
-      } else if (tip) tip.remove();
+      } else if (tip) {
+        tip.remove();
+      }
     } catch {}
+
+    annotateNavTips();
     highlightByView();
+  }
+
+  function navLabel(item) {
+    if (!item) return '';
+    const explicit = item.getAttribute('data-tip');
+    if (explicit) return explicit;
+    const label = item.querySelector('.w-nav-label');
+    if (label) return label.textContent.trim();
+    const clone = item.cloneNode(true);
+    clone.querySelector('.w-nav-ic')?.remove();
+    return clone.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function annotateNavTips() {
+    $$('.w-nav-item, #navToggle').forEach((item) => {
+      if (!item.getAttribute('aria-label')) item.setAttribute('aria-label', navLabel(item));
+      if (!item.getAttribute('title')) item.setAttribute('title', navLabel(item));
+    });
+    updateToggleState();
+  }
+
+  function updateToggleState() {
+    const btn = $('#navToggle');
+    if (!btn) return;
+    const collapsed = document.body.classList.contains('nav-collapsed');
+    const text = collapsed ? '展开菜单' : '收起菜单';
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.setAttribute('aria-label', text);
+    btn.setAttribute('title', text);
+    const label = btn.querySelector('.w-nav-label');
+    if (label) label.textContent = text;
+  }
+
+  function setNavCollapsed(collapsed, persist = true) {
+    document.body.classList.toggle('nav-collapsed', !!collapsed);
+    if (persist) {
+      try { localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? '1' : '0'); } catch {}
+    }
+    updateToggleState();
+    hideNavTip();
+  }
+
+  function initNavRail() {
+    if ($('#navToggle')) {
+      let initial = false;
+      try { initial = localStorage.getItem(NAV_COLLAPSED_KEY) === '1'; } catch {}
+      // Collapsed preference only applies to desktop rail; mobile uses bottom tabs.
+      setNavCollapsed(initial && isDesktopRail(), false);
+      $('#navToggle').addEventListener('click', () => {
+        setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
+      });
+    }
+    annotateNavTips();
+
+    window.addEventListener('resize', () => {
+      if (!isDesktopRail()) {
+        hideNavTip();
+      } else {
+        try {
+          const saved = localStorage.getItem(NAV_COLLAPSED_KEY) === '1';
+          if (saved !== document.body.classList.contains('nav-collapsed')) setNavCollapsed(saved, false);
+        } catch {}
+      }
+    });
+  }
+
+  function ensureTipEl() {
+    if (navTipEl) return navTipEl;
+    navTipEl = document.createElement('div');
+    navTipEl.id = 'wNavTip';
+    navTipEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(navTipEl);
+    return navTipEl;
+  }
+
+  function showNavTip(item) {
+    if (!item || !isDesktopRail() || !document.body.classList.contains('nav-collapsed')) return;
+    if (item.closest('.w-nav') === null) return;
+    const text = navLabel(item);
+    if (!text) return;
+    tipTarget = item;
+    const tip = ensureTipEl();
+    tip.textContent = text;
+    const r = item.getBoundingClientRect();
+    tip.style.left = `${Math.round(r.right + 10)}px`;
+    tip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+    tip.style.transform = 'translateY(-50%) translateX(-4px)';
+    requestAnimationFrame(() => tip.classList.add('show'));
+  }
+
+  function hideNavTip() {
+    tipTarget = null;
+    if (navTipEl) navTipEl.classList.remove('show');
+  }
+
+  function initNavTooltipEvents() {
+    document.addEventListener('pointerover', (e) => {
+      const item = e.target.closest?.('.w-nav-item, #navToggle');
+      if (item) showNavTip(item);
+    });
+    document.addEventListener('pointerout', (e) => {
+      const from = e.target.closest?.('.w-nav-item, #navToggle');
+      if (from && (!e.relatedTarget || !from.contains(e.relatedTarget))) hideNavTip();
+    });
+    document.addEventListener('focusin', (e) => {
+      const item = e.target.closest?.('.w-nav-item, #navToggle');
+      if (item) showNavTip(item);
+    });
+    document.addEventListener('focusout', hideNavTip);
+    document.addEventListener('click', hideNavTip, true);
+    window.addEventListener('scroll', hideNavTip, true);
   }
 
   window.addEventListener('wsai:role', (e) => syncRole(e.detail || {}));
   window.addEventListener('wsai:view', () => highlightByView());
 
   document.addEventListener('DOMContentLoaded', () => {
+    initNavRail();
+    initNavTooltipEvents();
     syncRole({});
-    // Fallback: state may already have been booted before this script attached.
+
     let tries = 0;
     const timer = setInterval(() => {
       tries += 1;
@@ -67,9 +194,8 @@
         clearInterval(timer);
       }
     }, 250);
-    // Re-apply when app.js toggles view via its own functions.
-    const chatPane = $('#chatPane');
-    if (chatPane && window.MutationObserver) {
+
+    if (window.MutationObserver) {
       let lastView = '';
       new MutationObserver(() => {
         const v = document.body.classList.contains('view-customers') ? 'customers'
@@ -77,15 +203,15 @@
           : document.body.classList.contains('view-kb') ? 'kb' : 'chats';
         if (v !== lastView) { lastView = v; highlightByView(); }
       }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+      ['teamModal', 'settingsModal'].forEach((id) => {
+        const modal = $('#' + id);
+        if (!modal) return;
+        new MutationObserver(() => {
+          if (modal.classList.contains('hidden')) highlightByView();
+        }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+      });
     }
-    // Management pages: restore nav highlight when full-screen modal closes.
-    ['teamModal', 'settingsModal'].forEach((id) => {
-      const modal = $('#' + id);
-      if (!modal || !window.MutationObserver) return;
-      new MutationObserver(() => {
-        if (modal.classList.contains('hidden')) highlightByView();
-      }).observe(modal, { attributes: true, attributeFilter: ['class'] });
-    });
   });
 
   // Nav clicks: switch highlight immediately for team/settings modals.
@@ -93,12 +219,14 @@
     const item = e.target.closest('.w-nav-item');
     if (!item) return;
     if (item.id === 'btnTeam' || item.id === 'btnSettings') {
-      $$('.w-nav-item').forEach((b) => b.classList.remove('active'));
+      $$('.w-nav-item').forEach((b) => {
+        if (!['btnTeam', 'btnSettings'].includes(b.id)) b.classList.remove('active');
+      });
       item.classList.add('active');
     }
   });
 
-  // Mobile: legacy app.js already toggles body.chat-open; keep a safety listener.
+  // Mobile: selecting a conversation opens the full-height chat; back restores list.
   document.addEventListener('click', (e) => {
     if (e.target.closest('.contact-item')) document.body.classList.add('chat-open');
   });

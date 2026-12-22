@@ -3555,18 +3555,19 @@ function beep() {
 function renderBell() {
   const btn = $('#btnBell'); if (!btn) return;
   btn.classList.remove('on', 'off', 'warn');
-  if (!('Notification' in window)) { btn.textContent = '🔕 无通知'; btn.title = '当前浏览器不支持系统通知'; btn.classList.add('off'); return; }
+  const bellHtml = (icon, text) => `<span class="top-btn-ic">${icon}</span><span class="top-btn-tx">${text}</span>`;
+  if (!('Notification' in window)) { btn.innerHTML = bellHtml('🔕', '无通知'); btn.title = '当前浏览器不支持系统通知'; btn.classList.add('off'); return; }
   const p = Notification.permission;
   if (p === 'granted') {
-    btn.textContent = notifySound ? '🔔 提醒已开' : '🔕 仅弹窗';
+    btn.innerHTML = bellHtml(notifySound ? '🔔' : '🔕', notifySound ? '提醒已开' : '仅弹窗');
     btn.title = '桌面提醒已开启；点击' + (notifySound ? '关闭' : '开启') + '提示音';
     btn.classList.add('on');
   } else if (p === 'denied') {
-    btn.textContent = '🔕 通知被拦截';
+    btn.innerHTML = bellHtml('🔕', '通知被拦截');
     btn.title = '浏览器已拦截通知：点地址栏左侧站点图标 → 通知 → 允许';
     btn.classList.add('off');
   } else {
-    btn.textContent = '🔔 开提醒';
+    btn.innerHTML = bellHtml('🔔', '开提醒');
     btn.title = '点击开启电脑桌面弹窗提醒';
     btn.classList.add('warn');
   }
@@ -4537,7 +4538,7 @@ fillCurSelects();
   const mq900 = window.matchMedia('(max-width: 900px)');
   const apply = () => {
     el.placeholder = mq600.matches
-      ? '输入中文，自动翻译发送'
+      ? '输入消息，自动翻译'
       : (mq900.matches ? '输入中文自动翻译；原样发点「直接发送」' : '输入中文自动翻译发送');
   };
   apply();
