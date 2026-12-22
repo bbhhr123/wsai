@@ -837,11 +837,11 @@ export function threadVersion(jid) {
   } catch { return String(Date.now()); }
 }
 
-export function listContacts({ filter = 'all', q = '', limit = 500, workspaceId = '', ownerId = 0 } = {}) {
+export function listContacts({ filter = 'all', q = '', limit = 500, workspaceId = '', ownerId = 0, accountIds = [], poolOnlyBound = false } = {}) {
   let where = [];
   const args = [];
   const now = Date.now();
-  const sc = scopeClause({ workspaceId, ownerId }, '');
+  const sc = scopeClause({ workspaceId, ownerId, accountIds, poolOnlyBound }, '');
   if (sc.sql) { where.push(sc.sql); args.push(...sc.args); }
   if (filter === 'quote') where.push("a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
   else if (filter === 'todo') where.push('(needs_human = 1 OR a.task_id IS NOT NULL)');
@@ -1692,8 +1692,27 @@ export function scopeClause(scope = {}, alias = '') {
   const p = alias ? alias + '.' : '';
   const where = [];
   const args = [];
+  const accountIds = Array.isArray(scope.accountIds) ? scope.accountIds.filter(Boolean) : [];
   if (scope.workspaceId) { where.push(`COALESCE(${p}workspace_id,'default') = ?`); args.push(scope.workspaceId); }
-  if (scope.ownerId) { where.push(`(COALESCE(${p}owner_user_id,0) = 0 OR ${p}owner_user_id = ?)`); args.push(Number(scope.ownerId)); }
+  if (scope.ownerId) {
+    if (accountIds.length) {
+      // 业务员/客服绑定账号后：自己名下客户 + 公共池中来自自己绑定账号的客户
+      const ph = accountIds.map(() => '?').join(',');
+      where.push(`((${p}owner_user_id = ?) OR (COALESCE(${p}owner_user_id,0) = 0 AND COALESCE(${p}source_account_id,'main') IN (${ph})))`);
+      args.push(Number(scope.ownerId), ...accountIds);
+    } else if (scope.poolOnlyBound) {
+      // 业务员未绑定任何账号：只看到明确分配给自己的客户，不再看到全工作空间公共池
+      where.push(`${p}owner_user_id = ?`);
+      args.push(Number(scope.ownerId));
+    } else {
+      where.push(`(COALESCE(${p}owner_user_id,0) = 0 OR ${p}owner_user_id = ?)`);
+      args.push(Number(scope.ownerId));
+    }
+  } else if (accountIds.length) {
+    const ph = accountIds.map(() => '?').join(',');
+    where.push(`COALESCE(${p}source_account_id,'main') IN (${ph})`);
+    args.push(...accountIds);
+  }
   return { sql: where.length ? where.join(' AND ') : '', args };
 }
 

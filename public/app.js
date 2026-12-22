@@ -96,6 +96,11 @@ function applyRoleUi() {
     const send = $('#btnSend'); if (send) { send.disabled = true; send.title = '只读账号'; }
   }
   if (!can('kb.read') && state.view === 'kb') setView('chats');
+  try {
+    window.__wsaiState = state; window.__wsaiCan = can;
+    document.documentElement.dataset.role = state.user?.role || '';
+    window.dispatchEvent(new CustomEvent('wsai:role', { detail: { role: state.user?.role || '', perms: state.perms || [], user: state.user || null } }));
+  } catch {}
 }
 /** 侧栏上下文：工作空间（老板可切换）+ WhatsApp 账号筛选 + 当前用户 */
 function setupSideCtx() {
@@ -984,7 +989,7 @@ async function loadWa() {
     const data = await api('/api/wa/status');
     const prev = JSON.stringify([state.wa?.state, state.wa?.me, state.wa?.pairingCode, state.wa?.lastError]);
     state.wa = data.wa;
-    if (Array.isArray(data.accounts)) { const sig = JSON.stringify(data.accounts.map((a) => [a.id, a.wa?.state, a.wa?.me])); if (!state.accSig || state.accSig !== sig) { state.accSig = sig; state.waAccounts = data.accounts; setupSideCtx(); } }
+    if (Array.isArray(data.accounts)) { const sig = JSON.stringify(data.accounts.map((a) => [a.id, a.wa?.state, a.wa?.me])); if (!state.accSig || state.accSig !== sig) { state.accSig = sig; state.waAccounts = data.accounts; setupSideCtx(); try { window.dispatchEvent(new CustomEvent('wsai:role', { detail: { role: state.user?.role || '' } })); } catch {} } }
     if (prev !== JSON.stringify([state.wa?.state, state.wa?.me, state.wa?.pairingCode, state.wa?.lastError])) renderWaPill();
     // 弹窗由 refreshWaModal 单独轮询渲染，这里不再重复渲染，避免闪烁
   } catch {} finally { state.waBusy = false; }
@@ -1663,7 +1668,11 @@ function renderInfoPanel() {
   const infoTabHtml = `
     <div class="info-summary"><span class="k">AI 画像 / 跟进摘要${c.profile_ts ? ' · 更新于 ' + esc(fmtDateTime(c.profile_ts)) : ''}</span>${esc(c.summary || '（AI 尚未总结，交给 AI 聊几轮会自动生成）')}</div>
     ${tagsOf(c).length ? `<div class="info-tags-row">${tagsOf(c).map((t) => `<button type="button" class="mini-tag info-tag-btn" data-tagfilter="${esc(t)}" title="点击按该标签筛选客户">${esc(t)}</button>`).join(' ')}</div>` : ''}
-    ${c.note ? `<div class="info-summary note"><span class="k">客户备注${c.note_manual ? '（人工）' : '（AI 自动）'}</span>${esc(c.note)}</div>` : ''}
+    ${(c.note || can('chat')) ? `<div class="wb-note-card">
+      <div class="wb-note-title"><span>客户备注（业务员跟进）</span><span>${c.note ? (c.note_manual ? '人工备注' : 'AI 备注') : '快速记录'}</span></div>
+      <textarea id="wbQuickNote" maxlength="1500" ${can('chat') ? '' : 'disabled'} placeholder="客户背景、偏好款式、预算、报价要点、注意事项…">${esc(c.note || '')}</textarea>
+      <div class="wb-note-foot"><span id="wbQuickNoteMsg" class="muted">保存后同步到客户列表，人工保存后 AI 不再覆盖</span>${can('chat') ? `<button type="button" id="wbQuickNoteSave" class="wb-note-save">保存备注</button>` : ''}</div>
+    </div>` : ''}
     ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
 
     <div class="info-sec">会话与设置</div>
@@ -1893,6 +1902,26 @@ function renderInfoPanel() {
       renderContacts();
       loadThread(true);
     } catch (e) { toast(e.message); }
+  });
+  $('#wbQuickNoteSave')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!btn || btn.disabled) return;
+    const v = String($('#wbQuickNote')?.value || '').trim();
+    if (v.length > 1500) return toast('客户备注最多 1500 字');
+    btn.disabled = true;
+    const old = btn.textContent; btn.textContent = '保存中…';
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/profile`, { method: 'POST', body: { note: v } });
+      state.contact = r.contact; state.events = r.events || state.events;
+      if (Array.isArray(state.contacts)) { const i = state.contacts.findIndex((x) => x.jid === c.jid); if (i >= 0) state.contacts[i] = { ...state.contacts[i], ...r.contact }; }
+      toast('客户备注已保存');
+      state.threadSig = ''; state.infoSig = ''; state.infoDirty = false; state.infoRenderSig = '';
+      renderContacts();
+      renderInfoPanel();
+    } catch (err) {
+      toast(err.message || '保存失败');
+      btn.disabled = false; btn.textContent = old;
+    }
   });
   $('#evAdd')?.addEventListener('click', async () => {
     const content = ($('#evContent')?.value || '').trim();
@@ -4650,13 +4679,14 @@ function renderTeamBody(team = {}) {
       <td><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></td>
       <td><select data-uact="role" data-id="${u.id}">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
       <td><select data-uact="ws" data-id="${u.id}"><option value="" ${!u.workspace_id ? 'selected' : ''}>全部（老板）</option>${wsOpts(u.workspace_id)}</select></td>
+      <td><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" data-uact="waacc" data-id="${u.id}" value="${esc(a.id)}" ${(u.wa_accounts || []).includes(a.id) ? 'checked' : ''} ${u.role === 'owner' ? 'disabled' : ''}>${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></td>
       <td>${u.status ? '<span class="tm-tag ok">启用</span>' : '<span class="tm-tag muted-t">已停用</span>'}</td>
       <td class="tm-ops">
         <button class="btn sm" data-act="utoggle" data-id="${u.id}" data-status="${u.status ? 0 : 1}">${u.status ? '停用' : '启用'}</button>
         <button class="btn sm" data-act="upw" data-id="${u.id}">改密</button>
         <button class="btn sm danger" data-act="udel" data-id="${u.id}">删除</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="5" class="muted">还没有团队成员</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="6" class="muted">还没有团队成员</td></tr>';
 
   const wsHtml = can('workspace.manage') ? `
     <div class="tm-sec"><div class="tm-sec-title">工作空间（行业隔离）</div>
@@ -4680,16 +4710,17 @@ function renderTeamBody(team = {}) {
     </div>
     <div class="tm-sec">
       <div class="tm-sec-title">团队成员（${users.length}）<span class="muted">· 业务员看不到设置/知识库/团队</span></div>
-      <table class="tm-table"><thead><tr><th>成员</th><th>角色</th><th>工作空间</th><th>状态</th><th>操作</th></tr></thead><tbody>${userHtml}</tbody></table>
+      <table class="tm-table"><thead><tr><th>成员</th><th>角色</th><th>工作空间</th><th>绑定 WhatsApp 账号（仅对其可见）</th><th>状态</th><th>操作</th></tr></thead><tbody>${userHtml}</tbody></table>
       <form id="tmUserForm" class="tm-inline-form">
         <input name="username" placeholder="登录用户名（小写）" required>
         <input name="display_name" placeholder="显示名字">
         <input name="password" type="password" placeholder="初始密码（≥6位）" required autocomplete="new-password">
         <select name="role">${roles.filter((r) => r.id !== 'owner' || can('workspace.manage')).map((r) => `<option value="${r.id}" ${r.id === 'sales' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select>
         <select name="workspace_id">${wsOpts('default')}</select>
+        <div class="tm-new-accs"><span class="tm-form-label">绑定 WhatsApp 账号（可多选，仅该成员可见）</span><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" name="wa_accounts" value="${esc(a.id)}">${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></div>
         <button class="btn sm primary" type="submit">添加成员</button>
       </form>
-      <p class="muted tm-hint">新客户会按工作空间内启用的业务员轮流自动分配；业务员只看自己名下 + 公共池客户，可在客户资料里认领公共池客户。</p>
+      <p class="muted tm-hint">新客户会按工作空间内启用的业务员轮流自动分配；业务员只看自己名下 + 自己绑定账号的客户，可在客户资料里认领公共池客户。未绑定 WhatsApp 账号的业务员看不到其他账号及其客户。</p>
     </div>
     ${wsHtml}
     <div class="tm-sec"><div class="tm-sec-title">操作审计（最近 40 条）</div><div class="tm-audit">${audit}</div></div>
@@ -4752,11 +4783,19 @@ $('#teamModalBody')?.addEventListener('click', async (e) => {
   } catch (err) { btn.disabled = false; toast(err.message || '操作失败', 3600); }
 });
 $('#teamModalBody')?.addEventListener('change', async (e) => {
+  const cb = e.target.closest('input[data-uact="waacc"]');
+  if (cb) {
+    const id = cb.dataset.id;
+    const ids = [...document.querySelectorAll(`input[data-uact="waacc"][data-id="${id}"]:checked`)].map((x) => x.value);
+    try { await api('/api/team/users/' + id, { method: 'PUT', body: { wa_accounts: ids } }); toast('已保存账号绑定'); }
+    catch (err) { toast(err.message || '保存失败'); await refreshTeamModal(); }
+    return;
+  }
   const sel = e.target.closest('select[data-uact]');
   if (!sel) return;
   const id = sel.dataset.id;
   const body = sel.dataset.uact === 'role' ? { role: sel.value } : { workspace_id: sel.value };
-  try { await api('/api/team/users/' + id, { method: 'PUT', body }); toast('已保存'); } catch (err) { toast(err.message || '保存失败'); await refreshTeamModal(); }
+  try { await api('/api/team/users/' + id, { method: 'PUT', body }); toast('已保存'); if (sel.dataset.uact === 'ws') await refreshTeamModal(); } catch (err) { toast(err.message || '保存失败'); await refreshTeamModal(); }
 });
 $('#teamModalBody')?.addEventListener('submit', async (e) => {
   if (e.target.id === 'tmAccForm') {
@@ -4783,7 +4822,7 @@ $('#teamModalBody')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
     try {
-      await api('/api/team/users/create', { method: 'POST', body: { username: fd.get('username'), display_name: fd.get('display_name'), password: fd.get('password'), role: fd.get('role'), workspace_id: fd.get('workspace_id') } });
+      await api('/api/team/users/create', { method: 'POST', body: { username: fd.get('username'), display_name: fd.get('display_name'), password: fd.get('password'), role: fd.get('role'), workspace_id: fd.get('workspace_id'), wa_accounts: fd.getAll('wa_accounts') } });
       toast('成员已添加'); await refreshTeamModal();
     } catch (err) { toast(err.message || '添加失败', 3600); }
     return;

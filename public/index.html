@@ -3,11 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b14">
+  <meta name="theme-color" content="#0f1b2d">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
+  <link rel="stylesheet" href="/workbench.css?v=841422eb2a1c13c6">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232563eb'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
   <!-- 启动校验：登录态确认前只显示这里，杜绝先闪出主界面再跳登录页 -->
@@ -33,45 +34,57 @@
 
   <!-- 主界面 -->
   <div id="appView" class="app hidden">
-    <aside id="sidebar" class="sidebar">
-      <div class="side-head">
-        <div class="brand">WSAI<span class="brand-sub">外贸工作台</span></div>
-        <div class="side-actions">
-          <button id="btnBell" class="bell-btn" title="桌面消息提醒：开启后新客户来信会在电脑弹出系统通知（点击可开关提示音）">🔔 开提醒</button>
-          <button id="btnTeam" class="icon-btn hidden" title="团队 · WhatsApp 账号 · 权限">👥</button>
-          <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
-          <button id="btnWa" class="wa-pill" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
-        </div>
+    <aside class="w-nav">
+      <div class="w-brand"><span class="w-brand-mark">W</span><div><b>WSAI</b><small>外贸客户工作台</small></div></div>
+      <div class="w-nav-scroll">
+        <div class="w-nav-group">业务</div>
+        <button id="tabChats" class="w-nav-item side-tab active" type="button"><span class="w-nav-ic">◌</span><span>聊天中心</span></button>
+        <button id="tabCustomers" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">◍</span><span>客户管理</span></button>
+        <button id="tabDocs" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▤</span><span>单证与履约</span></button>
+        <div class="w-nav-group" id="navMgmtLabel">管理</div>
+        <button id="tabKb" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▥</span><span>知识库</span></button>
+        <button id="btnTeam" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span>团队与权限</span></button>
+        <button id="btnSettings" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span>系统设置</span></button>
       </div>
-      <div class="side-tabs">
-        <button id="tabChats" class="side-tab active">聊天</button>
-        <button id="tabCustomers" class="side-tab">客户</button>
-        <button id="tabDocs" class="side-tab">工作台</button>
-        <button id="tabKb" class="side-tab">知识库</button>
-      </div>
-      <div id="sideCtx" class="side-ctx hidden">
-        <select id="wsSelect" title="工作空间"></select>
-        <select id="accSelect" title="WhatsApp 账号"></select>
-        <button id="btnLogout" class="side-user" title="点击退出登录"><span id="userBadge"></span></button>
-      </div>
-      <div class="search-row"><input id="searchInput" placeholder="搜索 编号 / 姓名 / 号码 / 国家 / 备注"></div>
-      <div class="chips" id="chips">
-        <button data-filter="all" class="chip active">全部</button>
-        <button data-filter="quote" class="chip">待报价</button>
-        <button data-filter="todo" class="chip">待处理</button>
-        <button data-filter="A" class="chip">A 类</button>
-        <button data-filter="B" class="chip">B 类</button>
-        <button data-filter="C" class="chip">C 类</button>
-      </div>
-      <div class="ai-row">
-        <span>AI 自动接待 · 人工核价</span>
-        <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
-      </div>
-      <div id="statsRow" class="stats-row"></div>
-      <div id="contactList" class="contact-list"></div>
+      <div class="w-nav-foot"><span id="navRoleHint" class="w-role-hint"></span></div>
     </aside>
+    <div class="w-main">
+      <header class="w-topbar">
+        <div class="w-top-left">
+          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒">🔔 提醒</button>
+        </div>
+        <div class="w-top-right">
+          <div id="sideCtx" class="side-ctx hidden">
+            <select id="wsSelect" class="top-select" title="工作空间"></select>
+            <select id="accSelect" class="top-select" title="WhatsApp 账号"></select>
+            <button id="btnWa" class="wa-pill top-wa" type="button" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
+            <button id="btnLogout" class="side-user top-user" type="button" title="点击退出登录"><span id="userBadge"></span></button>
+          </div>
+        </div>
+      </header>
+      <div class="w-content">
+        <aside id="sidebar" class="sidebar">
+          <div class="list-head">
+            <div class="list-title">会话</div>
+            <div class="search-row"><input id="searchInput" placeholder="搜索 编号 / 姓名 / 号码 / 国家 / 备注"></div>
+            <div class="chips" id="chips">
+              <button data-filter="all" class="chip active">全部</button>
+              <button data-filter="quote" class="chip">待报价</button>
+              <button data-filter="todo" class="chip">待处理</button>
+              <button data-filter="A" class="chip">A 类</button>
+              <button data-filter="B" class="chip">B 类</button>
+              <button data-filter="C" class="chip">C 类</button>
+            </div>
+            <div class="ai-row">
+              <span>AI 自动接待 · 人工核价</span>
+              <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
+            </div>
+            <div id="statsRow" class="stats-row"></div>
+          </div>
+          <div id="contactList" class="contact-list"></div>
+        </aside>
 
-    <!-- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 -->
+        <!-- 外贸工作台：报价单 / 形式发票 PI / 汇率换算 -->
     <section id="docsView" class="docs-view hidden">
       <div class="docs-head">
         <button id="btnDocsBack" class="icon-btn mobile-back" title="返回聊天">←</button>
@@ -325,6 +338,8 @@
         <aside id="infoPanel" class="info-drawer hidden"></aside>
       </div>
     </main>
+      </div>
+    </div>
   </div>
 
   <!-- 消息右键/长按菜单 -->
@@ -465,6 +480,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=cd676c69b5df4fc1"></script>
+  <script src="/app.js?v=60ee2c4349be7b01"></script>
+  <script src="/workbench.js?v=c85653e85bd7d42e"></script>
 </body>
 </html>

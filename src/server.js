@@ -72,20 +72,33 @@ const curUser = (c) => { try { return c.get('user'); } catch { return null; } };
 function scopeOf(c) {
   const u = curUser(c);
   if (!u) return { workspaceId: '', ownerId: 0 };
+  const ws = u.workspace_id || 'default';
   if (u.role === 'owner') {
     const qws = String(c.req.query?.('workspace') || '').trim();
     return { workspaceId: qws || '', ownerId: 0 };
   }
-  const ws = u.workspace_id || 'default';
-  if (u.role === 'sales') return { workspaceId: ws, ownerId: u.id };
+  const bound = (u.role === 'sales' || u.role === 'support') ? db.userWaAccountIds(u.id) : [];
+  if (u.role === 'sales') return { workspaceId: ws, ownerId: u.id, accountIds: bound, poolOnlyBound: true };
+  if (u.role === 'support' && bound.length) return { workspaceId: ws, ownerId: u.id, accountIds: bound };
   return { workspaceId: ws, ownerId: 0 };
 }
-/** 联系人是否在指定用户可见范围内（跨工作空间/业务员越权一律视为不可见） */
+/** 联系人是否在指定用户可见范围内（跨工作空间/业务员/绑定账号越权一律视为不可见） */
 function userCanSeeContact(u, contact) {
   if (!u || !contact) return false;
   if (u.role === 'owner') return true;
   if ((contact.workspace_id || 'default') !== (u.workspace_id || 'default')) return false;
-  if (u.role === 'sales' && Number(contact.owner_user_id || 0) && Number(contact.owner_user_id) !== Number(u.id)) return false;
+  if (u.role === 'sales') {
+    const owner = Number(contact.owner_user_id || 0);
+    if (owner) return owner === Number(u.id);
+    const bound = db.userWaAccountIds(u.id);
+    return bound.length ? bound.includes(contact.source_account_id || 'main') : false;
+  }
+  if (u.role === 'support') {
+    const owner = Number(contact.owner_user_id || 0);
+    if (owner && owner === Number(u.id)) return true;
+    const bound = db.userWaAccountIds(u.id);
+    if (bound.length) return bound.includes(contact.source_account_id || 'main');
+  }
   return true;
 }
 function contactInScope(c, contact) { return userCanSeeContact(curUser(c), contact); }
@@ -316,8 +329,11 @@ function waAccountsForUser(user) {
   if (!user) return [];
   let list = db.listWaAccounts();
   if (user.role !== 'owner') list = list.filter((a) => (a.workspace_id || 'default') === (user.workspace_id || 'default'));
-  const ids = db.userWaAccountIds(user.id);
-  if (ids.length && user.role !== 'owner' && user.role !== 'admin') list = list.filter((a) => ids.includes(a.id));
+  if (user.role !== 'owner' && user.role !== 'admin') {
+    const ids = db.userWaAccountIds(user.id);
+    // 业务员/客服只能看到管理员绑定给自己的账号；未绑定就返回空，绝不回退到全部账号
+    list = list.filter((a) => ids.includes(a.id));
+  }
   const stMap = new Map(listWaStates().map((s) => [s.id, s]));
   return list.map((a) => ({
     id: a.id, workspace_id: a.workspace_id, name: a.name, phone: a.phone, enabled: a.enabled, ai_enabled: a.ai_enabled,
@@ -384,14 +400,16 @@ async function waStatusPayload(accId = 'main') {
 }
 function waAccInScope(c, accId) {
   const u = curUser(c);
-  if (!u || u.role === 'owner') return true;
-  const acc = db.getWaAccount(accId);
-  return !!acc && (acc.workspace_id || 'default') === (u.workspace_id || 'default');
+  if (!u) return false;
+  if (u.role === 'owner') return true;
+  // 与账号列表使用同一套可见性规则：未绑定给该业务员的账号一律不可操作
+  return waAccountsForUser(u).some((a) => a.id === accId);
 }
 app.get('/api/wa/status', async (c) => {
   const u = curUser(c);
   const list = waAccountsForUser(u);
   const accId = c.req.query('accountId') || (list[0] && list[0].id) || 'main';
+  if (!list.length && !c.req.query('accountId') && u && u.role !== 'owner') return c.json({ wa: { state: 'idle', me: '', lastError: '' }, accounts: [] });
   if (!waAccInScope(c, accId)) return c.json({ error: '没有权限查看该账号' }, 403);
   return c.json({ wa: await waStatusPayload(accId), accounts: list });
 });
@@ -517,7 +535,8 @@ app.get('/api/team', (c) => {
   const u = curUser(c);
   const myWs = u.workspace_id || 'default';
   const allUsers = db.listUsers();
-  const visibleUsers = u.role === 'owner' ? allUsers : allUsers.filter((x) => x.workspace_id && x.workspace_id === myWs);
+  const visibleUsers = (u.role === 'owner' ? allUsers : allUsers.filter((x) => x.workspace_id && x.workspace_id === myWs))
+    .map((x) => ({ ...x, wa_accounts: db.userWaAccountIds(x.id) }));
   return c.json({
     users: visibleUsers,
     workspaces: u.role === 'owner' ? db.listWorkspaces() : db.listWorkspaces().filter((w) => w.id === myWs),
@@ -526,6 +545,12 @@ app.get('/api/team', (c) => {
     audit: db.roleCan(u.role, 'audit.view') ? db.listAudit(120) : [],
   });
 });
+// 账号绑定只接受目标成员所属工作空间内已存在的 WhatsApp 账号，避免通过接口跨工作空间绑定
+function allowedWaAccountIds(workspaceId, list) {
+  const ws = workspaceId || 'default';
+  const allowed = new Set(db.listWaAccounts().filter((a) => (a.workspace_id || 'default') === ws).map((a) => a.id));
+  return [...new Set((Array.isArray(list) ? list : []).map((x) => String(x || '')).filter((id) => allowed.has(id)))];
+}
 app.post('/api/team/users/create', async (c) => {
   let b = {};
   try { b = await c.req.json(); } catch {}
@@ -534,7 +559,7 @@ app.post('/api/team/users/create', async (c) => {
     if (b.role === 'owner' && u.role !== 'owner') return c.json({ error: '只有老板可以创建老板账号' }, 403);
     const workspace_id = u.role === 'owner' ? (b.workspace_id ?? 'default') : (u.workspace_id || 'default');
     const created = db.createUser({ username: b.username, password: b.password, display_name: b.display_name, role: b.role || 'sales', workspace_id });
-    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(created.id, b.wa_accounts);
+    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(created.id, allowedWaAccountIds(created.workspace_id, b.wa_accounts));
     db.addAudit(u, 'team.create', created.username, `role=${created.role} ws=${created.workspace_id}`);
     return c.json({ ok: true, user: created });
   } catch (e) { return c.json({ error: e.message || '创建失败' }, 400); }
@@ -556,9 +581,14 @@ app.put('/api/team/users/:id', async (c) => {
     if (me.role !== 'owner' && patch.workspace_id !== undefined) patch.workspace_id = target.workspace_id;
     if (id === 1) delete patch.status; // 主账号（老板本人）不允许被停用
     const updated = db.updateUser(id, patch);
-    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(id, b.wa_accounts);
+    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(id, allowedWaAccountIds(updated.workspace_id, b.wa_accounts));
+    else if (patch.workspace_id !== undefined && (patch.workspace_id || 'default') !== (target.workspace_id || 'default')) {
+      // 切换工作空间后，自动清掉不属于新工作空间的旧账号绑定
+      const keep = allowedWaAccountIds(updated.workspace_id, db.userWaAccountIds(id));
+      db.setUserWaAccounts(id, keep);
+    }
     if (patch.password !== undefined || patch.status !== undefined) purgeUserSessions(id); // 改密/启停后旧会话立即失效
-    db.addAudit(me, 'team.update', updated.username, Object.keys(patch).join(','));
+    db.addAudit(me, 'team.update', updated.username, Object.keys(patch).concat(Array.isArray(b.wa_accounts) ? ['wa_accounts'] : []).join(','));
     return c.json({ ok: true, user: updated });
   } catch (e) { return c.json({ error: e.message || '保存失败' }, 400); }
 });
@@ -665,7 +695,7 @@ app.get('/api/contacts', (c) => {
   const user = curUser(c);
   const scope = scopeOf(c);
   const waFilter = String(c.req.query('account') || '');
-  const etag = `"${sha1(`${filter}|${q}|${limit}|${scope.workspaceId}|${scope.ownerId}|${waFilter}|${db.contactsVersion()}`)}"`;
+  const etag = `"${sha1(`${filter}|${q}|${limit}|${scope.workspaceId}|${scope.ownerId}|${(scope.accountIds || []).join(',')}|${scope.poolOnlyBound ? 1 : 0}|${waFilter}|${db.contactsVersion()}`)}"`;
   if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
   }
