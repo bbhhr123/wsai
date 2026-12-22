@@ -136,7 +136,7 @@ function setupSideCtx() {
     const ws = Array.isArray(state.workspaces) ? state.workspaces : [];
     const showWs = state.user?.role === 'owner' && ws.length > 1;
     wsSel.classList.toggle('hidden', !showWs);
-    wsSel.innerHTML = '<option value="">全部工作空间</option>' + ws.map((w) => `<option value="${esc(w.id)}">${esc(w.name || w.id)}</option>`).join('');
+    wsSel.innerHTML = `<option value="">${window.matchMedia('(max-width: 520px)').matches ? '全部空间' : '全部工作空间'}</option>` + ws.map((w) => `<option value="${esc(w.id)}">${esc(w.name || w.id)}</option>`).join('');
     wsSel.value = state.wsScope || '';
     wsSel.onchange = () => { state.wsScope = wsSel.value; state.contactsEtag = ''; state.customersEtag = ''; loadContacts(true); if (state.view === 'customers') loadCustomers(); };
   }
@@ -461,6 +461,8 @@ async function boot() {
     renderBell();
     pollNotify();
     connectEvents();
+    // 空闲预热知识库：首次点“知识库”不再等接口/渲染，切换毫秒级
+    setTimeout(() => { if (can('kb.read') && !state.kb.data) loadKbManage(); }, 900);
   } catch (e) {
     if (e.message !== '未登录') {
       console.warn(e);
@@ -579,7 +581,7 @@ $('#tabKb').addEventListener('click', () => setView('kb'));
 $('#btnKbBack').addEventListener('click', () => setView('chats'));
 
 // ---------- 知识库管理选项卡（分类展示 + 增删改 + 补充资料与提示词） ----------
-function loadReceptionKnowledge(){return window.ReceptionKnowledge.show()}
+function loadReceptionKnowledge(force = false){return window.ReceptionKnowledge.show(force)}
 window.ReceptionKnowledge.init({api,toast});
 function kbCurrentLib() {
   const d = state.kb.data;
@@ -676,6 +678,7 @@ async function loadKbManage(showToast = false) {
     if (seq !== state.kb.loadSeq) return;
     if (!d || !d.general || !d.industry) throw new Error('知识库数据格式异常');
     state.kb.data = d;
+    state.kb.lastManageAt = Date.now();
     renderKbView();
     refreshKbStats();
     if (showToast) toast('知识库已刷新');
@@ -716,8 +719,9 @@ async function loadKbNotes(force = false) {
 }
 function openKbView() {
   renderKbView();
-  loadKbManage();
-  loadKbNotes();
+  // 秒开：缓存仍新鲜时不重复拉取整库，手动“刷新”或保存后再强制更新
+  if (!state.kb.data || Date.now() - (state.kb.lastManageAt || 0) > 20000) loadKbManage();
+  if (!state.kb.notesLoaded) loadKbNotes();
 }
 function openKbEditor(action, index) {
   const lib = state.kb.lib;
@@ -876,6 +880,7 @@ $('#kbEditCancel').addEventListener('click', () => { state.kb.editing = null; hi
 $('#btnKbRefresh').addEventListener('click', async () => {
   state.kb.notesLoaded = false;
   await loadKbManage(true);
+  if (state.kb.lib === 'reception') await loadReceptionKnowledge(true);
   if (state.kb.lib === 'notes') await loadKbNotes(true);
 });
 $('#btnSaveKbNotes').addEventListener('click', async () => {
@@ -2785,6 +2790,80 @@ $('#btnSuggest').addEventListener('click', () => {
 });
 
 // ---------- 附件 / 表情 / 快捷回复 ----------
+// 弹出菜单挂到 body 并使用 fixed 动态锚定触发按钮，彻底避免被输入区裁剪或位置跑偏
+const COMPOSER_POP_IDS = ['attachMenu', 'emojiPanel', 'quickPanel'];
+const composerPopAnchors = new Map();
+function ensureComposerPopsInBody() {
+  for (const id of COMPOSER_POP_IDS) { const el = document.getElementById(id); if (el && el.parentElement !== document.body) document.body.appendChild(el); }
+}
+function positionComposerPop(el, anchor, settled) {
+  if (!el || el.classList.contains('hidden')) return;
+  const trigger = anchor || composerPopAnchors.get(el) || $('#btnAttach');
+  if (anchor) composerPopAnchors.set(el, anchor);
+  if (!trigger) return;
+  const r = trigger.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const layoutW = document.documentElement.clientWidth || window.innerWidth;
+  const layoutH = document.documentElement.clientHeight || window.innerHeight;
+  const vw = Math.min(layoutW, vv && vv.width ? vv.width : layoutW);
+  const vh = Math.min(layoutH, vv && vv.height ? vv.height : layoutH);
+  const ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+  const gap = 10, pad = 8;
+  el.style.position = 'fixed'; el.style.right = 'auto'; el.style.bottom = 'auto';
+  // 先解除旧 max-height 限制再取自然尺寸，避免 max-height 裁剪把测量高度压小、导致面板压住触发按钮
+  el.style.maxWidth = Math.max(120, Math.floor(vw - pad * 2)) + 'px';
+  el.style.maxHeight = 'none';
+  const pw = Math.min(el.offsetWidth || 200, vw - pad * 2);
+  const ph = el.offsetHeight || 0;
+  let left;
+  if (el.id === 'quickPanel') {
+    const cm = document.querySelector('#chatView .composer-main');
+    const cr = cm ? cm.getBoundingClientRect() : r;
+    left = cr.left + 6;
+  } else if (el.id === 'attachMenu') {
+    left = r.left;
+  } else {
+    left = r.left - 8;
+  }
+  left = Math.max(ox + pad, Math.min(left, ox + vw - pw - pad));
+  let top = r.top - ph - gap;
+  let placement = 'top';
+  if (top < oy + pad) { placement = 'bottom'; top = r.bottom + gap; }
+  if (top + ph > oy + vh - pad) top = Math.max(oy + pad, oy + vh - ph - pad);
+  el.dataset.placement = placement;
+  el.style.left = Math.round(left) + 'px';
+  el.style.top = Math.round(top) + 'px';
+  el.style.maxHeight = Math.max(80, Math.floor((placement === 'top' ? r.top - gap - pad - oy : oy + vh - gap - pad - r.bottom))) + 'px';
+  // 部分布局（如移动端滚动条/动态内容）会在打开后的下一帧微调输入栏位置，补一次结算校正
+  if (!settled) requestAnimationFrame(() => { if (!el.classList.contains('hidden')) positionComposerPop(el, undefined, true); });
+}
+let composerPopRaf = 0;
+function repositionOpenComposerPops() {
+  if (composerPopRaf) return;
+  composerPopRaf = requestAnimationFrame(() => {
+    composerPopRaf = 0;
+    for (const id of COMPOSER_POP_IDS) { const el = document.getElementById(id); if (el && !el.classList.contains('hidden')) positionComposerPop(el); }
+  });
+}
+ensureComposerPopsInBody();
+// 移动端锁定缩放：阻止 iOS 手势缩放与双指触摸缩放（输入框字号同时在 CSS 中固定为 16px，避免聚焦自动放大）
+if (!window.__wsaiZoomLock) {
+  window.__wsaiZoomLock = true;
+  try { document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false }); } catch {}
+  try { document.addEventListener('gesturechange', (e) => e.preventDefault(), { passive: false }); } catch {}
+  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener('dblclick', (e) => { if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && e.target && e.target.closest && e.target.closest('#chatView .messages, #chatView .bubble, .composer, button, .chip')) e.preventDefault(); }, { passive: false });
+}
+for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, repositionOpenComposerPops, { passive: true });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', repositionOpenComposerPops, { passive: true });
+  window.visualViewport.addEventListener('scroll', repositionOpenComposerPops, { passive: true });
+}
+window.addEventListener('scroll', repositionOpenComposerPops, { passive: true, capture: true });
+if (window.ResizeObserver) {
+  const cm = document.querySelector('#chatView .composer-main');
+  if (cm) new ResizeObserver(repositionOpenComposerPops).observe(cm);
+}
 function insertAtCursor(text) {
   const el = $('#msgInput');
   const start = el.selectionStart ?? el.value.length;
@@ -2799,8 +2878,12 @@ $('#btnEmoji').addEventListener('click', (e) => {
   $('#attachMenu').classList.add('hidden');
   $('#quickPanel').classList.add('hidden');
   const panel = $('#emojiPanel');
-  panel.innerHTML = EMOJIS.map((e) => `<button type="button" class="emoji-btn">${e}</button>`).join('');
+  if (!panel.dataset.ready) {
+    panel.innerHTML = EMOJIS.map((e) => `<button type="button" class="emoji-btn">${e}</button>`).join('');
+    panel.dataset.ready = '1';
+  }
   panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden')) positionComposerPop(panel, $('#btnEmoji'));
 });
 $('#emojiPanel').addEventListener('click', (e) => {
   const b = e.target.closest('.emoji-btn'); if (!b) return;
@@ -2810,7 +2893,9 @@ $('#btnAttach').addEventListener('click', (e) => {
   e.stopPropagation();
   $('#emojiPanel').classList.add('hidden');
   $('#quickPanel').classList.add('hidden');
-  $('#attachMenu').classList.toggle('hidden');
+  const menu = $('#attachMenu');
+  menu.classList.toggle('hidden');
+  if (!menu.classList.contains('hidden')) positionComposerPop(menu, $('#btnAttach'));
 });
 $('#attachMenu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-attach]'); if (!b) return;
@@ -2925,6 +3010,7 @@ async function openQuickPanel() {
   const p = $('#quickPanel');
   p.classList.remove('hidden');
   renderQuickPanel();
+  positionComposerPop(p, $('#btnAttach'));
 }
 function renderQuickPanel() {
   const p = $('#quickPanel'); if (!p || p.classList.contains('hidden')) return;
@@ -2948,6 +3034,7 @@ function renderQuickPanel() {
       await loadQuickReplies(); renderQuickPanel(); toast('已添加快捷回复');
     } catch (e) { toast(e.message); }
   });
+  requestAnimationFrame(() => positionComposerPop(p));
 }
 
 // ---------- 转发弹窗 ----------
@@ -4853,9 +4940,9 @@ $('#btnLogout')?.addEventListener('click', async () => {
 
 // ================= v0.11.0 会话栏拖拽调宽（仅桌面；记忆宽度、双击复位、键盘可调） =================
 const SIDEBAR_W_KEY = 'wsai_sidebar_w';
-const SIDEBAR_MIN_W = 320, SIDEBAR_MAX_W = 560;
+const SIDEBAR_MIN_W = 320, SIDEBAR_MAX_W = 680;
 const sidebarEl = $('#sidebar');
-function sidebarWidthLimit() { return Math.min(SIDEBAR_MAX_W, Math.max(360, Math.round(window.innerWidth * 0.36))); }
+function sidebarWidthLimit() { return Math.min(SIDEBAR_MAX_W, Math.max(380, Math.round(window.innerWidth * 0.38))); }
 function setSidebarWidth(px, persist) {
   if (!sidebarEl) return null;
   if (window.innerWidth <= 860) {
