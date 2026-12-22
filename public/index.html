@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=73d69fb08bb972f9">
+  <link rel="stylesheet" href="/workbench.css?v=5635c8f8934fae39">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230f7d6e'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -32,6 +32,19 @@
     <symbol id="ic-send" viewBox="0 0 24 24"><path d="m3 11 18-8-8 18-2.5-7.5Z"/><path d="M10.5 13.5 21 3"/></symbol>
     <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
     <symbol id="ic-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="ic-trend" viewBox="0 0 24 24"><path d="M3 17.5 9 11l4 4 8-9"/><path d="M15 6h6v6"/></symbol>
+    <symbol id="ic-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.7 4 5.7 4 9s-1.4 6.3-4 9c-2.6-2.7-4-5.7-4-9s1.4-6.3 4-9Z"/></symbol>
+    <symbol id="ic-zap" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L9.5 22 19.5 9.5H13Z"/></symbol>
+    <symbol id="ic-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.3l3.4 2"/></symbol>
+    <symbol id="ic-tag" viewBox="0 0 24 24"><path d="m3.5 12.2 8.3 8.3 8.7-8.7V4.2h-7.6Z"/><circle cx="15.5" cy="8.5" r="1.2"/></symbol>
+    <symbol id="ic-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="ic-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z"/></symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10.5l5 5 5-5M4 20h16"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="ic-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="ic-wallet" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><rect x="3.5" y="8" width="17" height="12" rx="2.5"/><path d="M16 14h2"/></symbol>
+    <symbol id="ic-package" viewBox="0 0 24 24"><path d="m12 2.8 8.5 4.4v9.6L12 21.2l-8.5-4.4V7.2Z"/><path d="M3.8 7.5 12 12l8.2-4.5M12 12v9"/></symbol>
+    <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   </svg>
   <!-- 启动校验：登录态确认前只显示这里，杜绝先闪出主界面再跳登录页 -->
   <div id="bootView" class="boot-view">
@@ -187,6 +200,10 @@
     <section id="docsView" class="docs-view hidden">
       <div class="docs-head">
         <button id="btnDocsBack" class="icon-btn mobile-back" title="返回聊天">←</button>
+        <div class="view-title docs-title">
+          <span class="view-title-ic vti-violet"><svg class="ic" aria-hidden="true"><use href="#ic-file"></use></svg></span>
+          <div class="view-title-tx"><b>单证与履约</b><small>报价单 · 形式发票 · 订单履约 · 商机漏斗</small></div>
+        </div>
         <div class="docs-tabs" id="docsTabs">
           <button data-dt="quotation" class="chip active">报价单 Quotation</button>
           <button data-dt="pi" class="chip">形式发票 PI</button>
@@ -293,8 +310,10 @@
     <section id="customersView" class="customers-view hidden">
       <div class="cust-head">
         <button id="btnCustBack" class="icon-btn mobile-back" title="返回聊天">←</button>
-        <b>客户管理</b>
-        <span id="custStats" class="muted"></span>
+        <div class="view-title">
+          <span class="view-title-ic vti-teal"><svg class="ic" aria-hidden="true"><use href="#ic-users"></use></svg></span>
+          <div class="view-title-tx"><b>客户管理</b><small id="custStats" class="muted"></small></div>
+        </div>
         <div class="cust-head-actions">
           <select id="custStage" title="按销售阶段筛选">
             <option value="">全部阶段</option>
@@ -305,7 +324,11 @@
             <option value="won">已成交</option>
             <option value="lost">已流失</option>
           </select>
-          <button id="btnExportCust" class="btn sm" title="导出全部客户到 CSV（Excel 可打开）">⬇ 导出 CSV</button>
+          <button id="btnExportCust" class="btn sm" title="导出全部客户到 CSV（Excel 可打开）"><svg class="ic" aria-hidden="true"><use href="#ic-download"></use></svg> 导出 CSV</button>
+        </div>
+        <div class="cust-search-wrap">
+          <svg class="ic" aria-hidden="true"><use href="#ic-search"></use></svg>
+          <input id="custSearch" placeholder="搜索 姓名 / 号码 / 国家 / 备注 / 标签 / 编号">
         </div>
         <div class="cust-filters" id="custFilters">
           <button data-cf="all" class="chip active">全部</button>
@@ -319,8 +342,8 @@
           <button data-cf="closed" class="chip">已结束</button>
           <button data-cf="tagged" class="chip">有标签</button>
         </div>
-        <input id="custSearch" placeholder="搜索 姓名 / 号码 / 国家 / 备注 / 标签 / 编号">
       </div>
+      <div id="custKpis" class="kpi-grid" aria-label="客户概览"></div>
       <div class="cust-table-wrap">
         <table class="cust-table">
           <thead><tr>
@@ -336,7 +359,10 @@
     <section id="kbView" class="kb-view hidden">
       <div class="kb-head">
         <button id="btnKbBack" class="icon-btn mobile-back" title="返回聊天">←</button>
-        <b>知识库</b>
+        <div class="view-title kb-title">
+          <span class="view-title-ic vti-amber"><svg class="ic" aria-hidden="true"><use href="#ic-book"></use></svg></span>
+          <div class="view-title-tx"><b>知识库</b><small>接待知识 · 通用销售库 · 行业库 · 补充规则</small></div>
+        </div>
         <div class="kb-lib-tabs" id="kbLibTabs">
           <button data-kblib="reception" class="chip active">当前接待知识</button>
           <button data-kblib="general" class="chip">历史通用库</button>
@@ -497,76 +523,171 @@
   <!-- 团队 · WhatsApp 多账号 · 权限（owner/admin） -->
   <div id="teamModal" class="modal hidden">
     <div class="modal-card team-card">
-      <div class="modal-head"><b>团队 · WhatsApp 账号 · 权限</b><button class="icon-btn modal-close" data-close="teamModal">✕</button></div>
+      <div class="modal-head team-head">
+        <div class="team-head-title">
+          <span class="team-head-ic"><svg class="ic" aria-hidden="true"><use href="#ic-shield"></use></svg></span>
+          <div><b>团队 · WhatsApp 账号 · 权限</b><small>多账号接入、成员角色、工作空间与操作审计</small></div>
+        </div>
+        <button class="icon-btn modal-close" data-close="teamModal" aria-label="关闭团队与权限">✕</button>
+      </div>
       <div id="teamModalBody" class="modal-body"></div>
     </div>
   </div>
 
   <!-- 设置弹窗 -->
   <div id="settingsModal" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-head"><b>AI 与工作台设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
-      <div class="modal-body">
-        <div class="set-sec"><span class="set-sec-no">01</span><div><b>报价与接待规则</b><small>起订量、客户评级门槛与默认对外口径</small></div></div>
-        <div class="grid3">
-          <label>每款最低起订量（件/款）<input id="setMoqStyle" type="number" min="1"></label>
-          <label>每单最低起订量（件/单）<input id="setMoqOrder" type="number" min="1"></label>
-          <label>A 类最低分<input id="setAMin" type="number" step="0.5"></label>
+    <div class="modal-card settings-card">
+      <div class="modal-head settings-head">
+        <div class="settings-head-title">
+          <span class="settings-head-ic"><svg class="ic" aria-hidden="true"><use href="#ic-settings"></use></svg></span>
+          <div><b>AI 与工作台设置</b><small>接待规则、公司身份、自动跟进与模型服务 · 仅管理员可见</small></div>
         </div>
-        <p class="muted" style="font-size:12px;margin:-4px 0 0">两个起订量独立设置：每款=单个款式的最低数量；每单=整张订单的最低数量。AI 回答客户 MOQ 时会同时说明这两个口径。</p>
-        <div class="set-sec"><span class="set-sec-no">02</span><div><b>公司资料与对外身份</b><small>官网、地址、简介、业务员称呼和付款物流政策</small></div></div>
-        <label>公司名称<textarea id="setName" rows="2" maxlength="300"></textarea></label>
-        <div class="grid2">
-          <label>官网<textarea id="setWebsite" rows="2" maxlength="300"></textarea></label>
-          <label>对外地址（只写 China）<textarea id="setAddress" rows="2" maxlength="300"></textarea></label>
-        </div>
-        <label>公司简介（英文一句）<textarea id="setIntro" rows="2" maxlength="1500" placeholder="Company profile in one or two English sentences"></textarea></label>
-        <div class="grid2">
-          <label>业务员姓名（AI 对外身份，中文）<input id="setAgentName" type="text" maxlength="30" placeholder="高"></label>
-          <label>英文称呼（客户看到的英文名）<input id="setAgentNameEn" type="text" maxlength="30" placeholder="Gao"></label>
-        </div>
-        <label>微信号（客户索要微信时 AI 自动发给客户）<input id="setWechat" type="text" maxlength="64" placeholder="填写你的微信号，例如 orientcarry88；留空则 AI 不主动提供微信"></label>
-        <p class="muted" style="font-size:12px;margin:-2px 0 0">换人或转卖时：在这里修改业务员姓名、公司资料、微信号、官网、API Key 和模型即可，AI 身份和话术会自动跟随新资料。</p>
-        <div class="grid2">
-          <label>起订量补充说明（可选，不要写与上面冲突的数字）<input id="setMoqNote" type="text" placeholder="如：混色/定制款以业务员确认为准"></label>
-          <label>付款方式<input id="setPayment" type="text"></label>
-        </div>
-        <label>物流口径<textarea id="setShipping" rows="2" maxlength="800" placeholder="如：FOB / CIF 以具体报价单为准；运费按实际询价确认"></textarea></label>
-        <label>样品政策（硬性 AI 规定：默认样品收费、不主动提寄样）<textarea id="setSamplePolicy" rows="2" maxlength="500" placeholder="样品收费：不主动提出邮寄样品或安排做样；只有客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。"></textarea></label>
-        <p class="muted" style="font-size:12px;margin:-2px 0 0">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
+        <button class="icon-btn modal-close" data-close="settingsModal" aria-label="关闭设置">✕</button>
+      </div>
+      <div class="settings-shell">
+        <nav class="settings-nav" id="settingsNav" aria-label="设置分区">
+          <button type="button" class="settings-nav-item active" data-set-tab="quote">
+            <span class="sn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-zap"></use></svg></span>
+            <span class="sn-tx"><b>报价与接待规则</b><small>起订量 · 评级门槛</small></span>
+            <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
+          </button>
+          <button type="button" class="settings-nav-item" data-set-tab="company">
+            <span class="sn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span>
+            <span class="sn-tx"><b>公司资料与身份</b><small>官网 · 简介 · 业务员</small></span>
+            <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
+          </button>
+          <button type="button" class="settings-nav-item" data-set-tab="followup">
+            <span class="sn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-clock"></use></svg></span>
+            <span class="sn-tx"><b>自动跟进与提醒</b><small>沉默间隔 · 跟进上限</small></span>
+            <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
+          </button>
+          <button type="button" class="settings-nav-item" data-set-tab="ai">
+            <span class="sn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-spark"></use></svg></span>
+            <span class="sn-tx"><b>AI 模型服务</b><small>主模型 · 兜底 · 供应商</small></span>
+            <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
+          </button>
+          <div class="settings-nav-foot">
+            <span class="settings-saved-pill"><i class="dot ok"></i> 云端配置 · 加密保存</span>
+            <small>保存后下一轮 AI 回复立即生效；Key 只保存在服务器，不会回传浏览器。</small>
+          </div>
+        </nav>
+        <div class="modal-body settings-body" id="settingsBody">
+          <section class="settings-pane active" data-set-pane="quote">
+            <div class="set-sec"><span class="set-sec-no">01</span><div><b>报价与接待规则</b><small>起订量、客户评级门槛与默认对外口径</small></div></div>
+            <div class="set-card">
+              <div class="grid3">
+                <label>每款最低起订量（件/款）<input id="setMoqStyle" type="number" min="1"></label>
+                <label>每单最低起订量（件/单）<input id="setMoqOrder" type="number" min="1"></label>
+                <label>A 类最低分<input id="setAMin" type="number" step="0.5"></label>
+              </div>
+              <p class="muted set-tip">两个起订量独立设置：每款=单个款式的最低数量；每单=整张订单的最低数量。AI 回答客户 MOQ 时会同时说明这两个口径。</p>
+            </div>
+            <div class="set-summary" aria-label="当前报价规则摘要">
+              <div class="set-sum-card">
+                <span class="set-sum-ic"><svg class="ic" aria-hidden="true"><use href="#ic-layers"></use></svg></span>
+                <div class="set-sum-tx"><small>每款起订 · 单款</small><b id="sumMoqStyle">—</b><span>单款式最低数量</span></div>
+              </div>
+              <div class="set-sum-card">
+                <span class="set-sum-ic"><svg class="ic" aria-hidden="true"><use href="#ic-package"></use></svg></span>
+                <div class="set-sum-tx"><small>每单起订 · 整单</small><b id="sumMoqOrder">—</b><span>整张订单最低数量</span></div>
+              </div>
+              <div class="set-sum-card">
+                <span class="set-sum-ic"><svg class="ic" aria-hidden="true"><use href="#ic-star"></use></svg></span>
+                <div class="set-sum-tx"><small>A 类客户门槛</small><b id="sumAMin">—</b><span>达到该分数优先跟进</span></div>
+              </div>
+              <div class="set-sum-note"><svg class="ic" aria-hidden="true"><use href="#ic-zap"></use></svg><span>保存后 AI 回复会立即按以上口径说明 MOQ 与客户优先级；修改输入框时上方摘要同步预览。</span></div>
+            </div>
+            <div class="set-preview">
+              <div class="set-preview-title"><span class="set-sum-ic"><svg class="ic" aria-hidden="true"><use href="#ic-spark"></use></svg></span><div><b>AI 对外口径预览</b><small>保存后，AI 会按以下方式自然地向客户说明，不会生硬背规则</small></div></div>
+              <div class="set-preview-row"><span class="sp-tag">客户问 MOQ</span><p>“Our MOQ is <b id="pvMoqStyle">30</b> pcs per style, and <b id="pvMoqOrder">300</b> pcs per order. Mixed colors are negotiable.”</p></div>
+              <div class="set-preview-row"><span class="sp-tag">A 类客户</span><p>客户评分达到 <b id="pvAMin">5.5</b> 分即进入 A 类 → 优先回复、优先核价与跟进提醒。</p></div>
+              <div class="set-preview-row"><span class="sp-tag">生效方式</span><p>点击下方“保存设置”后下一轮 AI 回复立即生效；仅管理员可见，Key 不会回传浏览器。</p></div>
+            </div>
+          </section>
 
-        <div class="set-sec"><span class="set-sec-no">03</span><div><b>自动跟进与沉默提醒</b><small>控制 AI 什么时候跟进，以及每位客户最多跟进多少次</small></div></div>
-        <div class="llm-box">
-          <div class="llm-title">整体沉默跟进开关（AI 自动跟进）</div>
-          <div class="grid3">
-            <label>整体沉默跟进开关<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
-            <label>沉默间隔（分钟）<input id="setFollowAfter" type="number" min="15" max="1440" placeholder="15-1440"></label>
-            <label>每客户最多跟进次数<input id="setFollowMax" type="number" min="1" max="10" placeholder="1-10"></label>
-          </div>
-          <p class="muted" style="font-size:12px;margin:0">按设置严格生效（沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次）：① 只有「打开 AI 接待 + 整体开关开 + 该客户聊天框上方沉默跟进开关开」才检测自动跟进；② 每次严格等够设置的分钟数，次数严格不超过设置上限；③ 累计达到上限后，该客户永久不再自动沉默跟进（客户主动来消息时 AI 仍会正常接待回复）；④ 客户约定“明天/晚点/看完再聊”、明确拒绝或人工接管期间不跟进。</p>
-        </div>
+          <section class="settings-pane" data-set-pane="company">
+            <div class="set-sec"><span class="set-sec-no">02</span><div><b>公司资料与对外身份</b><small>官网、地址、简介、业务员称呼和付款物流政策</small></div></div>
+            <div class="set-card">
+              <div class="set-card-title"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg><div><b>公司对外资料</b><small>AI 向客户介绍公司与官网时使用</small></div></div>
+              <label>公司名称<textarea id="setName" rows="2" maxlength="300"></textarea></label>
+              <div class="grid2">
+                <label>官网<textarea id="setWebsite" rows="2" maxlength="300"></textarea></label>
+                <label>对外地址（只写 China）<textarea id="setAddress" rows="2" maxlength="300"></textarea></label>
+              </div>
+              <label>公司简介（英文一句）<textarea id="setIntro" rows="2" maxlength="1500" placeholder="Company profile in one or two English sentences"></textarea></label>
+            </div>
+            <div class="set-card">
+              <div class="set-card-title"><svg class="ic" aria-hidden="true"><use href="#ic-user"></use></svg><div><b>业务员对外身份</b><small>AI 以真实业务员身份与客户沟通</small></div></div>
+              <div class="grid2">
+                <label>业务员姓名（AI 对外身份，中文）<input id="setAgentName" type="text" maxlength="30" placeholder="高"></label>
+                <label>英文称呼（客户看到的英文名）<input id="setAgentNameEn" type="text" maxlength="30" placeholder="Gao"></label>
+              </div>
+              <label>微信号（客户索要微信时 AI 自动发给客户）<input id="setWechat" type="text" maxlength="64" placeholder="填写你的微信号，例如 orientcarry88；留空则 AI 不主动提供微信"></label>
+              <p class="muted set-tip">换人或转卖时：在这里修改业务员姓名、公司资料、微信号、官网、API Key 和模型即可，AI 身份和话术会自动跟随新资料。</p>
+            </div>
+            <div class="set-card">
+              <div class="set-card-title"><svg class="ic" aria-hidden="true"><use href="#ic-file"></use></svg><div><b>报价与交易政策</b><small>付款、物流、样品口径（不要写与起订量冲突的数字）</small></div></div>
+              <div class="grid2">
+                <label>起订量补充说明（可选，不要写与上面冲突的数字）<input id="setMoqNote" type="text" placeholder="如：混色/定制款以业务员确认为准"></label>
+                <label>付款方式<input id="setPayment" type="text"></label>
+              </div>
+              <label>物流口径<textarea id="setShipping" rows="2" maxlength="800" placeholder="如：FOB / CIF 以具体报价单为准；运费按实际询价确认"></textarea></label>
+              <label>样品政策（硬性 AI 规定：默认样品收费、不主动提寄样）<textarea id="setSamplePolicy" rows="2" maxlength="500" placeholder="样品收费：不主动提出邮寄样品或安排做样；只有客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。"></textarea></label>
+              <p class="muted set-tip">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
+            </div>
+          </section>
 
-        <div class="set-sec"><span class="set-sec-no">04</span><div><b>AI 模型服务</b><small>对话、翻译与深度思考模型，以及各供应商 Key</small></div></div>
-        <div class="llm-box">
-          <div class="llm-title">AI 模型服务</div>
-          <div class="grid2">
-            <label>对话/成交模型（主）<select id="setModelChat"></select></label>
-            <label>对话/成交兜底备用模型<select id="setModelChatFb"></select></label>
-            <label>翻译模型（主）<select id="setModelTrans"></select></label>
-            <label>翻译兜底备用模型<select id="setModelTransFb"></select></label>
-          </div>
-          <div class="grid2">
-            <label>深度思考（AI 对话与建议）<select id="setThinking">
-              <option value="0">关闭（默认 · 更快更省 token）</option>
-              <option value="1">开启（更慢 · 消耗更多 token）</option>
-            </select></label>
-            <div class="llm-thinking-note muted">翻译始终关闭深度思考；GLM-5.4 / GLM-5.3-Flash 等强制思考型号会自动用 enabled + reasoning_effort=low，其余可开关模型关闭时会显式传关闭字段。</div>
-          </div>
-          <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
-          <p class="muted" style="font-size:12px;margin:4px 0 0">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。点供应商的「测试」会先自动获取该品牌全部模型（并刷新下拉框），再实测对话连通性。主模型失败时自动切到上面选择的兜底备用模型（未选则不切换）。</p>
+          <section class="settings-pane" data-set-pane="followup">
+            <div class="set-sec"><span class="set-sec-no">03</span><div><b>自动跟进与沉默提醒</b><small>控制 AI 什么时候跟进，以及每位客户最多跟进多少次</small></div></div>
+            <div class="set-flow" aria-hidden="true">
+              <div class="set-flow-step"><span>01</span><div><b>触发条件</b><small>AI 接待开 + 总开关开 + 该客户开关开</small></div></div>
+              <i class="set-flow-arrow">→</i>
+              <div class="set-flow-step"><span>02</span><div><b>等待沉默间隔</b><small>达到设定分钟数且客户未回复</small></div></div>
+              <i class="set-flow-arrow">→</i>
+              <div class="set-flow-step"><span>03</span><div><b>按上限跟进</b><small>达到次数上限后永久停止自动跟进</small></div></div>
+            </div>
+            <div class="set-card">
+              <div class="llm-box">
+                <div class="llm-title">整体沉默跟进开关（AI 自动跟进）</div>
+                <div class="grid3">
+                  <label>整体沉默跟进开关<select id="setFollowEnabled"><option value="1">开启</option><option value="0">关闭</option></select></label>
+                  <label>沉默间隔（分钟）<input id="setFollowAfter" type="number" min="15" max="1440" placeholder="15-1440"></label>
+                  <label>每客户最多跟进次数<input id="setFollowMax" type="number" min="1" max="10" placeholder="1-10"></label>
+                </div>
+                <p class="muted set-tip">按设置严格生效（沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次）：① 只有「打开 AI 接待 + 整体开关开 + 该客户聊天框上方沉默跟进开关开」才检测自动跟进；② 每次严格等够设置的分钟数，次数严格不超过设置上限；③ 累计达到上限后，该客户永久不再自动沉默跟进（客户主动来消息时 AI 仍会正常接待回复）；④ 客户约定“明天/晚点/看完再聊”、明确拒绝或人工接管期间不跟进。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-set-pane="ai">
+            <div class="set-sec"><span class="set-sec-no">04</span><div><b>AI 模型服务</b><small>对话、翻译与深度思考模型，以及各供应商 Key</small></div></div>
+            <div class="set-card">
+              <div class="llm-box">
+                <div class="llm-title">AI 模型服务</div>
+                <div class="grid2">
+                  <label>对话/成交模型（主）<select id="setModelChat"></select></label>
+                  <label>对话/成交兜底备用模型<select id="setModelChatFb"></select></label>
+                  <label>翻译模型（主）<select id="setModelTrans"></select></label>
+                  <label>翻译兜底备用模型<select id="setModelTransFb"></select></label>
+                </div>
+                <div class="grid2">
+                  <label>深度思考（AI 对话与建议）<select id="setThinking">
+                    <option value="0">关闭（默认 · 更快更省 token）</option>
+                    <option value="1">开启（更慢 · 消耗更多 token）</option>
+                  </select></label>
+                  <div class="llm-thinking-note muted">翻译始终关闭深度思考；GLM-5.4 / GLM-5.3-Flash 等强制思考型号会自动用 enabled + reasoning_effort=low，其余可开关模型关闭时会显式传关闭字段。</div>
+                </div>
+                <div id="llmProviders" class="llm-providers"><span class="muted">加载模型服务中…</span></div>
+                <p class="muted set-tip">Key 只保存在服务器，不会回传到浏览器；留空表示不修改。点供应商的「测试」会先自动获取该品牌全部模型（并刷新下拉框），再实测对话连通性。主模型失败时自动切到上面选择的兜底备用模型（未选则不切换）。</p>
+              </div>
+            </div>
+          </section>
         </div>
-        <div class="modal-foot">
-          <span id="setMsg" class="muted"></span>
+      </div>
+      <div class="modal-foot settings-foot">
+        <span id="setMsg" class="muted"></span>
+        <div class="sf-actions">
+          <button type="button" class="btn" data-close="settingsModal">取消</button>
           <button id="btnSaveSettings" class="btn primary">保存设置</button>
         </div>
       </div>
@@ -593,7 +714,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=4b4099e506b35990"></script>
+  <script src="/app.js?v=ff63a1c9f824177d"></script>
   <script src="/workbench.js?v=931e556a959ea0b0"></script>
 </body>
 </html>

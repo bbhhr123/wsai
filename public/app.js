@@ -926,6 +926,20 @@ function renderCustomers() {
   if (csig === state.customersSig) return;
   state.customersSig = csig;
   $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
+  const kpiEl = $('#custKpis');
+  if (kpiEl) {
+    const kpis = [
+      { tone: 'teal', ic: 'ic-users', label: '总客户', val: st.total || 0, sub: `A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0}`, bars: [42, 62, 48, 78, 58, 86] },
+      { tone: 'amber', ic: 'ic-star', label: 'A 类重点', val: st.A || 0, sub: '高意向优先跟进', bars: [30, 45, 58, 52, 72, 66] },
+      { tone: 'green', ic: 'ic-trend', label: '已成交', val: st.won || 0, sub: '累计成交客户', bars: [25, 38, 44, 55, 64, 80] },
+      { tone: 'violet', ic: 'ic-clock', label: '到期待跟进', val: st.followup || 0, sub: '今天需要跟进', bars: [72, 55, 62, 44, 38, 30] },
+    ];
+    kpiEl.innerHTML = kpis.map((k) => `<div class="kpi-card kpi-${k.tone}">
+      <span class="kpi-ic"><svg class="ic" aria-hidden="true"><use href="#${k.ic}"></use></svg></span>
+      <div class="kpi-tx"><small>${k.label}</small><b>${k.val}</b><span>${k.sub}</span></div>
+      <span class="kpi-bars" aria-hidden="true">${k.bars.map((h) => `<i style="height:${h}%"></i>`).join('')}</span>
+    </div>`).join('');
+  }
   const body = $('#custBody');
   if (!list.length) {
     body.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center;padding:28px">没有符合条件的客户</td></tr>';
@@ -3573,10 +3587,42 @@ function renderSettingsModels() {
   renderLlmProviders();
 }
 
+/** 设置中心分区切换：只切换当前面板，保留全部表单值与权限逻辑 */
+function setSettingsTab(tab) {
+  const nav = $('#settingsNav');
+  const body = $('#settingsBody');
+  if (!nav || !body) return;
+  const tabs = [...nav.querySelectorAll('[data-set-tab]')];
+  const panes = [...body.querySelectorAll('[data-set-pane]')];
+  const valid = tabs.some((b) => b.dataset.setTab === tab) ? tab : 'quote';
+  tabs.forEach((b) => { const on = b.dataset.setTab === valid; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+  panes.forEach((p) => { const on = p.dataset.setPane === valid; p.classList.toggle('active', on); p.hidden = !on; });
+  body.scrollTop = 0;
+}
+$('#settingsNav')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-set-tab]');
+  if (!b) return;
+  setSettingsTab(b.dataset.setTab);
+});
+function updateQuoteSummary() {
+  const n = (v, fb) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : fb; };
+  const st = n($('#setMoqStyle')?.value, 30);
+  const od = n($('#setMoqOrder')?.value, 300);
+  const am = Number($('#setAMin')?.value);
+  const aTxt = Number.isFinite(am) && am > 0 ? `${am} 分` : '未设置';
+  if ($('#sumMoqStyle')) $('#sumMoqStyle').textContent = `${st} 件/款`;
+  if ($('#sumMoqOrder')) $('#sumMoqOrder').textContent = `${od} 件/单`;
+  if ($('#sumAMin')) $('#sumAMin').textContent = aTxt;
+  if ($('#pvMoqStyle')) $('#pvMoqStyle').textContent = String(st);
+  if ($('#pvMoqOrder')) $('#pvMoqOrder').textContent = String(od);
+  if ($('#pvAMin')) $('#pvAMin').textContent = Number.isFinite(am) && am > 0 ? String(am) : '—';
+}
+['setMoqStyle', 'setMoqOrder', 'setAMin'].forEach((id) => $('#' + id)?.addEventListener('input', updateQuoteSummary));
 async function openSettings() {
   const s = state.settings || {};
   let co = {};
   try { co = JSON.parse(s.company || '{}'); } catch {}
+  setSettingsTab('quote');
   $('#setMoqStyle').value = s.moq_style || s.moq || 30;
   $('#setMoqOrder').value = s.moq_order || 300;
   $('#setAMin').value = s.a_min_score || 5.5;
@@ -3596,6 +3642,7 @@ async function openSettings() {
   $('#setFollowAfter').value = Math.min(1440, Math.max(15, Number(s.ai_followup_after_min) || 180));
   $('#setFollowMax').value = Math.min(10, Math.max(1, Number(s.ai_max_followups) || 3));
   $('#setMsg').textContent = '';
+  updateQuoteSummary();
   showModal('settingsModal');
   await loadLlmCatalog();
   renderSettingsModels();
@@ -4187,6 +4234,11 @@ async function loadFunnel() {
       </div>`;
     }).join('');
     const lostTotal = d.lostTotal || 0;
+    const totalValue = stages.reduce((n, s) => n + (Number(s.value) || 0), 0);
+    const wonCount = stages.find((s) => s.stage === 'won')?.count || 0;
+    const openCount = Math.max(0, (d.total || 0) - lostTotal);
+    const winRate = openCount ? Math.round((wonCount / openCount) * 100) : 0;
+    const moneyShort = (v) => Number(v) >= 1000000 ? '$' + (Number(v) / 1000000).toFixed(1) + 'M' : '$' + money(v);
     const reasonRows = (d.lostReasons || []).map((r) => {
       const pct = lostTotal ? Math.round((r.count / lostTotal) * 100) : 0;
       return `<div class="fn-reason"><span class="fn-reason-name">${esc(r.reason)}</span><span class="fn-reason-bar"><i style="width:${Math.max(r.count ? 6 : 0, pct)}%"></i></span><b>${r.count}</b><small>${pct}%</small></div>`;
@@ -4197,7 +4249,15 @@ async function loadFunnel() {
       <div class="fn-lost-meta">${Number(r.deal_value) > 0 ? `<small>意向 $${money(r.deal_value)}</small>` : ''}<small>${r.lost_ts ? fmtDateTime(r.lost_ts) : fmtTime(r.last_ts)}</small></div>
       <button class="btn sm" data-fn-open="${esc(r.jid)}">看对话</button>
     </article>`).join('');
-    el.innerHTML = `<div class="fn-head"><div><h2>商机漏斗</h2><span class="muted sm">共 ${d.total || 0} 位客户 · 已流失 ${lostTotal} 位 · 更新于 ${esc(new Date(d.now || Date.now()).toLocaleTimeString())}</span></div><button class="btn sm" data-funnel-refresh>刷新</button></div>
+    el.innerHTML = `<div class="fn-hero">
+      <div class="fn-head"><div class="fn-title"><span class="fn-title-ic"><svg class="ic" aria-hidden="true"><use href="#ic-trend"></use></svg></span><div><h2>商机漏斗</h2><span class="muted sm">共 ${d.total || 0} 位客户 · 已流失 ${lostTotal} 位 · 更新于 ${esc(new Date(d.now || Date.now()).toLocaleTimeString())}</span></div></div><button class="btn sm" data-funnel-refresh><svg class="ic" aria-hidden="true"><use href="#ic-refresh"></use></svg> 刷新</button></div>
+      <div class="fn-summary">
+        <div class="fn-sum"><small>客户总数</small><b>${d.total || 0}</b><span>位客户</span></div>
+        <div class="fn-sum fn-sum-teal"><small>意向总金额</small><b>${moneyShort(totalValue)}</b><span>全部阶段合计</span></div>
+        <div class="fn-sum fn-sum-green"><small>已成交</small><b>${wonCount}</b><span>赢单率 ${winRate}%</span></div>
+        <div class="fn-sum fn-sum-violet"><small>推进中</small><b>${openCount - wonCount}</b><span>待转化商机</span></div>
+      </div>
+    </div>
       <div class="fn-stages">${stageCards}</div>
       <div class="fn-grid">
         <div class="fn-card"><h3>输单原因分布</h3><div class="fn-reasons">${reasonRows}</div></div>
@@ -4765,6 +4825,8 @@ boot();
 
 // ================= v0.8.0 团队 · WhatsApp 多账号（每号代理）· 权限 =================
 state.tmEdit = '';       // '' | '__new__' | 账号 id
+state.tmTab = 'accounts'; // 团队弹窗标签页：accounts / members / workspaces / audit
+state.tmData = {};        // 最近一次团队数据缓存，用于标签切换秒开
 state.waCodes = {};      // accountId -> 配对码
 function setUserMenu(open) {
   const pop = $('#userMenuPop');
@@ -4791,6 +4853,7 @@ $('#btnLogout')?.addEventListener('click', async () => {
 
 async function openTeamModal(section = 'wa') {
   state.tmEdit = '';
+  if (section === 'wa') state.tmTab = 'accounts';
   // 已有团队数据时先秒开渲染缓存，再并行拉取最新数据刷新，避免点开弹窗等待两轮网络
   if (Array.isArray(state.teamUsers) && state.teamUsers.length) {
     renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces, roles: state.teamRoles, audit: state.teamAudit || [] });
@@ -4821,6 +4884,7 @@ const WA_STATE_TXT = { connected: ['已连接', 'ok'], qr: ['等待扫码', 'war
 function renderTeamBody(team = {}) {
   const body = $('#teamModalBody');
   if (!body) return;
+  state.tmData = { ...(state.tmData || {}), ...team };
   const accs = state.waAccounts || [];
   const users = team.users || state.teamUsers || [];
   const wss = team.workspaces || state.workspaces || [];
@@ -4831,6 +4895,10 @@ function renderTeamBody(team = {}) {
   const wsName = (id) => wss.find((w) => w.id === id)?.name || id || '—';
   const wsOpts = (sel) => wss.map((w) => `<option value="${esc(w.id)}" ${w.id === sel ? 'selected' : ''}>${esc(w.name || w.id)}</option>`).join('');
   const editing = state.tmEdit ? (accs.find((a) => a.id === state.tmEdit) || { id: '' }) : null;
+  const tab = ['accounts', 'members', 'workspaces', 'audit'].includes(state.tmTab) ? state.tmTab : 'accounts';
+  const targetTab = state.tmEdit ? 'accounts' : tab;
+  const onlineCount = accs.filter((a) => (a.wa?.state || '') === 'connected').length;
+  const enabledCount = accs.filter((a) => a.enabled).length;
 
   const accHtml = accs.map((a) => {
     const w = a.wa || {};
@@ -4838,10 +4906,15 @@ function renderTeamBody(team = {}) {
     const proxyTxt = a.proxy_type ? `${String(a.proxy_type).toUpperCase()} · ${esc(a.proxy_host)}:${a.proxy_port}${a.proxy_user ? ' · 已设账号' : ''}` : '直接连接';
     const code = state.waCodes[a.id];
     const qr = w.qrDataUrl ? `<div class="tm-qr"><img src="${w.qrDataUrl}" alt="QR"><div class="muted">手机 WhatsApp → 已关联的设备 → 扫描二维码</div></div>` : '';
-    return `<div class="tm-acc">
-      <div class="tm-acc-head"><b>${esc(a.name || a.id)}</b><span class="tm-id">${esc(a.id)}</span><span class="tm-tag ${st[1]}">${st[0]}</span>${a.phone ? `<span class="muted">${esc(a.phone)}</span>` : ''}</div>
-      <div class="tm-acc-meta">工作空间：${esc(wsName(a.workspace_id))} · 代理：${proxyTxt} · AI：${a.ai_enabled ? '开' : '关'} · 每日上限：${a.daily_cap || '不限'}</div>
-      ${w.me ? `<div class="tm-acc-meta">已登录：${esc(w.me)}</div>` : ''}
+    return `<div class="tm-acc st-${st[1]}">
+      <div class="tm-acc-head">
+        <span class="tm-acc-ic"><svg class="ic" aria-hidden="true"><use href="#ic-chat"></use></svg></span>
+        <div class="tm-acc-title"><b>${esc(a.name || a.id)}</b><span class="tm-id">${esc(a.id)}</span></div>
+        <span class="tm-tag ${st[1]}"><i class="dot"></i>${st[0]}</span>
+      </div>
+      <div class="tm-acc-meta"><span>工作空间<b>${esc(wsName(a.workspace_id))}</b></span><span>代理<b>${a.proxy_type ? proxyTxt : '直接连接'}</b></span><span> AI 接待<b>${a.ai_enabled ? '开启' : '关闭'}</b></span><span>每日上限<b>${a.daily_cap || '不限'}</b></span></div>
+      ${a.phone ? `<div class="tm-acc-sub"><svg class="ic" aria-hidden="true"><use href="#ic-user"></use></svg>${esc(a.phone)}</div>` : ''}
+      ${w.me ? `<div class="tm-acc-sub"><svg class="ic" aria-hidden="true"><use href="#ic-check"></use></svg>已登录：${esc(w.me)}</div>` : ''}
       ${code ? `<div class="tm-code">配对码：<b>${esc(code)}</b>（手机 WhatsApp → 已关联的设备 → 用手机号码关联 → 输入此码）</div>` : ''}
       ${qr}
       <div class="tm-acc-actions">
@@ -4852,18 +4925,18 @@ function renderTeamBody(team = {}) {
         ${a.id !== 'main' ? `<button class="btn sm danger" data-act="del" data-id="${esc(a.id)}">删除</button>` : ''}
       </div>
     </div>`;
-  }).join('') || '<p class="muted">暂无账号</p>';
+  }).join('') || '<div class="tm-empty"><svg class="ic" aria-hidden="true"><use href="#ic-inbox"></use></svg><b>暂无 WhatsApp 账号</b><span>点击下方按钮接入第一个账号</span></div>';
 
   const accForm = editing ? `
-    <form id="tmAccForm" class="tm-form">
-      <div class="tm-form-title">${state.tmEdit === '__new__' ? '新增 WhatsApp 账号' : `编辑账号 ${esc(editing.id)}`}</div>
+    <form id="tmAccForm" class="tm-form tm-form-card">
+      <div class="tm-form-title"><span class="tm-form-ic"><svg class="ic" aria-hidden="true"><use href="#ic-settings"></use></svg></span><div><b>${state.tmEdit === '__new__' ? '新增 WhatsApp 账号' : `编辑账号 ${esc(editing.id)}`}</b><small>账号 ID、工作空间与独立代理配置</small></div></div>
       <div class="grid3">
         <label>账号 ID（小写字母/数字）<input name="id" value="${esc(editing.id || '')}" ${state.tmEdit === '__new__' ? '' : 'disabled'} placeholder="如 bags2 / yiwu1"></label>
         <label>账号名称<input name="name" value="${esc(editing.name || '')}" placeholder="如 箱包二部 · 义乌号"></label>
         <label>工作空间<select name="workspace_id">${wsOpts(editing.workspace_id || 'default')}</select></label>
       </div>
       <div class="tm-proxy">
-        <div class="tm-form-title">代理设置（每号独立 IP，降低 WhatsApp 风控；不改本机其它软件）</div>
+        <div class="tm-form-title sm"><span class="tm-form-ic"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span><div><b>代理设置（每号独立 IP）</b><small>降低 WhatsApp 风控；不改本机其它软件</small></div></div>
         <div class="grid3">
           <label>连接方式<select name="proxy_type">
             <option value="" ${!editing.proxy_type ? 'selected' : ''}>直接连接（默认）</option>
@@ -4882,72 +4955,127 @@ function renderTeamBody(team = {}) {
       </div>
       <div class="tm-form-foot">
         <button type="button" class="btn" data-act="testproxy">测试网络</button>
+        <span class="tm-form-spacer"></span>
         <button type="button" class="btn" data-act="cancelacc">取消</button>
         <button type="submit" class="btn primary">保存账号</button>
       </div>
-    </form>` : `<button class="btn primary sm" data-act="newacc" style="margin-top:8px">＋ 新增 WhatsApp 账号</button>`;
+    </form>` : `<div class="tm-add-acc"><button class="btn primary sm" data-act="newacc"><svg class="ic" aria-hidden="true"><use href="#ic-inbox"></use></svg> 新增 WhatsApp 账号</button><span class="muted sm">每号独立登录态与代理，可绑定给指定业务员</span></div>`;
 
   const userHtml = users.map((u) => `<tr>
-      <td data-label="成员"><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></td>
-      <td data-label="角色"><select data-uact="role" data-id="${u.id}">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
+      <td data-label="成员"><div class="tm-user"><span class="tm-uava">${esc(String(u.display_name || u.username || 'U').trim()[0].toUpperCase())}</span><div><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></div></div></td>
+      <td data-label="角色"><select data-uact="role" data-id="${u.id}" class="tm-role-sel">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
       <td data-label="工作空间"><select data-uact="ws" data-id="${u.id}"><option value="" ${!u.workspace_id ? 'selected' : ''}>全部（老板）</option>${wsOpts(u.workspace_id)}</select></td>
-      <td data-label="绑定账号"><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" data-uact="waacc" data-id="${u.id}" value="${esc(a.id)}" ${(u.wa_accounts || []).includes(a.id) ? 'checked' : ''} ${u.role === 'owner' ? 'disabled' : ''}>${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></td>
-      <td data-label="状态">${u.status ? '<span class="tm-tag ok">启用</span>' : '<span class="tm-tag muted-t">已停用</span>'}</td>
+      <td data-label="绑定账号"><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" data-uact="waacc" data-id="${u.id}" value="${esc(a.id)}" ${(u.wa_accounts || []).includes(a.id) ? 'checked' : ''} ${u.role === 'owner' ? 'disabled' : ''}><span>${esc(a.name || a.id)}</span></label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></td>
+      <td data-label="状态">${u.status ? '<span class="tm-tag ok"><i class="dot"></i>启用</span>' : '<span class="tm-tag muted-t"><i class="dot"></i>已停用</span>'}</td>
       <td class="tm-ops" data-label="操作">
         <button class="btn sm" data-act="utoggle" data-id="${u.id}" data-status="${u.status ? 0 : 1}">${u.status ? '停用' : '启用'}</button>
         <button class="btn sm" data-act="upw" data-id="${u.id}">改密</button>
         <button class="btn sm danger" data-act="udel" data-id="${u.id}">删除</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="6" class="muted">还没有团队成员</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="6" class="muted tm-table-empty">还没有团队成员，在下方添加第一位成员</td></tr>';
 
   const wsHtml = can('workspace.manage') ? `
-    <div class="tm-sec"><div class="tm-sec-title">工作空间（行业隔离）</div>
-      <div class="tm-ws-list">${wss.map((w) => `<span class="tm-ws-chip">${esc(w.name || w.id)} <i>${esc(w.id)}${w.site ? ' · ' + esc(w.site) : ''}</i></span>`).join('')}</div>
-      <form id="tmWsForm" class="tm-inline-form">
-        <input name="id" placeholder="ID，如 yiwu" required>
-        <input name="name" placeholder="名称，如 义乌小商品" required>
-        <input name="industry" placeholder="行业（可选）">
-        <input name="site" placeholder="官网域名（可选）">
-        <button class="btn sm primary" type="submit">新增 / 保存</button>
+    <div class="tm-sec">
+      <div class="tm-sec-title"><span class="tm-sec-ic"><svg class="ic" aria-hidden="true"><use href="#ic-layers"></use></svg></span><div><b>工作空间（行业隔离）</b><small class="muted">不同行业/站点可独立配置知识库与账号范围</small></div></div>
+      <div class="tm-ws-grid">${wss.map((w, i) => `<article class="tm-ws-card tm-ws-c${i % 4}">
+        <span class="tm-ws-ic"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span>
+        <div class="tm-ws-tx"><b>${esc(w.name || w.id)}</b><small>${esc(w.id)}${w.site ? ' · ' + esc(w.site) : ''}${w.industry ? ' · ' + esc(w.industry) : ''}</small></div>
+        <span class="tm-tag ok"><i class="dot"></i>已启用</span>
+      </article>`).join('') || '<div class="tm-empty"><b>暂无工作空间</b><span>在下方新增第一个工作空间</span></div>'}</div>
+      <form id="tmWsForm" class="tm-form tm-form-card">
+        <div class="tm-form-title"><span class="tm-form-ic"><svg class="ic" aria-hidden="true"><use href="#ic-plus"></use></svg></span><div><b>新增 / 保存工作空间</b><small>相同 ID 会更新已有工作空间</small></div></div>
+        <div class="tm-form-grid tm-form-grid-4">
+          <label>工作空间 ID<input name="id" placeholder="如 yiwu" required></label>
+          <label>显示名称<input name="name" placeholder="如 义乌小商品" required></label>
+          <label>行业（可选）<input name="industry" placeholder="如 箱包 / 小商品"></label>
+          <label>官网域名（可选）<input name="site" placeholder="如 orientcarry.com"></label>
+        </div>
+        <div class="tm-form-foot"><span class="tm-form-spacer"></span><button class="btn primary sm" type="submit">新增 / 保存</button></div>
       </form>
-    </div>` : '';
+    </div>` : `<div class="tm-sec"><div class="tm-empty"><svg class="ic" aria-hidden="true"><use href="#ic-shield"></use></svg><b>需要工作空间管理权限</b><span>仅老板或具备工作空间管理权限的账号可配置</span></div></div>`;
 
-  const audit = (team.audit || []).slice(0, 40).map((a) => `<div class="tm-audit-row"><span class="muted">${new Date(a.ts).toLocaleString('zh-CN', { hour12: false })}</span> ${esc(a.username)} · <b>${esc(a.action)}</b> ${esc(a.target)} <span class="muted">${esc(a.detail)}</span></div>`).join('') || '<p class="muted">暂无记录</p>';
+  const auditRows = (team.audit || state.teamAudit || []).slice(0, 40).map((a) => `<div class="tm-audit-row">
+      <span class="tm-audit-dot"></span>
+      <div class="tm-audit-main">
+        <div class="tm-audit-line"><time>${new Date(a.ts).toLocaleString('zh-CN', { hour12: false })}</time><span class="tm-audit-user">${esc(a.username)}</span><b>${esc(a.action)}</b><span class="tm-id">${esc(a.target)}</span></div>
+        <p class="muted">${esc(a.detail)}</p>
+      </div>
+    </div>`).join('') || '<div class="tm-empty"><svg class="ic" aria-hidden="true"><use href="#ic-clock"></use></svg><b>暂无操作记录</b><span>添加成员、修改角色或账号配置后会记录在这里</span></div>';
+
+  const ovCards = [
+    { tone: 'teal', ic: 'ic-chat', label: 'WhatsApp 账号', val: accs.length, sub: `${onlineCount} 个已连接 · ${enabledCount} 个启用` },
+    { tone: 'violet', ic: 'ic-users', label: '团队成员', val: users.length, sub: `${users.filter((u) => u.status).length} 位启用中` },
+    { tone: 'amber', ic: 'ic-layers', label: '工作空间', val: wss.length, sub: '行业与客户范围隔离' },
+    { tone: 'green', ic: 'ic-shield', label: '账号绑定', val: users.reduce((n, u) => n + ((u.wa_accounts || []).length), 0), sub: '成员可见账号授权数' },
+  ];
+  const tabDefs = [
+    { id: 'accounts', label: 'WhatsApp 账号', ic: 'ic-chat', count: accs.length },
+    { id: 'members', label: '成员与权限', ic: 'ic-users', count: users.length },
+    { id: 'workspaces', label: '工作空间', ic: 'ic-layers', count: wss.length },
+    { id: 'audit', label: '操作审计', ic: 'ic-clock', count: (team.audit || state.teamAudit || []).length },
+  ];
 
   body.innerHTML = `
-    <div class="tm-sec">
-      <div class="tm-sec-title">WhatsApp 账号（${accs.length}）<span class="muted">· 每号独立登录态 + 独立代理</span></div>
-      ${accHtml}
-      ${accForm}
+    <div class="tm-hero">
+      <div class="tm-overview">${ovCards.map((c) => `<div class="tm-ov tm-ov-${c.tone}">
+        <span class="tm-ov-ic"><svg class="ic" aria-hidden="true"><use href="#${c.ic}"></use></svg></span>
+        <div class="tm-ov-tx"><small>${c.label}</small><b>${c.val}</b><span>${esc(c.sub)}</span></div>
+      </div>`).join('')}</div>
+      <div class="tm-tabs" role="tablist" aria-label="团队与权限分区">${tabDefs.map((t) => `<button type="button" role="tab" aria-selected="${t.id === targetTab}" class="tm-tab ${t.id === targetTab ? 'active' : ''}" data-tmtab="${t.id}">
+        <svg class="ic" aria-hidden="true"><use href="#${t.ic}"></use></svg><span>${t.label}</span><i>${t.count}</i>
+      </button>`).join('')}</div>
     </div>
-    <div class="tm-sec">
-      <div class="tm-sec-title">团队成员（${users.length}）<span class="muted">· 业务员看不到设置/知识库/团队</span></div>
-      <table class="tm-table"><thead><tr><th>成员</th><th>角色</th><th>工作空间</th><th>绑定 WhatsApp 账号（仅对其可见）</th><th>状态</th><th>操作</th></tr></thead><tbody>${userHtml}</tbody></table>
-      <form id="tmUserForm" class="tm-inline-form">
-        <input name="username" placeholder="登录用户名（小写）" required>
-        <input name="display_name" placeholder="显示名字">
-        <input name="password" type="password" placeholder="初始密码（≥6位）" required autocomplete="new-password">
-        <select name="role">${roles.filter((r) => r.id !== 'owner' || can('workspace.manage')).map((r) => `<option value="${r.id}" ${r.id === 'sales' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select>
-        <select name="workspace_id">${wsOpts('default')}</select>
-        <div class="tm-new-accs"><span class="tm-form-label">绑定 WhatsApp 账号（可多选，仅该成员可见）</span><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" name="wa_accounts" value="${esc(a.id)}">${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></div>
-        <button class="btn sm primary" type="submit">添加成员</button>
-      </form>
-      <p class="muted tm-hint">新客户会按工作空间内启用的业务员轮流自动分配；业务员只看自己名下 + 自己绑定账号的客户，可在客户资料里认领公共池客户。未绑定 WhatsApp 账号的业务员看不到其他账号及其客户。</p>
+    <div class="tm-panels">
+      <section class="tm-panel ${targetTab === 'accounts' ? 'active' : ''}" data-tmpanel="accounts">
+        <div class="tm-sec">
+          <div class="tm-sec-title"><span class="tm-sec-ic"><svg class="ic" aria-hidden="true"><use href="#ic-chat"></use></svg></span><div><b>WhatsApp 账号（${accs.length}）</b><small class="muted">每号独立登录态 + 独立代理，可绑定给指定业务员</small></div></div>
+          <div class="tm-acc-grid">${accHtml}</div>
+          ${accForm}
+        </div>
+      </section>
+      <section class="tm-panel ${targetTab === 'members' ? 'active' : ''}" data-tmpanel="members">
+        <div class="tm-sec">
+          <div class="tm-sec-title"><span class="tm-sec-ic"><svg class="ic" aria-hidden="true"><use href="#ic-users"></use></svg></span><div><b>团队成员（${users.length}）</b><small class="muted">业务员看不到设置 / 知识库 / 团队，只能看到自己绑定账号的客户</small></div></div>
+          <div class="tm-table-wrap"><table class="tm-table"><thead><tr><th>成员</th><th>角色</th><th>工作空间</th><th>绑定 WhatsApp 账号（仅对其可见）</th><th>状态</th><th>操作</th></tr></thead><tbody>${userHtml}</tbody></table></div>
+          <form id="tmUserForm" class="tm-form tm-form-card tm-add-form">
+            <div class="tm-form-title"><span class="tm-form-ic"><svg class="ic" aria-hidden="true"><use href="#ic-users"></use></svg></span><div><b>添加新成员</b><small>创建登录账号、分配角色与可见 WhatsApp 账号</small></div></div>
+            <div class="tm-form-grid tm-form-grid-3">
+              <label>登录用户名（小写）<input name="username" placeholder="如 sales3" required></label>
+              <label>显示名字<input name="display_name" placeholder="如 业务员小李"></label>
+              <label>初始密码（≥6位）<input name="password" type="password" placeholder="至少 6 位" required autocomplete="new-password"></label>
+              <label>角色<select name="role">${roles.filter((r) => r.id !== 'owner' || can('workspace.manage')).map((r) => `<option value="${r.id}" ${r.id === 'sales' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></label>
+              <label>工作空间<select name="workspace_id">${wsOpts('default')}</select></label>
+            </div>
+            <div class="tm-new-accs"><span class="tm-form-label">绑定 WhatsApp 账号（可多选，仅该成员可见）</span><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" name="wa_accounts" value="${esc(a.id)}"><span>${esc(a.name || a.id)}</span></label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></div>
+            <div class="tm-form-foot"><span class="muted tm-hint">新客户会按工作空间内启用的业务员轮流自动分配；业务员可在客户资料里认领公共池客户。</span><span class="tm-form-spacer"></span><button class="btn primary sm" type="submit">添加成员</button></div>
+          </form>
+        </div>
+      </section>
+      <section class="tm-panel ${targetTab === 'workspaces' ? 'active' : ''}" data-tmpanel="workspaces">${wsHtml}</section>
+      <section class="tm-panel ${targetTab === 'audit' ? 'active' : ''}" data-tmpanel="audit">
+        <div class="tm-sec">
+          <div class="tm-sec-title"><span class="tm-sec-ic"><svg class="ic" aria-hidden="true"><use href="#ic-clock"></use></svg></span><div><b>操作审计</b><small class="muted">最近 40 条团队、账号与工作空间变更记录</small></div></div>
+          <div class="tm-audit">${auditRows}</div>
+        </div>
+      </section>
     </div>
-    ${wsHtml}
-    <div class="tm-sec"><div class="tm-sec-title">操作审计（最近 40 条）</div><div class="tm-audit">${audit}</div></div>
   `;
 }
 
 // 团队弹窗事件（委托）
 $('#teamModalBody')?.addEventListener('click', async (e) => {
+  const tabBtn = e.target.closest('[data-tmtab]');
+  if (tabBtn) {
+    state.tmTab = tabBtn.dataset.tmtab;
+    state.tmEdit = '';
+    renderTeamBody(state.tmData || {});
+    return;
+  }
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const act = btn.dataset.act, id = btn.dataset.id || '';
+  if (['newacc', 'edit', 'cancelacc'].includes(act)) { state.tmTab = 'accounts'; state.tmEdit = act === 'newacc' ? '__new__' : act === 'edit' ? id : ''; renderTeamBody(state.tmData || {}); return; }
   try {
-    if (act === 'newacc') { state.tmEdit = '__new__'; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
-    if (act === 'edit') { state.tmEdit = id; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
-    if (act === 'cancelacc') { state.tmEdit = ''; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
     if (act === 'pair') {
       const phone = prompt('输入该 WhatsApp 账号的手机号（带国家区号，只填数字，如 8618103397788）');
       if (!phone) return;
