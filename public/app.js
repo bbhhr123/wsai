@@ -79,6 +79,15 @@ const state = {
   wsScope: '', accFilter: '',
 };
 const ROLE_BADGE = { owner: '老板', admin: '主管', sales: '业务员', support: '客服', viewer: '只读' };
+const ROLE_FULL = { owner: '老板 / 超级管理员', admin: '管理员', sales: '业务员', support: '客服', viewer: '只读账号' };
+/** 账号按钮显示名：显示名若是角色称呼（如“老板”）则优先用登录名，避免右上角只剩一个“老板” */
+function accountDisplayName(user) {
+  const uname = String(user?.username || '').trim();
+  const dname = String(user?.display_name || '').trim();
+  const generic = !dname || /^(老板|主管|管理员|业务员|客服|只读|owner|admin|sales|support|viewer)$/i.test(dname);
+  if (generic && uname) return uname;
+  return dname || uname || '账号';
+}
 /** 当前登录账号是否拥有某权限 */
 function can(perm) { return Array.isArray(state.perms) && state.perms.includes(perm); }
 /** 按角色显示/隐藏入口：业务员看不到知识库、设置、团队；只读账号不能发消息 */
@@ -89,13 +98,24 @@ function applyRoleUi() {
   const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !can('funnel.view'));
   const expBtn = $('#btnExportCust'); if (expBtn) expBtn.classList.toggle('hidden', !can('data.export'));
   const badge = $('#userBadge');
+  const menuSettings = $('#userMenuSettings');
+  const menuTeam = $('#userMenuTeam');
+  if (menuSettings) menuSettings.classList.toggle('hidden', !can('settings.write'));
+  if (menuTeam) menuTeam.classList.toggle('hidden', !(can('team.manage') || can('wa.manage')));
   if (badge && state.user) {
-    const uname = state.user.display_name || state.user.username || '';
-    const roleLabel = ROLE_BADGE[state.user.role] || state.user.role || '';
-    const full = uname + (roleLabel && !String(uname).includes(roleLabel) ? ` · ${roleLabel}` : '');
-    badge.innerHTML = `<span class="ub-name">${esc(uname || roleLabel)}</span>${roleLabel && !String(uname).includes(roleLabel) ? `<span class="ub-role"> · ${esc(roleLabel)}</span>` : ''}`;
-    if (badge.parentElement) badge.parentElement.setAttribute('title', `${full} · 点击退出登录`);
+    const u = state.user;
+    const primary = accountDisplayName(u);
+    const roleLabel = ROLE_BADGE[u.role] || u.role || '';
+    const fullRole = ROLE_FULL[u.role] || roleLabel;
+    const initial = (String(u.username || primary || 'U').trim()[0] || 'U').toUpperCase();
+    badge.innerHTML = `<span class="ub-avatar">${esc(initial)}</span><span class="ub-name">${esc(primary)}</span>${roleLabel ? `<span class="ub-role">${esc(roleLabel)}</span>` : ''}`;
+    const btn = $('#userMenuBtn');
+    if (btn) btn.setAttribute('title', `${primary} · ${fullRole} · 账号菜单`);
+    const av = $('#userMenuAvatar'); if (av) av.textContent = initial;
+    const nm = $('#userMenuName'); if (nm) nm.textContent = primary;
+    const rl = $('#userMenuRole'); if (rl) rl.textContent = `${u.display_name && u.display_name !== primary ? u.display_name + ' · ' : ''}${fullRole}`;
   }
+  const sep = $('#userMenuSep'); if (sep) sep.classList.toggle('hidden', !(menuSettings && !menuSettings.classList.contains('hidden')) && !(menuTeam && !menuTeam.classList.contains('hidden')));
   const sideCtx = $('#sideCtx'); if (sideCtx) sideCtx.classList.remove('hidden');
   if (!can('chat')) {
     const input = $('#msgInput'); if (input) { input.disabled = true; input.placeholder = '只读账号：不能发送消息'; }
@@ -132,8 +152,19 @@ const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: 
 const STAGE_LABEL = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
 const STAGE_ORDER = ['new', 'contacted', 'quoted', 'sampling', 'won', 'lost'];
 const LOST_REASONS = ['价格太高', '交期/运费', '付款方式', '规格/质量不符', '已选别家', '暂无需求', '失联未回复', '其他'];
-const ROLE_LABEL = { wholesale: '批发/品牌/进口', retailer: '零售店', dropship: '一件代发', personal: '个人自用', unknown: '未知' };
-const TL_LABEL = { lt1m: '1 个月内', '1_3m': '1–3 个月', gt3m: '3 个月以上', unknown: '未知' };
+const ROLE_LABEL = { wholesale: '批发/品牌/进口', retailer: '零售店', dropship: '一件代发', personal: '个人自用' };
+const TL_LABEL = { lt1m: '1 个月内', '1_3m': '1–3 个月', gt3m: '3 个月以上' };
+/** 清理 AI 槽位/字段里的占位值：unknown / 未知 / null / n/a 一律视为“未确认”，界面上不展示生硬的“未知” */
+function knownVal(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  if (/^(unknown|未知|未识别|n\/?a|null|undefined|none|-|—)$/i.test(s)) return '';
+  return s;
+}
+function knownRole(s) { const v = knownVal(s?.role); return v ? (ROLE_LABEL[v] || '') : ''; }
+function knownTimeline(s) { const v = knownVal(s?.timeline); return v ? (TL_LABEL[v] || '') : ''; }
+function langLabel(c) { const v = knownVal(c?.lang); return v ? v.toUpperCase() : ''; }
+function statusLabel(c) { const v = knownVal(c?.status); return STATUS_LABEL[v] || (v ? v : '待跟进'); }
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const EMOJIS = ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','🤝','👍','👎','👏','🙏','💪','🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬','❤️','🧡','💛','💚','💙','💜','🤍','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎','🙌','👌','🤙','🫡'];
 
@@ -200,13 +231,13 @@ function localTimeStr(tz) {
 }
 function countryLabel(c) {
   if (!c) return '';
-  return c.country || c.country_code || '';
+  return knownVal(c.country) || knownVal(c.country_code) || '';
 }
 /** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体）；识别不到国家时返回空字符串（不显示假国家/未知国家） */
 function countryChip(c) {
   if (!c) return '';
-  const code = String(c.country_code || '').toUpperCase();
-  const name = c.country || '';
+  const code = knownVal(c.country_code).toUpperCase();
+  const name = knownVal(c.country);
   if (!code && !name) return '';
   return `${code ? `<span class="cc-badge">${esc(code)}</span>` : ''}${name ? ` ${esc(name)}` : ''}`;
 }
@@ -877,21 +908,21 @@ function renderCustomers() {
     const stageTag = `<span class="stage-tag st-${stageKey}">${esc(STAGE_LABEL[stageKey] || stageKey)}</span>`;
     const fu = c.follow_up_at
       ? `<span class="${followDue(c) ? 'due-text' : ''}">${fmtDateTime(c.follow_up_at)}</span>${c.follow_up_note ? `<div class="muted sm">${esc(c.follow_up_note)}</div>` : ''}`
-      : '<span class="muted">-</span>';
+      : '<span class="muted">未安排</span>';
     const cc = countryChip(c);
     const dv = Number(c.deal_value) > 0 ? ` <span class="deal-val">$${Number(c.deal_value).toLocaleString('en-US')}</span>` : '';
     const sumText = c.summary || '';
     const noteText = c.note ? `备注：${c.note}` : '';
     return `<tr data-jid="${esc(c.jid)}">
-      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div><div class="muted sm">${esc((c.lang || '').toUpperCase())}</div></div></div></td>
-      <td>${cc || '<span class="muted">-</span>'}<div class="muted sm">${lt ? '当地 ' + lt : ''}</div></td>
-      <td>${esc(c.phone ? fmtPhone(c.phone) : '-')}</td>
+      <td><div class="cust-cell">${avatarHtml(c, 'sm')}<div class="cust-cell-txt"><div><b>${esc(displayName(c))}</b> ${codeChip(c)} ${isWaAdded(c) ? '<span class="tag saved">已添加联系人</span>' : ''}</div>${langLabel(c) ? `<div class="muted sm">${esc(langLabel(c))}</div>` : ''}</div></div></td>
+      <td>${cc || '<span class="muted">—</span>'}${lt ? `<div class="muted sm">当地时间 ${lt}</div>` : ''}</td>
+      <td>${esc(c.phone ? fmtPhone(c.phone) : '—')}</td>
       <td><div class="cust-grade-cell"><span class="grade-pick"><select class="grade-ctl grade-ctl-sm ${gradeColorClass(c.grade)}" data-grade-jid="${esc(c.jid)}" aria-label="手动更改 ${esc(displayName(c))} 的客户等级" title="${c.grade_manual ? '人工锁定等级，AI 不自动覆盖；点击可更改' : '点击手动更改客户等级 A/B/C'}">${gradeOptionsHtml(c.grade || '')}</select></span><span class="grade-manual ${c.grade_manual ? '' : 'hidden'}" data-grade-manual="${esc(c.jid)}" title="人工设置等级，AI 不会自动覆盖">手动</span></div><div class="muted sm">${c.score || 0}分</div><div>${stageTag}${dv}</div></td>
       <td>${stLabel}<div class="muted sm">AI回 ${c.bot_turns || 0} 轮</div></td>
-      <td>${tg || '<span class="muted">-</span>'}</td>
+      <td>${tg || '<span class="muted">—</span>'}</td>
       <td class="cust-sum"><div class="cust-sum-txt" title="${esc(sumText)}">${esc(sumText)}</div>${noteText ? `<div class="cust-note-txt muted sm" title="${esc(noteText)}">${esc(noteText)}</div>` : ''}</td>
       <td>${fu}</td>
-      <td>${fmtTime(c.last_ts)}</td>
+      <td>${fmtTime(c.last_ts) || '<span class="muted">—</span>'}</td>
       <td><button class="btn sm cust-open" data-jid="${esc(c.jid)}">打开</button></td>
     </tr>`;
   }).join('');
@@ -920,7 +951,7 @@ $('#custBody').addEventListener('click', (e) => {
 
 // ---------- 客户等级手动修改（A/B/C 人工锁定，AI 自动评级不覆盖；选未评恢复自动评级） ----------
 function gradeOptionsHtml(selected = '') {
-  return `<option value="">未评</option>` + ['A', 'B', 'C'].map((g) => `<option value="${g}" ${selected === g ? 'selected' : ''}>${g} 类</option>`).join('');
+  return `<option value="">待评级</option>` + ['A', 'B', 'C'].map((g) => `<option value="${g}" ${selected === g ? 'selected' : ''}>${g} 类</option>`).join('');
 }
 function gradeColorClass(grade = '') {
   return ['A', 'B', 'C'].includes(grade) ? `g${grade}` : 'gU';
@@ -944,7 +975,7 @@ function syncGradeControls(jid, c) {
     const wrap = $('#chatGradeWrap');
     if (wrap) wrap.title = manual ? '客户等级：人工设置（AI 不自动覆盖），点击可更改' : '点击手动更改客户等级 A/B/C';
     const gt = $('#infoGradeText');
-    if (gt) gt.textContent = g ? `${g} 类${manual ? '（人工锁定）' : '（AI 自动）'}` : '未评（AI 自动评级）';
+    if (gt) gt.textContent = g ? `${g} 类${manual ? '（人工锁定）' : '（AI 自动）'}` : '待评级（AI 自动）';
   }
   if (state.profileJid === jid) {
     const pb = $('#pmGradeBadge');
@@ -1064,7 +1095,8 @@ function contactCardHtml(c, due) {
   if (countryHtml) subParts.push(`<span class="ci-country">${countryHtml}</span>`);
   if (c.code) subParts.push(codeChip(c));
   if (lt) subParts.push(`<span>当地 ${lt}</span>`);
-  if (c.lang) subParts.push(`<span>${esc(String(c.lang).toUpperCase())}</span>`);
+  const langTxt = langLabel(c);
+  if (langTxt) subParts.push(`<span>${esc(langTxt)}</span>`);
   if (!subParts.length && phone) subParts.push(`<span>${esc(phone)}</span>`);
   const aliasId = (!c.phone && !hasRealName(c)) ? `ID ${String(c.jid || '').split('@')[0].slice(-8)}` : '';
   let snippetHtml = '';
@@ -1502,9 +1534,9 @@ function renderChatHeader() {
   if (c.code) parts.push(c.code);
   if (ct) parts.push(ct);
   if (lt) parts.push(`当地 ${lt}`);
-  parts.push(c.phone ? fmtPhone(c.phone) : '号码待同步');
+  if (c.phone) parts.push(fmtPhone(c.phone));
   parts.push(STAGE_LABEL[c.stage || 'new'] || '新询盘');
-  parts.push(STATUS_LABEL[c.status] || c.status);
+  parts.push(statusLabel(c));
   if (isWaAdded(c)) parts.push('已添加联系人');
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
@@ -1706,8 +1738,27 @@ function renderInfoPanel() {
     ? state.events.map((ev) => `<div class="ev"><span class="ev-ic ev-${esc(ev.type)}">${EV_LABEL[ev.type] || '记录'}</span><span class="ev-t">${fmtDateTime(ev.ts)}</span><span class="ev-c">${esc(ev.content)}</span></div>`).join('')
     : '<div class="muted sm">暂无跟进记录</div>';
   const cc = countryChip(c);
-  const kv = (k, v, raw = false) => `<span class="kv"><span class="k">${k}</span><span class="v">${raw ? (v || '-') : esc(v || '-')}</span></span>`;
+  const langText = langLabel(c);
+  const roleText = knownRole(s);
+  const timelineText = knownTimeline(s);
+  const marketText = knownVal(s.market);
+  const productText = knownVal(s.product);
+  const qtyNum = Number(s.qty_num) > 0 ? Number(s.qty_num) : 0;
+  const kv = (k, v, raw = false) => `<span class="kv"><span class="k">${k}</span><span class="v">${raw ? (v || '—') : esc(v || '—')}</span></span>`;
   const stage = c.stage || 'new';
+  // 只展示已确认的客户画像字段：AI 尚未问到的槽位（unknown/空）直接省略，不显示“未知”或一排“-”
+  const profileKvs = [];
+  if (roleText) profileKvs.push(kv('身份', roleText));
+  if (marketText) profileKvs.push(kv('自述市场', marketText));
+  if (productText) profileKvs.push(kv('品类', productText));
+  if (qtyNum) profileKvs.push(kv('采购量', qtyNum + ' pcs'));
+  if (typeof s.custom === 'boolean') profileKvs.push(kv('定制', s.custom ? '要定制' : '不要定制'));
+  if (timelineText) profileKvs.push(kv('要货时间', timelineText));
+  if (typeof s.business === 'boolean') profileKvs.push(kv('有店/公司', s.business ? '是' : '否'));
+  if (adTitle) profileKvs.push(kv('广告来源', adTitle));
+  const profileExtraHtml = profileKvs.length
+    ? profileKvs.join('')
+    : '<span class="kv kv-empty">AI 会在对话中逐步补齐客户画像（身份、市场、品类、采购量等）</span>';
   const starredHtml = (state.starred || []).length
     ? state.starred.slice(0, 30).map((m) => `<button class="star-item" data-jump="${esc(m.id)}"><span class="star-txt">${esc(String(m.text || m.translated || '[' + m.type + ']').slice(0, 90))}</span><span class="star-t">${fmtTime(m.ts)}</span></button>`).join('')
     : '<div class="muted sm">暂无星标消息（消息菜单里可加星标）</div>';
@@ -1718,7 +1769,7 @@ function renderInfoPanel() {
     <div class="info-hero-txt">
       <div class="info-hero-name">${esc(displayName(c))}</div>
       <div class="info-hero-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
-      <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || c.status)}</div>
+      <div class="info-hero-sub">${esc(STAGE_LABEL[stage] || '新询盘')} · ${esc(statusLabel(c))}</div>
       <div class="info-hero-actions">
         <label class="info-grade-edit" title="${c.grade_manual ? '人工锁定等级，AI 不会自动覆盖；点击可更改' : '手动更改客户等级 A/B/C；选未评恢复 AI 自动评级'}">
           <span class="muted sm">等级</span>
@@ -1742,8 +1793,8 @@ function renderInfoPanel() {
 
     <div class="info-sec">会话与设置</div>
     <div class="conv-card">
-      <div class="conv-row"><span class="conv-k">国家 / 地区</span><span>${cc || '<span class="muted">未识别（不显示）</span>'}</span></div>
-      <div class="conv-row"><span class="conv-k">客户当地时间</span><span>${lt ? `<b>${lt}</b>${c.tz ? ` <span class="muted sm">${esc(c.tz)}</span>` : ''}` : '<span class="muted">未知时区</span>'}</span></div>
+      ${cc ? `<div class="conv-row"><span class="conv-k">国家 / 地区</span><span>${cc}</span></div>` : ''}
+      ${lt ? `<div class="conv-row"><span class="conv-k">客户当地时间</span><span><b>${lt}</b>${c.tz ? ` <span class="muted sm">${esc(c.tz)}</span>` : ''}</span></div>` : ''}
       <div class="conv-row"><span class="conv-k">自动翻译</span>
         <label class="switch sm"><input type="checkbox" id="autoTrans" ${autoOn ? 'checked' : ''}><i></i></label>
       </div>
@@ -1753,25 +1804,18 @@ function renderInfoPanel() {
 
     <div class="info-sec">客户档案</div>
     <div class="info-grid">
-      ${kv('客户编号', c.code || '-')}
-      ${kv('最近联系', c.last_ts ? fmtDateTime(c.last_ts) : '-')}
-      ${kv('下次跟进', c.follow_up_at ? fmtDateTime(c.follow_up_at) + (c.follow_up_note ? ' · ' + c.follow_up_note : '') : '-')}
-      <span class="kv"><span class="k">标签</span><span class="v">${tagsOf(c).length ? tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join(' ') : '-'}</span></span>
-      <span class="kv"><span class="k">等级</span><span class="v" id="infoGradeText">${c.grade ? `${c.grade} 类${c.grade_manual ? '（人工锁定）' : '（AI 自动）'}` : '未评（AI 自动评级）'}</span></span>
+      ${kv('客户编号', c.code)}
+      ${c.last_ts ? kv('最近联系', fmtDateTime(c.last_ts)) : ''}
+      ${c.follow_up_at ? kv('下次跟进', fmtDateTime(c.follow_up_at) + (c.follow_up_note ? ' · ' + c.follow_up_note : '')) : ''}
+      ${tagsOf(c).length ? `<span class="kv"><span class="k">标签</span><span class="v">${tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join(' ')}</span></span>` : ''}
+      <span class="kv"><span class="k">等级</span><span class="v" id="infoGradeText">${c.grade ? `${c.grade} 类${c.grade_manual ? '（人工锁定）' : '（AI 自动）'}` : '待评级（AI 自动）'}</span></span>
       ${kv('分数', String(c.score ?? 0))}
-      ${kv('阶段', STAGE_LABEL[stage] || stage)}
-      ${stage === 'lost' ? kv('输单原因', c.lost_reason || '未填写') : ''}
-      ${kv('意向金额', Number(c.deal_value) > 0 ? '$' + Number(c.deal_value).toLocaleString('en-US') : '-')}
-      ${kv('手机号', c.phone ? fmtPhone(c.phone) : '号码待同步')}
-      ${kv('语言', String(c.lang || '').toUpperCase())}
-      ${kv('身份', ROLE_LABEL[s.role] || s.role || '-')}
-      ${kv('自述市场', s.market)}
-      ${kv('品类', s.product)}
-      ${kv('采购量', s.qty_num ? s.qty_num + ' pcs' : '-')}
-      ${kv('定制', s.custom === true ? '要定制' : s.custom === false ? '不要定制' : '-')}
-      ${kv('要货时间', TL_LABEL[s.timeline] || '-')}
-      ${kv('有店/公司', s.business === true ? '是' : s.business === false ? '否' : '-')}
-      ${kv('广告来源', adTitle)}
+      ${kv('阶段', STAGE_LABEL[stage] || '新询盘')}
+      ${stage === 'lost' ? kv('输单原因', c.lost_reason || '待补充') : ''}
+      ${Number(c.deal_value) > 0 ? kv('意向金额', '$' + Number(c.deal_value).toLocaleString('en-US')) : ''}
+      ${c.phone ? kv('手机号', fmtPhone(c.phone)) : ''}
+      ${langText ? kv('语言', langText) : ''}
+      ${profileExtraHtml}
       ${kv('AI 已回', `${c.bot_turns || 0} 轮`)}
       ${kv('AI 自动跟进', followupInfoText(c))}
     </div>
@@ -2960,7 +3004,7 @@ function renderProfileModal() {
       <div class="pm-id">
         <div class="pm-name">${esc(displayName(c))} <span id="pmGradeBadge" class="badge ${c.grade || ''} ${c.grade ? '' : 'hidden'}">${c.grade ? c.grade + ' 类' : ''}</span></div>
         <div class="pm-sub">${codeChip(c)} ${cc || ''} ${waStatusHtml(c)}</div>
-        <div class="pm-sub">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')} · ${esc(STATUS_LABEL[c.status] || '')}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
+        <div class="pm-sub">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')} · ${esc(statusLabel(c))}${c.grade ? ` · ${c.score || 0} 分` : ''}</div>
       </div>
     </div>
     <div class="pm-grid">
@@ -2970,10 +3014,10 @@ function renderProfileModal() {
         <span class="grade-manual ${c.grade_manual ? '' : 'hidden'}" data-grade-manual="${esc(c.jid)}">人工锁定（AI 不覆盖）</span>
       </span></div>
       <div><span class="k">手机号</span><span class="v">${c.phone ? esc(fmtPhone(c.phone)) : '号码待同步'}</span></div>
-      ${cc || lt ? `<div><span class="k">国家 / 地区</span><span class="v">${cc || '-'}</span></div>` : ''}
+      ${cc || lt ? `<div><span class="k">国家 / 地区</span><span class="v">${cc || '—'}</span></div>` : ''}
       ${lt ? `<div><span class="k">客户当地当前时间</span><span class="v">${lt}${c.tz ? `（${esc(c.tz)}）` : ''}</span></div>` : ''}
-      <div><span class="k">语言</span><span class="v">${esc((c.lang || '-').toUpperCase())}</span></div>
-      <div><span class="k">最近联系</span><span class="v">${c.last_ts ? fmtDateTime(c.last_ts) : '-'}</span></div>
+      ${langLabel(c) ? `<div><span class="k">语言</span><span class="v">${esc(langLabel(c))}</span></div>` : ''}
+      <div><span class="k">最近联系</span><span class="v">${c.last_ts ? fmtDateTime(c.last_ts) : '—'}</span></div>
       <div class="wide"><span class="k">WhatsApp 签名</span><span class="v" id="pmAbout">${state.profileLoading ? '读取中…' : esc(state.profileAbout || '未设置或读取不到')}</span></div>
     </div>
     ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
@@ -4645,7 +4689,24 @@ boot();
 // ================= v0.8.0 团队 · WhatsApp 多账号（每号代理）· 权限 =================
 state.tmEdit = '';       // '' | '__new__' | 账号 id
 state.waCodes = {};      // accountId -> 配对码
+function setUserMenu(open) {
+  const pop = $('#userMenuPop');
+  const btn = $('#userMenuBtn');
+  if (!pop) return;
+  pop.classList.toggle('hidden', !open);
+  if (btn) btn.setAttribute('aria-expanded', String(!!open));
+}
+$('#userMenuBtn')?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const pop = $('#userMenuPop');
+  setUserMenu(!!pop?.classList.contains('hidden'));
+});
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#userMenu')) setUserMenu(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setUserMenu(false); });
+$('#userMenuSettings')?.addEventListener('click', () => { setUserMenu(false); $('#btnSettings')?.click(); });
+$('#userMenuTeam')?.addEventListener('click', () => { setUserMenu(false); $('#btnTeam')?.click(); });
 $('#btnLogout')?.addEventListener('click', async () => {
+  setUserMenu(false);
   if (!confirm('退出登录？')) return;
   try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
   location.reload();
@@ -4751,12 +4812,12 @@ function renderTeamBody(team = {}) {
     </form>` : `<button class="btn primary sm" data-act="newacc" style="margin-top:8px">＋ 新增 WhatsApp 账号</button>`;
 
   const userHtml = users.map((u) => `<tr>
-      <td><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></td>
-      <td><select data-uact="role" data-id="${u.id}">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
-      <td><select data-uact="ws" data-id="${u.id}"><option value="" ${!u.workspace_id ? 'selected' : ''}>全部（老板）</option>${wsOpts(u.workspace_id)}</select></td>
-      <td><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" data-uact="waacc" data-id="${u.id}" value="${esc(a.id)}" ${(u.wa_accounts || []).includes(a.id) ? 'checked' : ''} ${u.role === 'owner' ? 'disabled' : ''}>${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></td>
-      <td>${u.status ? '<span class="tm-tag ok">启用</span>' : '<span class="tm-tag muted-t">已停用</span>'}</td>
-      <td class="tm-ops">
+      <td data-label="成员"><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></td>
+      <td data-label="角色"><select data-uact="role" data-id="${u.id}">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
+      <td data-label="工作空间"><select data-uact="ws" data-id="${u.id}"><option value="" ${!u.workspace_id ? 'selected' : ''}>全部（老板）</option>${wsOpts(u.workspace_id)}</select></td>
+      <td data-label="绑定账号"><div class="tm-acc-picks">${accs.length ? accs.map((a) => `<label class="tm-acc-pick"><input type="checkbox" data-uact="waacc" data-id="${u.id}" value="${esc(a.id)}" ${(u.wa_accounts || []).includes(a.id) ? 'checked' : ''} ${u.role === 'owner' ? 'disabled' : ''}>${esc(a.name || a.id)}</label>`).join('') : '<span class="muted sm">暂无账号</span>'}</div></td>
+      <td data-label="状态">${u.status ? '<span class="tm-tag ok">启用</span>' : '<span class="tm-tag muted-t">已停用</span>'}</td>
+      <td class="tm-ops" data-label="操作">
         <button class="btn sm" data-act="utoggle" data-id="${u.id}" data-status="${u.status ? 0 : 1}">${u.status ? '停用' : '启用'}</button>
         <button class="btn sm" data-act="upw" data-id="${u.id}">改密</button>
         <button class="btn sm danger" data-act="udel" data-id="${u.id}">删除</button>

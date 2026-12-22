@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=4e81268e88c50463">
+  <link rel="stylesheet" href="/workbench.css?v=0dc434f67617c622">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230f7d6e'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -34,37 +34,42 @@
 
   <!-- 主界面 -->
   <div id="appView" class="app hidden">
-    <aside class="w-nav">
-      <div class="w-brand"><span class="w-brand-mark">W</span><div><b>WSAI</b><small>外贸客户工作台</small></div></div>
-      <div class="w-nav-scroll">
-        <div class="w-nav-group">业务</div>
-        <button id="tabChats" class="w-nav-item side-tab active" type="button"><span class="w-nav-ic">◌</span><span>聊天中心</span></button>
-        <button id="tabCustomers" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">◍</span><span>客户管理</span></button>
-        <button id="tabDocs" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▤</span><span>单证与履约</span></button>
-        <div class="w-nav-group" id="navMgmtLabel">管理</div>
-        <button id="tabKb" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▥</span><span>知识库</span></button>
-        <button id="btnTeam" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">👥</span><span>团队与权限</span></button>
-        <button id="btnSettings" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span>系统设置</span></button>
-      </div>
-      <div class="w-nav-foot">
-        <button id="navToggle" class="w-nav-toggle" type="button" aria-expanded="true" title="收起或展开左侧菜单">
-          <span class="w-nav-ic" aria-hidden="true">«</span><span class="w-nav-label">收起菜单</span>
-        </button>
-        <span id="navRoleHint" class="w-role-hint"></span>
-      </div>
-    </aside>
     <div class="w-main">
       <header class="w-topbar">
-        <div class="w-top-left">
-          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒"><span class="top-btn-ic">🔔</span><span class="top-btn-tx">提醒</span></button>
-        </div>
+        <div class="w-brand w-brand-top"><span class="w-brand-mark">W</span><div><b>WSAI</b><small>外贸客户工作台</small></div></div>
+        <nav class="w-nav" aria-label="主导航">
+          <div class="w-nav-scroll">
+            <div class="w-nav-group">业务</div>
+            <button id="tabChats" class="w-nav-item side-tab active" type="button"><span class="w-nav-ic">◌</span><span class="w-nav-tx">聊天中心</span></button>
+            <button id="tabCustomers" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">◍</span><span class="w-nav-tx">客户管理</span></button>
+            <button id="tabDocs" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▤</span><span class="w-nav-tx">单证与履约</span></button>
+            <div class="w-nav-group" id="navMgmtLabel">管理</div>
+            <button id="tabKb" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▥</span><span class="w-nav-tx">知识库</span></button>
+            <button id="btnTeam" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">👥</span><span class="w-nav-tx">团队与权限</span></button>
+            <button id="btnSettings" class="w-nav-item icon-btn" type="button"><span class="w-nav-ic">⚙</span><span class="w-nav-tx">系统设置</span></button>
+          </div>
+        </nav>
         <div class="w-top-right">
+          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒"><span class="top-btn-ic">🔔</span><span class="top-btn-tx">提醒</span></button>
           <div id="sideCtx" class="side-ctx hidden">
             <select id="wsSelect" class="top-select" title="工作空间"></select>
             <select id="accSelect" class="top-select" title="WhatsApp 账号"></select>
             <button id="btnWa" class="wa-pill top-wa" type="button" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
-            <button id="btnLogout" class="side-user top-user" type="button" title="点击退出登录"><span id="userBadge"></span></button>
+            <div class="user-menu" id="userMenu">
+              <button id="userMenuBtn" class="side-user top-user" type="button" aria-haspopup="menu" aria-expanded="false" title="账号菜单"><span id="userBadge"></span><span class="user-caret" aria-hidden="true">▾</span></button>
+              <div id="userMenuPop" class="user-menu-pop hidden" role="menu" aria-label="账号菜单">
+                <div class="user-menu-head">
+                  <span class="user-avatar" id="userMenuAvatar">A</span>
+                  <div><b id="userMenuName">admin</b><small id="userMenuRole">账号</small></div>
+                </div>
+                <button type="button" class="user-menu-item" id="userMenuSettings" role="menuitem">⚙ 系统设置</button>
+                <button type="button" class="user-menu-item" id="userMenuTeam" role="menuitem">👥 团队与权限</button>
+                <div class="user-menu-sep" id="userMenuSep"></div>
+                <button type="button" class="user-menu-item danger" id="btnLogout" role="menuitem">⇥ 退出登录</button>
+              </div>
+            </div>
           </div>
+          <span id="navRoleHint" class="w-role-hint hidden"></span>
         </div>
       </header>
       <div class="w-content">
@@ -485,7 +490,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=e1f611a31f8641af"></script>
+  <script src="/app.js?v=b87b7fb29bdb138c"></script>
   <script src="/workbench.js?v=931e556a959ea0b0"></script>
 </body>
 </html>
