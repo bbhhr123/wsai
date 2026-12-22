@@ -1506,3 +1506,101 @@ input, select, textarea { font-size: 13px; }
   .tm-acc-form .tm-form-foot { display: flex; flex-wrap: wrap; gap: 7px; }
   .tm-acc-form .tm-form-foot .btn { flex: 1 1 auto; }
 }
+
+/* ==========================================================================
+   v0.8.11 客户标签折叠 / 顶栏去重 / 广告来源居中 / 圆形回底 / 输入区全宽
+   ========================================================================== */
+
+/* 1) 客户管理标签：单行折叠，悬停 title 看完整，点击 +N 展开、收起，默认不撑高行 */
+.customers-view .cust-tags {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
+  min-width: 0; min-height: 24px; overflow: hidden;
+}
+.customers-view .cust-tags .mini-tag {
+  flex: 0 1 auto; min-width: 0; max-width: 92px; overflow: hidden; text-overflow: ellipsis;
+}
+.customers-view .cust-tags.is-open { flex-wrap: wrap; overflow: visible; row-gap: 4px; }
+.customers-view .cust-tags.is-open .mini-tag { flex: none; max-width: 100%; }
+.cust-tag-more, .cust-tag-toggle {
+  flex: none; height: 20px; line-height: 1; padding: 0 6px; border-radius: 5px;
+  border: 1px solid rgba(85, 214, 196, .34); background: rgba(85, 214, 196, .10);
+  color: #9bf4e4; font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background .14s ease, border-color .14s ease, color .14s ease;
+}
+.cust-tag-more:hover, .cust-tag-toggle:hover { background: rgba(85, 214, 196, .2); border-color: rgba(85, 214, 196, .6); color: #d8fffa; }
+.cust-tag-more:focus-visible, .cust-tag-toggle:focus-visible { outline: 2px solid rgba(85, 214, 196, .7); outline-offset: 1px; }
+.customers-view .cust-table td { vertical-align: middle; }
+@media (min-width: 901px) {
+  .customers-view .cust-table th:nth-child(6) { width: 140px; }
+}
+@media (max-width: 1500px) and (min-width: 901px) {
+  .customers-view .cust-table th:nth-child(6) { width: 136px; }
+}
+
+/* 2) 聊天内广告来源条：居中呈现，与消息列形成清晰层级；资料抽屉内保持全宽 */
+.messages > .ad-card {
+  display: flex; align-items: flex-start; gap: 9px;
+  width: min(560px, 100%); max-width: 100%; box-sizing: border-box;
+  margin: 6px auto 12px; padding: 9px 12px;
+  background: linear-gradient(180deg, #142631, #111f29);
+  border: 1px solid rgba(85, 214, 196, .2); border-left: 3px solid #45b3a7;
+  border-radius: 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .16);
+}
+.messages > .ad-card .ad-icon {
+  width: 28px; height: 28px; flex: none; border-radius: 8px;
+  background: rgba(85, 214, 196, .12); border: 1px solid rgba(85, 214, 196, .25);
+  display: grid; place-items: center; font-size: 14px;
+}
+.messages > .ad-card .ad-title { font-size: 12.5px; font-weight: 650; color: #e9f6f9; line-height: 1.4; }
+.messages > .ad-card .ad-body { font-size: 12px; color: #9fb7c5; margin-top: 2px; line-height: 1.45; }
+.messages > .ad-card .ad-foot { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 4px; font-size: 11px; color: #7d97a6; }
+.messages > .ad-card .ad-foot a { color: #8fe9db; font-weight: 600; }
+.messages > .ad-card .ad-foot a:hover { color: #c5fff6; }
+.info-drawer .ad-card, .modal-body .ad-card { width: 100%; max-width: 100%; margin: 0; }
+
+/* 3) 回到底部：右下角圆形悬浮按钮 + 未读角标，不再用居中长胶囊占画面 */
+.scroll-bottom {
+  position: absolute; left: auto; right: 18px; bottom: 16px; transform: none;
+  width: 42px; height: 42px; min-width: 0; min-height: 0; padding: 0; gap: 0; justify-content: center;
+  border-radius: 50%; background: #193341; color: #eaf7fa;
+  border: 1px solid rgba(85, 214, 196, .36);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .42); z-index: 8;
+  transition: background .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease !important;
+}
+.scroll-bottom:hover { background: #214658; border-color: rgba(85, 214, 196, .65); transform: translateY(-2px); box-shadow: 0 12px 26px rgba(0, 0, 0, .5); }
+.scroll-bottom:active { transform: translateY(0) scale(.96); }
+.scroll-bottom:focus-visible { outline: 2px solid #55d6c4; outline-offset: 2px; }
+.scroll-bottom .sb-arrow { font-size: 18px; line-height: 1; font-weight: 700; }
+.scroll-bottom .sb-label { display: none; }
+.scroll-bottom .sb-count {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #e1566a; color: #fff; font-size: 10.5px; font-weight: 700;
+  border-radius: 999px; padding: 0 5px; border: 2px solid #0a141c; box-sizing: content-box;
+  line-height: 1;
+}
+.scroll-bottom .sb-count.hidden { display: none !important; }
+
+/* 4) 输入区铺满聊天主区域：取消 --chat-col 宽度限制 */
+.composer { padding-left: 14px !important; padding-right: 14px !important; }
+.composer-main { width: 100%; max-width: none !important; box-sizing: border-box; }
+
+@media (max-width: 860px) {
+  .composer { padding-left: 9px !important; padding-right: 9px !important; }
+  .messages > .ad-card { width: 100%; }
+  .scroll-bottom { right: 12px; bottom: 12px; width: 38px; height: 38px; min-width: 0; }
+  .scroll-bottom .sb-arrow { font-size: 16px; }
+}
+
+/* 手机端客户卡片：把折叠标签纳入卡片（原移动端样式直接隐藏了标签列） */
+@media (max-width: 900px) {
+  #customersView .cust-table td:nth-child(6) {
+    display: block !important; grid-column: 1 / -1; grid-row: 4;
+    min-width: 0 !important; margin-top: 1px;
+  }
+  #customersView .cust-table td:nth-child(7) { grid-row: 5; }
+  #customersView .cust-table td:nth-child(10) { grid-row: 6; }
+  #customersView .cust-table .cust-tags { min-height: 24px; }
+  #customersView .cust-table .cust-tags.is-open { row-gap: 4px; }
+}

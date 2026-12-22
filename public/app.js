@@ -75,6 +75,7 @@ const state = {
   mediaSyncTried: new Set(),
   mediaSyncingJid: '',
   scrollUnread: 0,
+  expandedCustTags: new Set(),
   user: null, perms: [], waAccounts: [], workspaces: [], teamUsers: [],
   wsScope: '', accFilter: '',
 };
@@ -891,7 +892,8 @@ function renderCustomers() {
     return true;
   });
   const st = state.stats || {};
-  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.grade_manual, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
+  const expandedTagJids = [...(state.expandedCustTags || [])].sort().join(',');
+  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|${expandedTagJids}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.grade_manual, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
   if (csig === state.customersSig) return;
   state.customersSig = csig;
   $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
@@ -902,7 +904,7 @@ function renderCustomers() {
   }
   body.innerHTML = list.map((c) => {
     const lt = localTimeStr(c.tz);
-    const tg = tagsOf(c).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('');
+    const tg = customerTagsCell(c);
     const stLabel = c.status === 'ai' ? '<span class="tag ai">AI 代聊中</span>' : c.status === 'human' ? '<span class="tag human">人工跟进</span>' : '<span class="tag closed">已结束</span>';
     const stageKey = c.stage || 'new';
     const stageTag = `<span class="stage-tag st-${stageKey}">${esc(STAGE_LABEL[stageKey] || stageKey)}</span>`;
@@ -928,6 +930,31 @@ function renderCustomers() {
   }).join('');
 }
 
+/** 客户管理标签单元格：默认单行折叠 + 完整悬停提示，点击展开/收起，避免多标签撑高行高 */
+function customerTagsCell(c) {
+  const all = tagsOf(c);
+  if (!all.length) return '<span class="muted">—</span>';
+  const jid = c.jid || '';
+  const expanded = !!(state.expandedCustTags && state.expandedCustTags.has(jid));
+  const fullTip = `标签（${all.length}）：${all.join('、')}`;
+  if (expanded) {
+    return `<div class="cust-tags is-open" data-cust-tags="${esc(jid)}">${all.map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('')}<button type="button" class="cust-tag-toggle" data-tag-toggle="${esc(jid)}" aria-expanded="true" title="收起标签">收起 ▴</button></div>`;
+  }
+  let n = 0;
+  let used = 0;
+  for (const t of all) {
+    if (n >= 2) break;
+    const w = 16 + Math.min(14, String(t).length) * 11;
+    const next = used + (n ? 4 : 0) + w;
+    const moreAfter = all.length - (n + 1);
+    const reserve = moreAfter > 0 ? 32 : 0;
+    if (n === 0 || next + reserve <= 116) { n += 1; used = next; } else break;
+  }
+  n = Math.min(all.length, Math.max(1, n));
+  const rest = all.length - n;
+  return `<div class="cust-tags" data-cust-tags="${esc(jid)}" title="${esc(fullTip)}">${all.slice(0, n).map((t) => `<span class="mini-tag">${esc(t)}</span>`).join('')}${rest > 0 ? `<button type="button" class="cust-tag-more" data-tag-toggle="${esc(jid)}" aria-expanded="false" aria-label="${esc(fullTip)}，点击展开" title="${esc(fullTip + '，点击展开')}">+${rest}</button>` : ''}</div>`;
+}
+
 $('#custFilters').addEventListener('click', (e) => {
   const b = e.target.closest('.chip');
   if (!b) return;
@@ -941,6 +968,19 @@ $('#btnExportCust').addEventListener('click', () => { window.location.href = '/a
 $('#btnCustBack').addEventListener('click', () => setView('chats'));
 $('#btnDocsBack').addEventListener('click', () => setView('chats'));
 $('#custBody').addEventListener('click', (e) => {
+  const tagToggle = e.target.closest('[data-tag-toggle]');
+  if (tagToggle) {
+    e.preventDefault();
+    e.stopPropagation();
+    const jid = tagToggle.getAttribute('data-tag-toggle') || '';
+    if (!jid) return;
+    if (!state.expandedCustTags) state.expandedCustTags = new Set();
+    if (state.expandedCustTags.has(jid)) state.expandedCustTags.delete(jid);
+    else state.expandedCustTags.add(jid);
+    state.customersSig = '';
+    renderCustomers();
+    return;
+  }
   if (e.target.closest('.grade-pick, select[data-grade-jid], .grade-manual')) return;
   const tr = e.target.closest('tr');
   if (!tr) return;
@@ -3195,7 +3235,7 @@ $('#btnWa').addEventListener('click', () => {
   if (can('wa.manage')) { openTeamModal('wa'); return; }
   showModal('waModal'); refreshWaModal();
 });
-$('#btnSettings').addEventListener('click', openSettings);
+$('#btnSettings')?.addEventListener('click', openSettings);
 
 let waModalTimer = null;
 let waModalBuilt = false;
@@ -4703,15 +4743,14 @@ $('#userMenuBtn')?.addEventListener('click', (e) => {
 });
 document.addEventListener('click', (e) => { if (!e.target.closest?.('#userMenu')) setUserMenu(false); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setUserMenu(false); });
-$('#userMenuSettings')?.addEventListener('click', () => { setUserMenu(false); $('#btnSettings')?.click(); });
-$('#userMenuTeam')?.addEventListener('click', () => { setUserMenu(false); $('#btnTeam')?.click(); });
+$('#userMenuSettings')?.addEventListener('click', () => { setUserMenu(false); openSettings(); });
+$('#userMenuTeam')?.addEventListener('click', () => { setUserMenu(false); openTeamModal('wa'); });
 $('#btnLogout')?.addEventListener('click', async () => {
   setUserMenu(false);
   if (!confirm('退出登录？')) return;
   try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
   location.reload();
 });
-$('#btnTeam')?.addEventListener('click', () => openTeamModal('wa'));
 
 async function openTeamModal(section = 'wa') {
   state.tmEdit = '';
