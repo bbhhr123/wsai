@@ -7,14 +7,36 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=98d3e2227e265521">
+  <link rel="stylesheet" href="/workbench.css?v=73d69fb08bb972f9">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%230f7d6e'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
+  <!-- 统一线性图标（SVG sprite，避免 emoji 风格不一致） -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="ic-chat" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H10l-4.5 4v-4.2A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8 8h8M8 11.5h5"/></symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M16 5.2a3.2 3.2 0 0 1 0 5.6M17.5 14.2A5.5 5.5 0 0 1 20.5 19"/></symbol>
+    <symbol id="ic-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M8.5 13h7M8.5 17h5"/></symbol>
+    <symbol id="ic-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z"/><path d="M8 8h8M8 12h6"/></symbol>
+    <symbol id="ic-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/></symbol>
+    <symbol id="ic-bell-off" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-9.7-4.9M6.2 6.2A6 6 0 0 0 6 9c0 7-3 7-3 9h14M10 21h4M3 3l18 18"/></symbol>
+    <symbol id="ic-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></symbol>
+    <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5.5c0 4.6-2.9 7.8-7 9.5-4.1-1.7-7-4.9-7-9.5V6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="ic-logout" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 8l4 4-4 4M8 12h10"/></symbol>
+    <symbol id="ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="ic-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="ic-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ic-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-3.2 3.9M6.3 7.3A16.4 16.4 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.2 3.3-.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="ic-spark" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M18.5 15.5v3M17 17h3M5.5 4v2.4M4.3 5.2h2.4"/></symbol>
+    <symbol id="ic-inbox" viewBox="0 0 24 24"><path d="M4 5h16l1.5 9v4a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-4Z"/><path d="M2.5 14h5l1.5 2h6l1.5-2h5"/></symbol>
+    <symbol id="ic-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="ic-send" viewBox="0 0 24 24"><path d="m3 11 18-8-8 18-2.5-7.5Z"/><path d="M10.5 13.5 21 3"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="ic-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  </svg>
   <!-- 启动校验：登录态确认前只显示这里，杜绝先闪出主界面再跳登录页 -->
   <div id="bootView" class="boot-view">
     <div class="boot-card">
-      <div class="brand-lg">wsai</div>
+      <div class="boot-brand"><span class="w-brand-mark lg">W</span><div><b>WSAI</b><small>WhatsApp 外贸 AI 工作台</small></div></div>
       <p class="muted">正在验证登录状态…</p>
       <div class="boot-spin"><i></i><i></i><i></i></div>
       <button id="bootRetry" class="btn sm hidden" type="button">重新连接</button>
@@ -22,14 +44,83 @@
   </div>
   <!-- 登录 -->
   <div id="loginView" class="login-view hidden">
-    <form id="loginForm" class="login-card">
-      <div class="brand-lg">wsai</div>
-      <p class="muted">WhatsApp 外贸 AI 工作台 · 团队版</p>
-      <input id="loginUsername" type="text" placeholder="用户名（老板默认 admin）" autocomplete="username" value="admin">
-      <input id="loginPassword" type="password" placeholder="密码" autocomplete="current-password" required>
-      <button class="btn primary wide" type="submit">登录</button>
-      <p id="loginErr" class="err"></p>
-    </form>
+    <div class="login-shell">
+      <section class="login-showcase" aria-hidden="true">
+        <div class="ls-grid"></div>
+        <div class="ls-glow g1"></div><div class="ls-glow g2"></div>
+        <div class="ls-brand"><span class="w-brand-mark lg">W</span><div><b>WSAI</b><small>WHATSAPP FOREIGN TRADE WORKSPACE</small></div></div>
+        <div class="ls-copy">
+          <span class="ls-kicker"><i class="dot ok"></i> 外贸团队的一体化客户工作台</span>
+          <h1>把每一条询盘，<br><em>变成成交机会。</em></h1>
+          <p>AI 全天候多语接待、自动翻译、客户画像与沉默跟进；团队共享 WhatsApp 收件箱，报价、单证与履约在一处闭环。</p>
+        </div>
+        <div class="ls-preview">
+          <div class="ls-win">
+            <div class="ls-win-bar"><i></i><i></i><i></i><span>WSAI · 实时会话</span><b class="ls-live"><i class="dot ok"></i> LIVE</b></div>
+            <div class="ls-flow">
+              <div class="ls-bubble in">
+                <span class="ls-ava">RN</span>
+                <div><b>Rubina Nazir <small>Pakistan</small></b><p>Hello, can you send your catalog and MOQ?</p></div>
+              </div>
+              <div class="ls-bubble out">
+                <div><b>AI 接待 <small>24h · 自动翻译</small></b><p>Sure — our best-selling bags catalog &amp; MOQ details are below. May I know the quantity you need?</p></div>
+                <span class="ls-ai">AI</span>
+              </div>
+              <div class="ls-bubble in short">
+                <span class="ls-ava">MK</span>
+                <div><b>Marek Kowalski <small>Poland</small></b><p>Can you quote 500 pcs?</p></div>
+              </div>
+            </div>
+            <div class="ls-win-foot"><span><i class="dot ok"></i> WhatsApp 已连接</span><span>3 个账号 · 团队协作中</span></div>
+          </div>
+          <div class="ls-float f1"><span class="ls-fi"><svg class="ic"><use href="#ic-spark"></use></svg></span>AI 接待中</div>
+          <div class="ls-float f2"><span class="ls-fi"><svg class="ic"><use href="#ic-check"></use></svg></span>多语翻译已就绪</div>
+          <div class="ls-float f3"><span class="ls-fi"><svg class="ic"><use href="#ic-users"></use></svg></span>商机 +1</div>
+        </div>
+        <div class="ls-feats">
+          <div class="ls-feat"><span class="ls-fi"><svg class="ic"><use href="#ic-spark"></use></svg></span><div><b>AI 多语接待</b><small>7×24 自动回复，人工随时接管</small></div></div>
+          <div class="ls-feat"><span class="ls-fi"><svg class="ic"><use href="#ic-inbox"></use></svg></span><div><b>团队共享收件箱</b><small>多账号 · 权限下发 · 协同跟进</small></div></div>
+          <div class="ls-feat"><span class="ls-fi"><svg class="ic"><use href="#ic-file"></use></svg></span><div><b>报价到履约</b><small>报价单 / PI / 订单 / 商机漏斗</small></div></div>
+        </div>
+        <div class="ls-foot"><span><i class="dot ok"></i> 服务在线</span><span>数据加密传输</span><span>Graphite Teal · 护眼深色</span></div>
+      </section>
+      <section class="login-panel">
+        <form id="loginForm" class="login-card" autocomplete="on">
+          <div class="login-panel-head">
+            <span class="login-mobile-brand"><span class="w-brand-mark">W</span><b>WSAI</b><small>外贸 AI 工作台</small></span>
+            <span class="lp-badge">团队工作台</span>
+            <h2>欢迎回来</h2>
+            <p>登录你的 WSAI 工作台，继续跟进今天的客户。</p>
+          </div>
+          <label class="login-field" for="loginUsername">
+            <span>账号</span>
+            <div class="login-input-wrap">
+              <svg class="ic login-in-ic" aria-hidden="true"><use href="#ic-user"></use></svg>
+              <input id="loginUsername" type="text" placeholder="用户名（老板默认 admin）" autocomplete="username" value="admin">
+            </div>
+          </label>
+          <label class="login-field" for="loginPassword">
+            <span>密码</span>
+            <div class="login-input-wrap">
+              <svg class="ic login-in-ic" aria-hidden="true"><use href="#ic-lock"></use></svg>
+              <input id="loginPassword" type="password" placeholder="请输入登录密码" autocomplete="current-password" required>
+              <button type="button" id="loginTogglePass" class="login-eye" aria-label="显示密码" title="显示密码">
+                <svg class="ic eye-open" aria-hidden="true"><use href="#ic-eye"></use></svg>
+                <svg class="ic eye-off" aria-hidden="true"><use href="#ic-eye-off"></use></svg>
+              </button>
+            </div>
+          </label>
+          <p id="loginErr" class="err" role="alert" aria-live="polite"></p>
+          <button id="loginSubmit" class="btn primary wide login-submit" type="submit">
+            <span class="lsb-spin" aria-hidden="true"></span>
+            <span class="lsb-text">登录工作台</span>
+            <svg class="ic lsb-arrow" aria-hidden="true"><use href="#ic-arrow-right"></use></svg>
+          </button>
+          <div class="login-meta"><span><i class="dot ok"></i> 安全登录</span><span>忘记密码请联系管理员</span></div>
+        </form>
+        <div class="login-copy">© WSAI · WhatsApp 外贸 AI 工作台</div>
+      </section>
+    </div>
   </div>
 
   <!-- 主界面 -->
@@ -40,15 +131,15 @@
         <nav class="w-nav" aria-label="主导航">
           <div class="w-nav-scroll">
             <div class="w-nav-group">业务</div>
-            <button id="tabChats" class="w-nav-item side-tab active" type="button"><span class="w-nav-ic">◌</span><span class="w-nav-tx">聊天中心</span></button>
-            <button id="tabCustomers" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">◍</span><span class="w-nav-tx">客户管理</span></button>
-            <button id="tabDocs" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▤</span><span class="w-nav-tx">单证与履约</span></button>
+            <button id="tabChats" class="w-nav-item side-tab active" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-chat"></use></svg><span class="w-nav-tx">聊天中心</span></button>
+            <button id="tabCustomers" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-users"></use></svg><span class="w-nav-tx">客户管理</span></button>
+            <button id="tabDocs" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-file"></use></svg><span class="w-nav-tx">单证与履约</span></button>
             <div class="w-nav-group" id="navMgmtLabel">管理</div>
-            <button id="tabKb" class="w-nav-item side-tab" type="button"><span class="w-nav-ic">▥</span><span class="w-nav-tx">知识库</span></button>
+            <button id="tabKb" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-book"></use></svg><span class="w-nav-tx">知识库</span></button>
           </div>
         </nav>
         <div class="w-top-right">
-          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒"><span class="top-btn-ic">🔔</span><span class="top-btn-tx">提醒</span></button>
+          <button id="btnBell" class="bell-btn top-btn" type="button" title="桌面消息提醒"><span class="top-btn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-bell"></use></svg></span><span class="top-btn-tx">提醒</span></button>
           <div id="sideCtx" class="side-ctx hidden">
             <select id="wsSelect" class="top-select" title="工作空间"></select>
             <select id="accSelect" class="top-select" title="WhatsApp 账号"></select>
@@ -60,10 +151,10 @@
                   <span class="user-avatar" id="userMenuAvatar">A</span>
                   <div><b id="userMenuName">admin</b><small id="userMenuRole">账号</small></div>
                 </div>
-                <button type="button" class="user-menu-item" id="userMenuSettings" role="menuitem">⚙ 系统设置</button>
-                <button type="button" class="user-menu-item" id="userMenuTeam" role="menuitem">👥 团队与权限</button>
+                <button type="button" class="user-menu-item" id="userMenuSettings" role="menuitem"><svg class="ic mi" aria-hidden="true"><use href="#ic-settings"></use></svg>系统设置</button>
+                <button type="button" class="user-menu-item" id="userMenuTeam" role="menuitem"><svg class="ic mi" aria-hidden="true"><use href="#ic-shield"></use></svg>团队与权限</button>
                 <div class="user-menu-sep" id="userMenuSep"></div>
-                <button type="button" class="user-menu-item danger" id="btnLogout" role="menuitem">⇥ 退出登录</button>
+                <button type="button" class="user-menu-item danger" id="btnLogout" role="menuitem"><svg class="ic mi" aria-hidden="true"><use href="#ic-logout"></use></svg>退出登录</button>
               </div>
             </div>
           </div>
@@ -286,11 +377,21 @@
 
     <main id="chatPane" class="chat-pane">
       <div id="emptyChat" class="empty-chat">
-        <div class="empty-logo">wsai</div>
+        <div class="empty-visual" aria-hidden="true">
+          <div class="ev-ring r1"></div><div class="ev-ring r2"></div>
+          <div class="ev-core"><span class="ev-logo">W</span></div>
+          <div class="ev-chip c1"><i class="dot ok"></i>AI 接待中</div>
+          <div class="ev-chip c2"><svg class="ic"><use href="#ic-spark"></use></svg>自动翻译</div>
+          <div class="ev-chip c3"><svg class="ic"><use href="#ic-users"></use></svg>团队协同</div>
+        </div>
+        <span class="empty-kicker">WSAI WORKSPACE</span>
         <h2 class="empty-title">WhatsApp 外贸 AI 工作台</h2>
-        <p class="empty-sub">从左侧选一个客户开始聊；AI 全自动接待、自动翻译、自动填写客户资料并主动跟进到成交</p>
+        <p class="empty-sub">从左侧选一个客户开始聊；AI 全自动接待、自动翻译、自动填写客户资料并主动跟进到成交。</p>
         <div class="empty-feats">
-          <span>AI 接待与人工核价</span><span>AI 聊天建议</span><span>文件/图片/语音</span><span>客户管理</span><span>报价单 / PI</span>
+          <div class="ef"><span class="ef-ic"><svg class="ic"><use href="#ic-spark"></use></svg></span><div><b>AI 接待与核价</b><small>7×24 自动响应，人工随时接管</small></div></div>
+          <div class="ef"><span class="ef-ic"><svg class="ic"><use href="#ic-users"></use></svg></span><div><b>客户与商机</b><small>画像、标签、跟进与商机漏斗</small></div></div>
+          <div class="ef"><span class="ef-ic"><svg class="ic"><use href="#ic-file"></use></svg></span><div><b>报价到履约</b><small>报价单 / PI / 订单一体化</small></div></div>
+          <div class="ef"><span class="ef-ic"><svg class="ic"><use href="#ic-inbox"></use></svg></span><div><b>团队共享收件箱</b><small>多账号、权限下发与客户分配</small></div></div>
         </div>
       </div>
 
@@ -307,7 +408,7 @@
               <button id="btnFollowToggle" class="btn sm" type="button" title="切换该客户的自动沉默跟进开关">沉默跟进: 开</button>
               <button id="btnTakeover" class="btn sm">人工接管</button>
               <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
-              <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
+              <button id="btnInfo" class="icon-btn" title="客户资料"><svg class="ic" aria-hidden="true"><use href="#ic-user"></use></svg></button>
             </div>
           </header>
           <div id="salesCue" class="hidden"></div>
@@ -406,12 +507,14 @@
     <div class="modal-card">
       <div class="modal-head"><b>AI 与工作台设置</b><button class="icon-btn modal-close" data-close="settingsModal">✕</button></div>
       <div class="modal-body">
+        <div class="set-sec"><span class="set-sec-no">01</span><div><b>报价与接待规则</b><small>起订量、客户评级门槛与默认对外口径</small></div></div>
         <div class="grid3">
           <label>每款最低起订量（件/款）<input id="setMoqStyle" type="number" min="1"></label>
           <label>每单最低起订量（件/单）<input id="setMoqOrder" type="number" min="1"></label>
           <label>A 类最低分<input id="setAMin" type="number" step="0.5"></label>
         </div>
         <p class="muted" style="font-size:12px;margin:-4px 0 0">两个起订量独立设置：每款=单个款式的最低数量；每单=整张订单的最低数量。AI 回答客户 MOQ 时会同时说明这两个口径。</p>
+        <div class="set-sec"><span class="set-sec-no">02</span><div><b>公司资料与对外身份</b><small>官网、地址、简介、业务员称呼和付款物流政策</small></div></div>
         <label>公司名称<textarea id="setName" rows="2" maxlength="300"></textarea></label>
         <div class="grid2">
           <label>官网<textarea id="setWebsite" rows="2" maxlength="300"></textarea></label>
@@ -432,6 +535,7 @@
         <label>样品政策（硬性 AI 规定：默认样品收费、不主动提寄样）<textarea id="setSamplePolicy" rows="2" maxlength="500" placeholder="样品收费：不主动提出邮寄样品或安排做样；只有客户明确索要样品时，才说明样品费和运费需确认后由业务员安排，不承诺免费样品或具体金额。"></textarea></label>
         <p class="muted" style="font-size:12px;margin:-2px 0 0">样品政策是硬性规定：AI 不会主动提出寄样/做样；只有客户明确索要样品才按这里的内容回复，不报具体金额。</p>
 
+        <div class="set-sec"><span class="set-sec-no">03</span><div><b>自动跟进与沉默提醒</b><small>控制 AI 什么时候跟进，以及每位客户最多跟进多少次</small></div></div>
         <div class="llm-box">
           <div class="llm-title">整体沉默跟进开关（AI 自动跟进）</div>
           <div class="grid3">
@@ -442,6 +546,7 @@
           <p class="muted" style="font-size:12px;margin:0">按设置严格生效（沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次）：① 只有「打开 AI 接待 + 整体开关开 + 该客户聊天框上方沉默跟进开关开」才检测自动跟进；② 每次严格等够设置的分钟数，次数严格不超过设置上限；③ 累计达到上限后，该客户永久不再自动沉默跟进（客户主动来消息时 AI 仍会正常接待回复）；④ 客户约定“明天/晚点/看完再聊”、明确拒绝或人工接管期间不跟进。</p>
         </div>
 
+        <div class="set-sec"><span class="set-sec-no">04</span><div><b>AI 模型服务</b><small>对话、翻译与深度思考模型，以及各供应商 Key</small></div></div>
         <div class="llm-box">
           <div class="llm-title">AI 模型服务</div>
           <div class="grid2">
@@ -488,7 +593,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=3011f0e58d536af4"></script>
+  <script src="/app.js?v=4b4099e506b35990"></script>
   <script src="/workbench.js?v=931e556a959ea0b0"></script>
 </body>
 </html>

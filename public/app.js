@@ -96,7 +96,7 @@ function applyRoleUi() {
   const kbTab = $('#tabKb'); if (kbTab) kbTab.classList.toggle('hidden', !can('kb.read'));
   const setBtn = $('#btnSettings'); if (setBtn) setBtn.classList.toggle('hidden', !can('settings.write'));
   const teamBtn = $('#btnTeam'); if (teamBtn) teamBtn.classList.toggle('hidden', !(can('team.manage') || can('wa.manage')));
-  const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !can('funnel.view'));
+  const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !(can('funnel') || can('funnel.view')));
   const expBtn = $('#btnExportCust'); if (expBtn) expBtn.classList.toggle('hidden', !can('data.export'));
   const badge = $('#userBadge');
   const menuSettings = $('#userMenuSettings');
@@ -114,7 +114,7 @@ function applyRoleUi() {
     if (btn) btn.setAttribute('title', `${primary} · ${fullRole} · 账号菜单`);
     const av = $('#userMenuAvatar'); if (av) av.textContent = initial;
     const nm = $('#userMenuName'); if (nm) nm.textContent = primary;
-    const rl = $('#userMenuRole'); if (rl) rl.textContent = `${u.display_name && u.display_name !== primary ? u.display_name + ' · ' : ''}${fullRole}`;
+    const rl = $('#userMenuRole'); if (rl) rl.textContent = fullRole;
   }
   const sep = $('#userMenuSep'); if (sep) sep.classList.toggle('hidden', !(menuSettings && !menuSettings.classList.contains('hidden')) && !(menuTeam && !menuTeam.classList.contains('hidden')));
   const sideCtx = $('#sideCtx'); if (sideCtx) sideCtx.classList.remove('hidden');
@@ -320,6 +320,14 @@ function resetUiSigs() {
   state.threadMsgSig = '';
   state.addBarSig = '';
 }
+let loginBusy = false;
+function setLoginBusy(busy) {
+  loginBusy = !!busy;
+  const btn = $('#loginSubmit');
+  const form = $('#loginForm');
+  if (btn) { btn.disabled = loginBusy; btn.classList.toggle('loading', loginBusy); btn.setAttribute('aria-busy', loginBusy ? 'true' : 'false'); }
+  if (form) form.classList.toggle('busy', loginBusy);
+}
 function showLogin() {
   timers.forEach(clearInterval); timers = [];
   try { if (sseConn) sseConn.close(); } catch {}
@@ -327,6 +335,10 @@ function showLogin() {
   if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
   sseRetry = 0;
   resetUiSigs();
+  setLoginBusy(false);
+  const errEl = $('#loginErr'); if (errEl) errEl.textContent = '';
+  const pass = $('#loginPassword'); if (pass) pass.type = 'password';
+  $('#loginTogglePass')?.classList.remove('showing');
   $('#bootView')?.classList.add('hidden');
   $('#appView').classList.add('hidden');
   $('#loginView').classList.remove('hidden');
@@ -344,15 +356,32 @@ function showApp() {
   $('#appView').classList.remove('hidden');
 }
 
+$('#loginTogglePass')?.addEventListener('click', () => {
+  const inp = $('#loginPassword'); if (!inp) return;
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  const btn = $('#loginTogglePass');
+  if (btn) {
+    btn.classList.toggle('showing', show);
+    const label = show ? '隐藏密码' : '显示密码';
+    btn.setAttribute('aria-label', label); btn.title = label;
+  }
+  try { inp.focus({ preventScroll: true }); } catch {}
+});
+
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  $('#loginErr').textContent = '';
+  if (loginBusy) return;
+  const errEl = $('#loginErr'); if (errEl) errEl.textContent = '';
+  setLoginBusy(true);
   try {
     await api('/api/login', { method: 'POST', body: { username: ($('#loginUsername')?.value || 'admin').trim() || 'admin', password: $('#loginPassword').value } });
     $('#loginPassword').value = '';
     await boot();
   } catch (err) {
-    $('#loginErr').textContent = err.message || '登录失败';
+    if (errEl) errEl.textContent = err.message || '登录失败';
+  } finally {
+    setLoginBusy(false);
   }
 });
 
@@ -3704,19 +3733,19 @@ function beep() {
 function renderBell() {
   const btn = $('#btnBell'); if (!btn) return;
   btn.classList.remove('on', 'off', 'warn');
-  const bellHtml = (icon, text) => `<span class="top-btn-ic">${icon}</span><span class="top-btn-tx">${text}</span>`;
-  if (!('Notification' in window)) { btn.innerHTML = bellHtml('🔕', '无通知'); btn.title = '当前浏览器不支持系统通知'; btn.classList.add('off'); return; }
+  const bellHtml = (icon, text) => `<span class="top-btn-ic"><svg class="ic" aria-hidden="true"><use href="#${icon}"></use></svg></span><span class="top-btn-tx">${text}</span>`;
+  if (!('Notification' in window)) { btn.innerHTML = bellHtml('ic-bell-off', '无通知'); btn.title = '当前浏览器不支持系统通知'; btn.classList.add('off'); return; }
   const p = Notification.permission;
   if (p === 'granted') {
-    btn.innerHTML = bellHtml(notifySound ? '🔔' : '🔕', notifySound ? '提醒已开' : '仅弹窗');
+    btn.innerHTML = bellHtml(notifySound ? 'ic-bell' : 'ic-bell-off', notifySound ? '提醒已开' : '仅弹窗');
     btn.title = '桌面提醒已开启；点击' + (notifySound ? '关闭' : '开启') + '提示音';
     btn.classList.add('on');
   } else if (p === 'denied') {
-    btn.innerHTML = bellHtml('🔕', '通知被拦截');
+    btn.innerHTML = bellHtml('ic-bell-off', '通知被拦截');
     btn.title = '浏览器已拦截通知：点地址栏左侧站点图标 → 通知 → 允许';
     btn.classList.add('off');
   } else {
-    btn.innerHTML = bellHtml('🔔', '开提醒');
+    btn.innerHTML = bellHtml('ic-bell', '开提醒');
     btn.title = '点击开启电脑桌面弹窗提醒';
     btn.classList.add('warn');
   }
@@ -4208,8 +4237,15 @@ function renderDocs() {
   $('#docPageInfo').textContent='共 '+pg.total+' 张 · 第 '+pg.page+' / '+pg.pages+' 页';
   $('#docPagePrev').disabled=pg.page<=1;
   $('#docPageNext').disabled=pg.page>=pg.pages;
+  const docsTbl = document.querySelector('#docsListPane .cust-table');
+  if (docsTbl) docsTbl.classList.toggle('is-empty', !list.length);
   if (!list.length) {
-    body.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:30px">没有匹配的单证，可以调整搜索或新建单证</td></tr>';
+    body.innerHTML = `<tr class="docs-empty-row"><td colspan="9"><div class="docs-empty">
+      <span class="docs-empty-ic"><svg class="ic" aria-hidden="true"><use href="#ic-file"></use></svg></span>
+      <b>还没有匹配的${typeLabel}</b>
+      <p>调整筛选条件，或新建一份${typeLabel}。确认款式、数量与报价后即可打印或发送给客户。</p>
+      <button type="button" class="btn primary sm" data-docs-new>+ 新建${typeLabel}</button>
+    </div></td></tr>`;
     return;
   }
   body.innerHTML = list.map((d) => `<tr data-id="${d.id}">
@@ -4252,6 +4288,7 @@ $('#docStatusFilter').addEventListener('change',()=>{state.docsPage=1;loadDocs(t
 $('#docPagePrev').addEventListener('click',()=>{if(state.docsPage>1){state.docsPage--;loadDocs(true)}});
 $('#docPageNext').addEventListener('click',()=>{if(state.docsPage<state.docsPagination.pages){state.docsPage++;loadDocs(true)}});
 $('#docsBody').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-docs-new]')) { newDoc(); return; }
   const b = e.target.closest('[data-dact]'); if (!b) return;
   const id = Number(b.dataset.id);
   if (b.dataset.dact === 'edit') editDoc(id);
