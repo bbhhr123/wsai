@@ -1,3 +1,10 @@
+# v0.8.1 · 2026-12-22
+
+- 【交期/加急识别补齐】盲测 R3-9（“The bags have to be in our shop before opening day. Can you rush it?”）暴露出“加急/开业前/必须到店”这类口语交期问法没有命中交期守卫，被当成普通开拓需求去反问款式。现扩展 `detectDeliveryDateQuestion`：can you rush / rush order / urgent / asap / before opening|launch|event|deadline / have to be in our shop before / target|arrival date / 加急/赶货/开业前/到货日期 全部走交期核实分支（共情+问清目标到货日期+待人工确认排期，不空口承诺加急，状态保持 AI 接待并记录待核实任务）。
+- 【交期话术更口语更完整】`delivery_requested` / `promise_safe` 模板改为明确询问目标到货日期（when would you need them to arrive / target date），四语同步。
+- 【知识库】通用销售库新增第 7 条规则：问货期/要求加急时先共情、问清目标到货日期+款式+数量、再说明按款式数量核实排期，不空口承诺。
+- 验证：`qa-v0745` 11/11 PASS、`qa-v080` 8/8 PASS、`npm run test:offline` 全部通过；线上 16 题 GLM-5.3-Flash 盲测复测。
+
 # v0.8.0 · 2026-12-22
 
 - 【多 WhatsApp 账号 + 每号独立代理】`wa.js` 重写为多账号连接管理器（`runtime Map`），每个账号独立登录态目录（主账号 `data/auth`，其余 `data/wa-auth/<id>`）、独立 socket、独立重连/通讯录同步定时器；新增账号可选「直接连接 / SOCKS5 / HTTP 代理」（地址、端口、账号、密码，对应天贸翻译登录页同款设置），代理作为 `agent`/`fetchAgent` 传给 Baileys，解决多号同 IP 风控；团队面板新增 WhatsApp 账号管理（增删改、启停、手机号配对码、清除登录重配、测试代理连通、AI 开关/日限额）；`pipeline.js` 按 `jid→账号` 与联系人 `source_account_id` 路由收发，回复必走客户来信的同一号码；`/api/wa/status|pair|reset|check-number` 支持 `accountId` 并做工作空间范围校验。
