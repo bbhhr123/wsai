@@ -13,9 +13,10 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { compress } from 'hono/compress';
 import QRCode from 'qrcode';
-import { config } from './config.js';
+import { config, DATA_DIR } from './config.js';
 import * as db from './db.js';
-import { getWaState, getQr, startWa, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow } from './wa.js';
+import { getWaState, listWaStates, getQr, startWa, startAllWa, stopWa, removeAccountAuth, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow, proxyAgentFor } from './wa.js';
+import net from 'node:net';
 import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
@@ -61,9 +62,45 @@ const ROOT = path.resolve(__dirname, '..');
 process.chdir(ROOT);
 
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
-const tokens = new Map(); // token -> 过期时间戳（服务端也做 30 天过期，防 token 永久有效）
+const tokens = new Map(); // token -> { userId, exp }（服务端 30 天过期；按用户查库取最新角色）
 const loginFails = new Map(); // ip -> { n, until } 登录失败限速
 const app = new Hono();
+
+// 当前登录用户（鉴权中间件写入 c.set('user', ...)）
+const curUser = (c) => { try { return c.get('user'); } catch { return null; } };
+/** 数据范围：owner 默认全工作空间；非 owner 限定自己工作空间；业务员仅本人名下 + 公共池 */
+function scopeOf(c) {
+  const u = curUser(c);
+  if (!u) return { workspaceId: '', ownerId: 0 };
+  if (u.role === 'owner') {
+    const qws = String(c.req.query?.('workspace') || '').trim();
+    return { workspaceId: qws || '', ownerId: 0 };
+  }
+  const ws = u.workspace_id || 'default';
+  if (u.role === 'sales') return { workspaceId: ws, ownerId: u.id };
+  return { workspaceId: ws, ownerId: 0 };
+}
+/** 联系人是否在指定用户可见范围内（跨工作空间/业务员越权一律视为不可见） */
+function userCanSeeContact(u, contact) {
+  if (!u || !contact) return false;
+  if (u.role === 'owner') return true;
+  if ((contact.workspace_id || 'default') !== (u.workspace_id || 'default')) return false;
+  if (u.role === 'sales' && Number(contact.owner_user_id || 0) && Number(contact.owner_user_id) !== Number(u.id)) return false;
+  return true;
+}
+function contactInScope(c, contact) { return userCanSeeContact(curUser(c), contact); }
+/** 让某用户的旧登录会话全部失效（停用/改密/删除时调用） */
+function purgeUserSessions(userId) {
+  for (const [t, s] of tokens) { if (s && Number(s.userId) === Number(userId)) tokens.delete(t); }
+}
+/** 路由级权限守卫 */
+function need(perm) {
+  return async (c, next) => {
+    const u = curUser(c);
+    if (!u || !db.roleCan(u.role, perm)) return c.json({ error: '没有权限执行该操作' }, 403);
+    return next();
+  };
+}
 
 app.onError((err, c) => {
   console.error('[http] 未捕获异常:', err?.message || err);
@@ -97,7 +134,17 @@ app.use('/api/*', async (c, next) => {
 
 app.get('/health', (c) => c.json({ ok: true, ts: Date.now() }));
 
-// ---------- 登录 ----------
+// ---------- 登录（用户名 + 密码；不填用户名默认 admin，兼容旧版只填密码） ----------
+function issueSession(c, user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  tokens.set(token, { userId: user.id, exp: Date.now() + TOKEN_TTL_MS });
+  if (tokens.size > 500) { const now = Date.now(); for (const [t, s] of tokens) if (!s || s.exp <= now) tokens.delete(t); }
+  setCookie(c, 'wsai_token', token, {
+    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: Math.floor(TOKEN_TTL_MS / 1000),
+    secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
+  });
+  return token;
+}
 app.post('/api/login', async (c) => {
   const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || c.req.header('x-real-ip') || 'local';
   const now = Date.now();
@@ -105,24 +152,35 @@ app.post('/api/login', async (c) => {
   if (fail && fail.until > now) return c.json({ error: `密码错误次数过多，请 ${Math.ceil((fail.until - now) / 60000)} 分钟后再试` }, 429);
   let body = {};
   try { body = await c.req.json(); } catch {}
+  const username = String(body.username || 'admin').trim().toLowerCase() || 'admin';
   const pw = String(body.password || '');
-  const a = Buffer.from(pw), b = Buffer.from(config.adminPassword);
-  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
+  try { db.ensureOwnerUser(config.adminPassword); } catch {}
+  const auth = db.getUserAuth(username);
+  let ok = !!auth && Number(auth.status) === 1 && db.verifyPassword(pw, auth.pass_hash);
+  // 兼容兜底：用户名 admin 仍可使用 .env 的 ADMIN_PASSWORD（改过 .env 密码时自动同步哈希；users 缺失时自动补建老板账号）
+  if (!ok && username === 'admin') {
+    const a = Buffer.from(pw), b = Buffer.from(config.adminPassword);
+    if (a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b) && pw !== 'wsai-change-me') {
+      try {
+        if (!auth) db.createUser({ username: 'admin', password: pw, display_name: '老板', role: 'owner', workspace_id: '' });
+        else db.updateUser(auth.id, { password: pw, status: 1 });
+        ok = true;
+      } catch (e) { console.warn('[auth] 同步 admin 口令失败:', e.message); }
+    }
+  }
+  const auth2 = ok ? db.getUserAuth(username) : null;
   if (!ok) {
     const n = (fail && fail.until <= now ? 0 : fail?.n || 0) + 1;
     loginFails.set(ip, { n, until: n >= 8 ? now + 10 * 60 * 1000 : 0 });
     if (loginFails.size > 2000) loginFails.clear();
-    return c.json({ error: '密码错误' }, 401);
+    return c.json({ error: '用户名或密码错误' }, 401);
   }
   loginFails.delete(ip);
-  const token = crypto.randomBytes(24).toString('hex');
-  tokens.set(token, now + TOKEN_TTL_MS);
-  if (tokens.size > 500) { for (const [t, exp] of tokens) if (exp <= now) tokens.delete(t); }
-  setCookie(c, 'wsai_token', token, {
-    httpOnly: true, sameSite: 'Lax', path: '/', maxAge: Math.floor(TOKEN_TTL_MS / 1000),
-    secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
-  });
-  return c.json({ ok: true });
+  const user = db.getUserById(auth2.id);
+  db.touchUserLogin(user.id);
+  db.addAudit(user, 'login', ip, '');
+  issueSession(c, user);
+  return c.json({ ok: true, user: { id: user.id, username: user.username, display_name: user.display_name, role: user.role, workspace_id: user.workspace_id } });
 });
 
 app.post('/api/logout', (c) => {
@@ -135,12 +193,44 @@ app.post('/api/logout', (c) => {
   return c.json({ ok: true });
 });
 
-// 鉴权中间件（/api/* 除 /api/login 外）
+// 鉴权 + 权限中间件（/api/* 除 /api/login 外）
+const PATH_PERMS = [
+  [/^\/api\/wa\/check-number$/, 'chat', 'chat'],
+  [/^\/api\/kb(\/|$)/, 'kb.read', 'kb.edit'],
+  [/^\/api\/settings$/, 'settings.write', 'settings.write'],
+  [/^\/api\/llm(\/|$)/, 'settings.write', 'settings.write'],
+  [/^\/api\/team(\/|$)/, 'team.manage', 'team.manage'],
+  [/^\/api\/wa(\/|$)/, 'wa.manage', 'wa.manage'],
+  [/^\/api\/workspaces(\/|$)/, 'workspace.manage', 'workspace.manage'],
+  [/^\/api\/funnel$/, 'funnel.view', 'funnel.view'],
+  [/^\/api\/sales-board(\/|$)/, 'funnel.view', 'funnel.view'],
+  [/^\/api\/contacts\/export$/, 'data.export', 'data.export'],
+  [/^\/api\/audit(\/|$)/, 'audit.view', 'audit.view'],
+];
 app.use('/api/*', async (c, next) => {
   if (c.req.path === '/api/login') return next();
   const t = getCookie(c, 'wsai_token');
-  const exp = t ? tokens.get(t) : 0;
-  if (!t || !exp || exp <= Date.now()) { if (t) tokens.delete(t); return c.json({ error: '未登录' }, 401); }
+  const s = t ? tokens.get(t) : null;
+  if (!t || !s || !s.exp || s.exp <= Date.now()) { if (t) tokens.delete(t); return c.json({ error: '未登录' }, 401); }
+  const user = db.getUserById(s.userId);
+  if (!user || Number(user.status) !== 1) { tokens.delete(t); return c.json({ error: '账号已停用，请重新登录' }, 401); }
+  c.set('user', user);
+  c.set('sessionToken', t);
+  const p = c.req.path;
+  const method = (c.req.method || 'GET').toUpperCase();
+  const readOnly = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+  // 特定路径权限
+  for (const [re, getPerm, writePerm] of PATH_PERMS) {
+    if (re.test(p)) {
+      const perm = readOnly ? getPerm : writePerm;
+      if (!db.roleCan(user.role, perm)) return c.json({ error: '没有权限执行该操作' }, 403);
+      return next();
+    }
+  }
+  // 其余写操作需要接待权限（只读角色 viewer 不能发消息/改资料）
+  if (!readOnly && p.startsWith('/api/') && p !== '/api/logout' && !db.roleCan(user.role, 'chat')) {
+    return c.json({ error: '只读账号不能执行该操作' }, 403);
+  }
   return next();
 });
 
@@ -155,7 +245,25 @@ app.get('/api/events', (c) => {
         if (closed) return;
         try { controller.enqueue(encoder.encode(chunk)); } catch { cleanup && cleanup(); }
       };
-      const client = (payload) => send(payload);
+      // 按账号数据范围过滤 SSE：业务员/其它工作空间不会收到不属于自己的客户事件
+      const viewer = curUser(c);
+      const client = (payload) => {
+        if (viewer && viewer.role !== 'owner') {
+          try {
+            const m = /^event: ([^\n]+)\ndata: ([\s\S]+)\n\n$/.exec(payload);
+            if (m) {
+              const data = JSON.parse(m[2]);
+              const contact = data?.contact || null;
+              const jid = data?.jid || data?.message?.jid || contact?.jid || '';
+              if (jid) {
+                const ct = contact && contact.jid === jid ? contact : db.getContact(jid);
+                if (!userCanSeeContact(viewer, ct)) return;
+              }
+            }
+          } catch {}
+        }
+        send(payload);
+      };
       const unsub = sseSubscribe(client);
       const timer = setInterval(() => send(`event: ping\ndata: ${Date.now()}\n\n`), 25000);
       cleanup = () => { if (closed) return; closed = true; clearInterval(timer); try { unsub(); } catch {} try { controller.close(); } catch {} };
@@ -183,12 +291,35 @@ function pushContact(jid, extra = {}) {
 }
 
 // ---------- 初始化数据 ----------
+/** 当前用户可见的 WhatsApp 账号（不含代理密码） */
+function waAccountsForUser(user) {
+  if (!user) return [];
+  let list = db.listWaAccounts();
+  if (user.role !== 'owner') list = list.filter((a) => (a.workspace_id || 'default') === (user.workspace_id || 'default'));
+  const ids = db.userWaAccountIds(user.id);
+  if (ids.length && user.role !== 'owner' && user.role !== 'admin') list = list.filter((a) => ids.includes(a.id));
+  const stMap = new Map(listWaStates().map((s) => [s.id, s]));
+  return list.map((a) => ({
+    id: a.id, workspace_id: a.workspace_id, name: a.name, phone: a.phone, enabled: a.enabled, ai_enabled: a.ai_enabled,
+    daily_cap: a.daily_cap, proxy_type: a.proxy_type, proxy_host: a.proxy_host, proxy_port: a.proxy_port, proxy_user: a.proxy_user,
+    has_proxy_pass: !!a.proxy_pass, last_connected_ts: a.last_connected_ts,
+    wa: stMap.get(a.id) || getWaState(a.id),
+  }));
+}
 app.get('/api/bootstrap', (c) => {
   const settings = db.allSettings();
+  const user = curUser(c);
+  const scope = scopeOf(c);
+  const waAccounts = waAccountsForUser(user);
   return c.json({
-    wa: getWaState(),
-    contacts: db.listContacts({}),
-    stats: db.contactStats(),
+    user: user ? { id: user.id, username: user.username, display_name: user.display_name, role: user.role, roleLabel: db.ROLE_LABELS[user.role] || user.role, workspace_id: user.workspace_id || '' } : null,
+    perms: user ? ['chat', 'docs', 'trade', 'funnel', 'kb.read', 'kb.edit', 'wa.manage', 'team.manage', 'settings.write', 'data.export', 'audit.view', 'workspace.manage'].filter((p) => db.roleCan(user.role, p)) : [],
+    workspaces: db.listWorkspaces(),
+    waAccounts,
+    users: db.roleCan(user?.role, 'team.manage') ? db.listUsers() : [],
+    wa: getWaState('main'),
+    contacts: db.listContacts({ ...scope }),
+    stats: db.contactStats(scope),
     settings: {
       ai_global: settings.ai_global,
       moq: settings.moq,
@@ -216,65 +347,309 @@ app.get('/api/bootstrap', (c) => {
   });
 });
 
-// ---------- WhatsApp 连接 ----------
-let qrCache = { raw: '', url: '' };
-app.get('/api/wa/status', async (c) => {
-  const wa = getWaState();
+// ---------- WhatsApp 多账号连接（每账号独立登录态 + 独立代理；仅 owner/admin 可见） ----------
+const qrCacheMap = new Map(); // accId -> { raw, url }
+async function waStatusPayload(accId = 'main') {
+  const wa = getWaState(accId);
   let qrDataUrl = '';
-  const raw = wa.state === 'qr' ? getQr() : '';
+  const raw = wa.state === 'qr' ? getQr(accId) : '';
   if (raw) {
-    if (qrCache.raw !== raw) {
-      try { qrCache = { raw, url: await QRCode.toDataURL(raw, { width: 280, margin: 1, errorCorrectionLevel: 'M' }) }; } catch {}
+    const hit = qrCacheMap.get(accId);
+    if (hit && hit.raw === raw) qrDataUrl = hit.url;
+    else {
+      try { const url = await QRCode.toDataURL(raw, { width: 280, margin: 1, errorCorrectionLevel: 'M' }); qrCacheMap.set(accId, { raw, url }); qrDataUrl = url; } catch {}
     }
-    qrDataUrl = qrCache.url;
   }
-  return c.json({ wa: { ...wa, qrDataUrl } });
+  return { ...wa, qrDataUrl };
+}
+function waAccInScope(c, accId) {
+  const u = curUser(c);
+  if (!u || u.role === 'owner') return true;
+  const acc = db.getWaAccount(accId);
+  return !!acc && (acc.workspace_id || 'default') === (u.workspace_id || 'default');
+}
+app.get('/api/wa/status', async (c) => {
+  const accId = c.req.query('accountId') || 'main';
+  if (!waAccInScope(c, accId)) return c.json({ error: '没有权限查看该账号' }, 403);
+  return c.json({ wa: await waStatusPayload(accId), accounts: waAccountsForUser(curUser(c)) });
 });
 
 app.post('/api/wa/pair', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
   try {
-    const code = await requestPairing(body.phone);
-    return c.json({ ok: true, code, wa: getWaState() });
+    const accId = body.accountId || 'main';
+    if (!waAccInScope(c, accId)) return c.json({ error: '没有权限操作该账号' }, 403);
+    const code = await requestPairing(body.phone, accId);
+    return c.json({ ok: true, code, wa: getWaState(accId) });
   } catch (e) {
     return c.json({ error: e.message }, 400);
   }
 });
 
 app.post('/api/wa/reset', async (c) => {
-  await resetAuth();
-  return c.json({ ok: true, wa: getWaState() });
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const accId = body.accountId || c.req.query('accountId') || 'main';
+  if (!waAccInScope(c, accId)) return c.json({ error: '没有权限操作该账号' }, 403);
+  await resetAuth(accId);
+  return c.json({ ok: true, wa: getWaState(accId) });
 });
 
 app.get('/api/wa/check-number', async (c) => {
-  const r = await checkWaNumber(c.req.query('phone') || '');
+  const accId = c.req.query('accountId') || '';
+  if (accId && !waAccInScope(c, accId)) return c.json({ error: '没有权限使用该账号' }, 403);
+  const r = await checkWaNumber(c.req.query('phone') || '', accId);
   return c.json(r);
+});
+
+// WhatsApp 账号列表 / 新增 / 修改 / 删除 / 启停 / 测试代理
+app.get('/api/wa/accounts', (c) => {
+  const u = curUser(c);
+  const myWs = u.workspace_id || 'default';
+  return c.json({ accounts: waAccountsForUser(u), workspaces: u.role === 'owner' ? db.listWorkspaces() : db.listWorkspaces().filter((w) => w.id === myWs) });
+});
+app.post('/api/wa/accounts', async (c) => {
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  try {
+    const u = curUser(c);
+    const myWs = u.workspace_id || 'default';
+    if (u.role !== 'owner' && b.workspace_id && b.workspace_id !== myWs) return c.json({ error: '只能为所属工作空间添加账号' }, 403);
+    const acc = db.createWaAccount({
+      id: b.id || '', workspace_id: u.role === 'owner' ? (b.workspace_id || 'default') : myWs, name: b.name || '', phone: b.phone || '',
+      auth_dir: '', proxy_type: b.proxy_type || '', proxy_host: b.proxy_host || '', proxy_port: b.proxy_port || 0,
+      proxy_user: b.proxy_user || '', proxy_pass: b.proxy_pass || '', daily_cap: b.daily_cap || 0,
+      enabled: b.enabled === undefined ? 1 : b.enabled, ai_enabled: b.ai_enabled === undefined ? 1 : b.ai_enabled,
+    });
+    db.updateWaAccount(acc.id, { auth_dir: path.join(DATA_DIR, 'wa-auth', acc.id) });
+    db.addAudit(curUser(c), 'wa.create', acc.id, `name=${acc.name} workspace=${acc.workspace_id} proxy=${acc.proxy_type}`);
+    if (Number(acc.enabled) !== 0) startWa(acc.id).catch(() => {});
+    return c.json({ ok: true, account: waAccountsForUser(curUser(c)).find((a) => a.id === acc.id) });
+  } catch (e) { return c.json({ error: e.message || '创建失败' }, 400); }
+});
+app.put('/api/wa/accounts/:id', async (c) => {
+  const id = c.req.param('id');
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  try {
+    const me0 = curUser(c);
+    const before = db.getWaAccount(id);
+    if (!before) return c.json({ error: '账号不存在' }, 404);
+    if (me0.role !== 'owner' && before.workspace_id !== (me0.workspace_id || 'default')) return c.json({ error: '没有权限修改该账号' }, 403);
+    const patch = {};
+    for (const k of ['name', 'phone', 'workspace_id', 'proxy_type', 'proxy_host', 'proxy_port', 'proxy_user', 'enabled', 'ai_enabled', 'daily_cap']) {
+      if (b[k] !== undefined) patch[k] = b[k];
+    }
+    if (me0.role !== 'owner') patch.workspace_id = before.workspace_id;
+    if (id === 'main') delete patch.workspace_id;
+    if (b.proxy_pass) patch.proxy_pass = String(b.proxy_pass);
+    if (b.proxy_pass === '') patch.proxy_pass = '';
+    const acc = db.updateWaAccount(id, patch);
+    db.addAudit(curUser(c), 'wa.update', id, Object.keys(patch).join(','));
+    // 代理或启用状态变化：重启该账号连接，让新代理立即生效
+    const proxyChanged = ['proxy_type', 'proxy_host', 'proxy_port', 'proxy_user', 'proxy_pass'].some((k) => k in patch)
+      && (before?.proxy_type !== acc.proxy_type || before?.proxy_host !== acc.proxy_host || before?.proxy_port !== acc.proxy_port || before?.proxy_user !== acc.proxy_user || String(before?.proxy_pass || '') !== String(acc.proxy_pass || ''));
+    if (Number(acc.enabled) === 0) stopWa(id);
+    else if (proxyChanged || b.enabled !== undefined || b.restart) startWa(id).catch(() => {});
+    return c.json({ ok: true, account: waAccountsForUser(curUser(c)).find((a) => a.id === acc.id) });
+  } catch (e) { return c.json({ error: e.message || '保存失败' }, 400); }
+});
+app.delete('/api/wa/accounts/:id', (c) => {
+  const id = c.req.param('id');
+  try {
+    const me0 = curUser(c);
+    const before = db.getWaAccount(id);
+    if (!before) return c.json({ error: '账号不存在' }, 404);
+    if (id === 'main') return c.json({ error: '主账号是系统默认账号，不能删除（可停用）' }, 400);
+    if (me0.role !== 'owner' && before.workspace_id !== (me0.workspace_id || 'default')) return c.json({ error: '没有权限删除该账号' }, 403);
+    stopWa(id);
+    removeAccountAuth(id);
+    db.deleteWaAccount(id);
+    db.addAudit(curUser(c), 'wa.delete', id, '');
+    return c.json({ ok: true });
+  } catch (e) { return c.json({ error: e.message || '删除失败' }, 400); }
+});
+// 测试代理连通性（仅 TCP 握手，验证地址/端口可达）
+app.post('/api/wa/test-proxy', async (c) => {
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  const host = String(b.proxy_host || '').trim();
+  const port = Number(b.proxy_port) || 0;
+  if (!host || !port) return c.json({ ok: false, error: '请填写代理地址和端口' });
+  try { proxyAgentFor({ proxy_type: b.proxy_type || 'socks5', proxy_host: host, proxy_port: port, proxy_user: b.proxy_user, proxy_pass: b.proxy_pass }); }
+  catch (e) { return c.json({ ok: false, error: '代理参数无效：' + e.message }); }
+  const t0 = Date.now();
+  const ok = await new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    const done = (v) => { try { s.destroy(); } catch {} resolve(v); };
+    s.setTimeout(6000, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+  return c.json({ ok, ms: Date.now() - t0, error: ok ? '' : '无法连接到代理地址/端口（请检查地址、端口、白名单）' });
+});
+
+// ---------- 团队与权限（owner/admin） ----------
+app.get('/api/team', (c) => {
+  const u = curUser(c);
+  const myWs = u.workspace_id || 'default';
+  const allUsers = db.listUsers();
+  const visibleUsers = u.role === 'owner' ? allUsers : allUsers.filter((x) => x.workspace_id && x.workspace_id === myWs);
+  return c.json({
+    users: visibleUsers,
+    workspaces: u.role === 'owner' ? db.listWorkspaces() : db.listWorkspaces().filter((w) => w.id === myWs),
+    roles: db.ROLES.map((r) => ({ id: r, label: db.ROLE_LABELS[r], perms: db.ROLE_PERMS[r] })),
+    accounts: db.listWaAccounts(u.role === 'owner' ? '' : myWs).map((a) => ({ id: a.id, name: a.name, workspace_id: a.workspace_id })),
+    audit: db.roleCan(u.role, 'audit.view') ? db.listAudit(120) : [],
+  });
+});
+app.post('/api/team/users/create', async (c) => {
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  try {
+    const u = curUser(c);
+    if (b.role === 'owner' && u.role !== 'owner') return c.json({ error: '只有老板可以创建老板账号' }, 403);
+    const workspace_id = u.role === 'owner' ? (b.workspace_id ?? 'default') : (u.workspace_id || 'default');
+    const created = db.createUser({ username: b.username, password: b.password, display_name: b.display_name, role: b.role || 'sales', workspace_id });
+    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(created.id, b.wa_accounts);
+    db.addAudit(u, 'team.create', created.username, `role=${created.role} ws=${created.workspace_id}`);
+    return c.json({ ok: true, user: created });
+  } catch (e) { return c.json({ error: e.message || '创建失败' }, 400); }
+});
+app.put('/api/team/users/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  try {
+    const me = curUser(c);
+    const target = db.getUserById(id);
+    if (!target) return c.json({ error: '用户不存在' }, 404);
+    if (me.role !== 'owner' && ((target.workspace_id || 'default') !== (me.workspace_id || 'default'))) return c.json({ error: '没有权限修改该工作空间的成员' }, 403);
+    if (me.role !== 'owner' && (target.role === 'owner' || target.role === 'admin')) return c.json({ error: '没有权限修改该账号' }, 403);
+    if (b.role === 'owner' && me.role !== 'owner') return c.json({ error: '只有老板可以授予老板角色' }, 403);
+    if (id === me.id && b.role && b.role !== me.role) return c.json({ error: '不能修改自己的角色' }, 400);
+    const patch = {};
+    for (const k of ['display_name', 'role', 'workspace_id', 'status', 'password']) if (b[k] !== undefined) patch[k] = b[k];
+    if (me.role !== 'owner' && patch.workspace_id !== undefined) patch.workspace_id = target.workspace_id;
+    if (id === 1) delete patch.status; // 主账号（老板本人）不允许被停用
+    const updated = db.updateUser(id, patch);
+    if (Array.isArray(b.wa_accounts)) db.setUserWaAccounts(id, b.wa_accounts);
+    if (patch.password !== undefined || patch.status !== undefined) purgeUserSessions(id); // 改密/启停后旧会话立即失效
+    db.addAudit(me, 'team.update', updated.username, Object.keys(patch).join(','));
+    return c.json({ ok: true, user: updated });
+  } catch (e) { return c.json({ error: e.message || '保存失败' }, 400); }
+});
+app.delete('/api/team/users/:id', (c) => {
+  const me = curUser(c);
+  const id = Number(c.req.param('id'));
+  try {
+    const target = db.getUserById(id);
+    if (!target) return c.json({ error: '用户不存在' }, 404);
+    if (id === me.id) return c.json({ error: '不能删除自己' }, 400);
+    if (id === 1) return c.json({ error: '主账号（老板本人）不能删除' }, 400);
+    if (me.role !== 'owner' && ((target.workspace_id || 'default') !== (me.workspace_id || 'default'))) return c.json({ error: '没有权限删除该工作空间的成员' }, 403);
+    if (me.role !== 'owner' && (target.role === 'owner' || target.role === 'admin')) return c.json({ error: '没有权限删除该账号' }, 403);
+    db.deleteUser(id);
+    purgeUserSessions(id);
+    db.addAudit(me, 'team.delete', target.username, '');
+    return c.json({ ok: true });
+  } catch (e) { return c.json({ error: e.message || '删除失败' }, 400); }
+});
+
+// 工作空间（仅老板新建/修改）
+app.get('/api/workspaces', (c) => {
+  const u = curUser(c);
+  const myWs = u.workspace_id || 'default';
+  return c.json({ workspaces: u.role === 'owner' ? db.listWorkspaces() : db.listWorkspaces().filter((w) => w.id === myWs) });
+});
+app.post('/api/workspaces', async (c) => {
+  if (curUser(c).role !== 'owner') return c.json({ error: '只有老板可以新建工作空间' }, 403);
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  try {
+    const w = db.upsertWorkspace({ id: b.id, name: b.name, industry: b.industry || '', site: b.site || '' });
+    db.addAudit(curUser(c), 'workspace.upsert', w.id, w.name);
+    return c.json({ ok: true, workspace: w });
+  } catch (e) { return c.json({ error: e.message || '保存失败' }, 400); }
+});
+app.get('/api/audit', (c) => {
+  const u = curUser(c);
+  const items = db.listAudit(Math.min(500, Number(c.req.query('limit')) || 200));
+  if (u.role === 'owner') return c.json({ items });
+  const myWs = u.workspace_id || 'default';
+  const names = new Set(db.listUsers().filter((x) => (x.workspace_id || 'default') === myWs).map((x) => x.username));
+  const accIds = new Set(db.listWaAccounts(myWs).map((a) => a.id));
+  names.add('system');
+  return c.json({ items: items.filter((x) => names.has(x.username) || accIds.has(x.target)) });
 });
 
 // ---------- 桌面提醒轮询：返回 since 之后新到的客户来信 + 到点的跟进提醒 ----------
 app.get('/api/notify', (c) => {
   const since = Number(c.req.query('since') || 0);
   const now = Date.now();
-  const items = since > 0 ? db.getIncomingSince(since, 20) : [];
-  const followups = since > 0 ? db.getDueFollowups(since, now, 10) : [];
-  const handoffs = since > 0 ? db.getHandoffsSince(since, 10) : [];
+  const items = since > 0 ? db.getIncomingSince(since, 20).filter((x) => contactInScope(c, db.getContact(x.jid) || x)) : [];
+  const followups = since > 0 ? db.getDueFollowups(since, now, 10).filter((x) => contactInScope(c, db.getContact(x.jid) || { jid: x.jid })) : [];
+  const handoffs = since > 0 ? db.getHandoffsSince(since, 10).filter((x) => contactInScope(c, db.getContact(x.jid) || { jid: x.jid })) : [];
   return c.json({ now, items, followups, handoffs });
 });
 
 // ---------- 联系人 ----------
 const sha1 = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 20);
 
+// ---------- 客户分配：主管/老板指派；业务员认领公共池客户 ----------
+app.post('/api/contacts/:jid/assign', async (c) => {
+  const me = curUser(c);
+  if (!me || !db.roleCan(me.role, 'team.manage')) return c.json({ error: '没有权限分配客户' }, 403);
+  const jid = c.req.param('jid');
+  const contact = db.getContact(jid);
+  if (!contact || !contactInScope(c, contact)) return c.json({ error: '联系人不存在' }, 404);
+  let b = {};
+  try { b = await c.req.json(); } catch {}
+  const target = db.getUserById(Number(b.userId) || 0);
+  const ownerId = Number(b.userId) === 0 || b.userId === null || b.userId === '' ? 0 : (target ? target.id : -1);
+  if (ownerId < 0) return c.json({ error: '业务员不存在' }, 400);
+  if (target && me.role !== 'owner' && (target.workspace_id || 'default') !== (me.workspace_id || 'default')) return c.json({ error: '不能跨工作空间分配' }, 403);
+  db.updateContact(jid, { owner_user_id: ownerId });
+  if (ownerId === 0) {
+    try { db.addEvent(jid, 'system', '客户已释放回公共池'); } catch {}
+  } else {
+    try { db.addEvent(jid, 'system', `客户已分配给 ${target.display_name || target.username}`); } catch {}
+  }
+  db.addAudit(me, 'contact.assign', jid, ownerId ? `user=${target.username}` : 'pool');
+  pushContact(jid);
+  return c.json({ ok: true, contact: db.getContact(jid) });
+});
+app.post('/api/contacts/:jid/claim', (c) => {
+  const me = curUser(c);
+  if (!me || !db.roleCan(me.role, 'chat')) return c.json({ error: '没有权限认领客户' }, 403);
+  const jid = c.req.param('jid');
+  const contact = db.getContact(jid);
+  if (!contact || !contactInScope(c, contact)) return c.json({ error: '联系人不存在' }, 404);
+  if (Number(contact.owner_user_id || 0) === Number(me.id)) return c.json({ ok: true, contact, already: true });
+  if (Number(contact.owner_user_id || 0) !== 0 && me.role !== 'owner') return c.json({ error: '该客户已被其他业务员跟进' }, 409);
+  db.updateContact(jid, { owner_user_id: me.id });
+  try { db.addEvent(jid, 'system', `客户由 ${me.display_name || me.username} 认领`); } catch {}
+  db.addAudit(me, 'contact.claim', jid, '');
+  pushContact(jid);
+  return c.json({ ok: true, contact: db.getContact(jid) });
+});
+
 app.get('/api/contacts', (c) => {
   const filter = c.req.query('filter') || 'all';
   const q = c.req.query('q') || '';
   const rawLimit = Number(c.req.query('limit'));
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(2000, Math.max(1, Math.floor(rawLimit))) : 500;
-  const etag = `"${sha1(`${filter}|${q}|${limit}|${db.contactsVersion()}`)}"`;
+  const user = curUser(c);
+  const scope = scopeOf(c);
+  const waFilter = String(c.req.query('account') || '');
+  const etag = `"${sha1(`${filter}|${q}|${limit}|${scope.workspaceId}|${scope.ownerId}|${waFilter}|${db.contactsVersion()}`)}"`;
   if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });
   }
-  const payload = { contacts: db.listContacts({ filter, q, limit }), stats: db.contactStats(), etag };
+  let contacts = db.listContacts({ filter, q, limit, ...scope });
+  if (waFilter) contacts = contacts.filter((x) => (x.source_account_id || 'main') === waFilter);
+  const payload = { contacts, stats: db.contactStats(scope), etag };
   return new Response(JSON.stringify(payload), {
     status: 200,
     headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'private, no-cache' },
@@ -283,7 +658,7 @@ app.get('/api/contacts', (c) => {
 
 // ---------- 客户 CSV 导出（Excel 可直接打开，带 BOM） ----------
 app.get('/api/contacts/export', (c) => {
-  const rows = db.exportContacts();
+  const rows = db.exportContacts(scopeOf(c));
   const head = ['编号', '昵称', '名字', '姓氏', '手机号', '国家', '语言', '等级', '阶段', '意向金额USD', '状态', '已添加联系人', '标签', '备注', 'AI摘要', '最近联系', '下次跟进', '跟进事项', 'AI跟进次数'];
   const esc = (v) => {
     let s = v === null || v === undefined ? '' : String(v);
@@ -309,7 +684,7 @@ app.get('/api/contacts/export', (c) => {
 app.get('/api/contacts/:jid', (c) => {
   const jid = c.req.param('jid');
   const contact = db.getContact(jid);
-  if (!contact) return c.json({ error: '联系人不存在' }, 404);
+  if (!contact || !contactInScope(c, contact)) return c.json({ error: '联系人不存在' }, 404);
   if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
   const etag = `"${sha1(db.threadVersion(jid))}"`;
   if (normEtag(c.req.header('if-none-match')) === etag) {
@@ -605,6 +980,7 @@ app.post('/api/contacts/:jid/grade', async (c) => {
 app.post('/api/send', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
+  if (!contactInScope(c, db.getContact(body.jid))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
   try {
     const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '', direct: body.direct === true || body.direct === '1' });
     return c.json({ ok: true, ...res });
@@ -620,6 +996,7 @@ app.post('/api/send-media', async (c) => {
     const f = fd.get('file');
     if (!f || typeof f === 'string') return c.json({ error: '缺少文件' }, 400);
     if (f.size > 25 * 1024 * 1024) return c.json({ error: '文件过大（最多 25MB）' }, 413);
+    if (!contactInScope(c, db.getContact(String(fd.get('jid') || '')))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
     const buf = Buffer.from(await f.arrayBuffer());
     const mime = String(f.type || '');
     let kind = String(fd.get('kind') || '').trim();
@@ -1034,7 +1411,7 @@ app.get('/api/fx', async (c) => {
 
 registerTrade(app, db);
 app.get('/api/sales-board',c=>{c.header('Cache-Control','private, no-store');return c.json(db.salesBoard(c.req.query()))});
-app.get('/api/funnel',c=>{c.header('Cache-Control','private, no-store');return c.json(db.funnelStats())});
+app.get('/api/funnel',c=>{c.header('Cache-Control','private, no-store');return c.json(db.funnelStats(scopeOf(c)))});
 app.get('/api/sales-board/check',c=>{
   c.header('Cache-Control','private, no-store');
   return c.json({eligible:db.canDraftQuote(c.req.query('jid'))});
@@ -1215,7 +1592,8 @@ const localQa = process.env.WSAI_UI_FIXTURE==='1' && config.host==='127.0.0.1' &
 if (process.env.WSAI_UI_FIXTURE==='1' && !localQa) throw Error('仅允许使用隔离的本机验收数据库');
 if(!localQa){
 try { const n = db.migrateDocCountries(); if (n > 0) console.log(`[db] 已把 ${n} 张历史单证的中文国家名改为英文`); } catch {}
-startWa();
+try { db.ensureOwnerUser(config.adminPassword); } catch (e) { console.warn('[auth] 初始化老板账号失败:', e.message); }
+startAllWa();
 try { sanitizeStoredKeys(); } catch (e) { console.warn('[models] 自愈清理失败:', e.message); }
 try { const n = fixFakeLidContacts(); if (n) console.log(new Date().toISOString(), `[lid] 清理 ${n} 条被误当成手机号的匿名号记录`); } catch {}
 try { migrateLidContacts(); } catch (e) { console.warn('[lid] 启动迁移失败:', e.message); }

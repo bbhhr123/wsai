@@ -177,9 +177,29 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
 }
 
 let sockRef = null;
+// 多 WhatsApp 账号：accId -> socket；jid -> 最近一次收发该客户的账号（回复必须从同一账号发回）
+const accountSockets = new Map();
+const jidAccount = new Map();
 /** 是否处于已连接可用状态（socket 对象存在但尚未登录/断开时 user 为空） */
-function waReady() { return !!(sockRef && sockRef.user && (sockRef.user.id || sockRef.user.lid)); }
-export function bindSocket(sock) { sockRef = sock; }
+function waReady(jid = '') { const s = sockFor(jid); return !!(s && s.user && (s.user.id || s.user.lid)); }
+export function bindSocket(sock, accId = 'main') {
+  accountSockets.set(accId, sock);
+  if (accId === 'main' || !sockRef) sockRef = sock;
+}
+export function setJidAccount(jid, accId) { if (jid && accId) jidAccount.set(String(jid), String(accId)); }
+export function getSocketForJid(jid = '') {
+  if (jid) {
+    const a = jidAccount.get(String(jid));
+    if (a && accountSockets.get(a)) return accountSockets.get(a);
+    try {
+      const c = db.getContact(jid);
+      const sa = c?.source_account_id;
+      if (sa && accountSockets.get(sa)) return accountSockets.get(sa);
+    } catch {}
+  }
+  return sockRef;
+}
+const sockFor = (jid) => getSocketForJid(jid);
 
 // ---------- 消息回执（已发送 ✓ → 已送达 ✓✓ → 已读 蓝色✓✓） ----------
 // Baileys/WhatsApp 状态：0 ERROR, 1 PENDING, 2 SERVER_ACK(已发送), 3 DELIVERY_ACK(已送达), 4 READ(已读), 5 PLAYED
@@ -828,28 +848,29 @@ async function pumpHistoryMedia() {
 /** 轻量拟人发送：先亮“正在输入”让客户立刻看到反馈，再做短延迟发出；返回消息 id
  *  旧版固定等 1.6–4.2s + 最长 2.4s 打字延迟，一条回复要 4–7 秒才发出；现降到约 0.5–1.7s，兼顾效率与防风控 */
 export async function sendPaced(jid, text, shouldAbort = null) {
-  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  if (!waReady(jid)) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  const sock = sockFor(jid);
   const min = config.ai.paceMinMs, max = config.ai.paceMaxMs;
   const base = Math.floor(min + Math.random() * Math.max(0, max - min));
   const extra = Math.min(1100, Math.floor(280 + String(text || '').length * 12));
-  try { await sockRef.sendPresenceUpdate('composing', jid); } catch {}
+  try { await sock.sendPresenceUpdate('composing', jid); } catch {}
   // 分片等待：等待期间客户又发来新消息（改数量/改需求）时立刻放弃这条过期草稿，绝不发出去
   const deadline = Date.now() + base + extra;
   while (Date.now() < deadline) {
     await sleep(Math.min(150, Math.max(1, deadline - Date.now())));
     if (typeof shouldAbort === 'function' && shouldAbort()) {
-      try { sockRef.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
+      try { sock.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
       return { aborted: true };
     }
   }
   if (typeof shouldAbort === 'function' && shouldAbort()) {
-    try { sockRef.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
+    try { sock.sendPresenceUpdate('paused', jid).catch(() => {}); } catch {}
     return { aborted: true };
   }
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
-  const sent = await sockRef.sendMessage(jid, { text });
+  const sent = await sock.sendMessage(jid, { text });
   // 发送后再清输入状态，不阻塞消息落库与界面回显
-  sockRef.sendPresenceUpdate('paused', jid).catch(() => {});
+  sock.sendPresenceUpdate('paused', jid).catch(() => {});
   const id = sent?.key?.id || '';
   if (id) trackSentId(id);
   db.bumpOutCount();
@@ -865,7 +886,8 @@ export async function sendAiImage(jid, url, caption = '', meta = {}, shouldAbort
       || db.getSetting('ai_global') !== '1' || shouldAbort?.();
   };
   if (cancelled()) return { ok: false, aborted: true };
-  if (!waReady()) throw new Error('WhatsApp 未连接');
+  if (!waReady(jid)) throw new Error('WhatsApp 未连接');
+  const sock = sockFor(jid);
   if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('图片地址不合法');
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const resp = await fetch(url, { signal: AbortSignal.timeout(12000), headers: { 'User-Agent': 'Mozilla/5.0' } });
@@ -900,7 +922,7 @@ export async function sendAiImage(jid, url, caption = '', meta = {}, shouldAbort
   }
   let sent;
   try {
-    sent = await sockRef.sendMessage(jid, { image: buf, mimetype: mime, caption: outCap });
+    sent = await sock.sendMessage(jid, { image: buf, mimetype: mime, caption: outCap });
   } catch (e) { try { fs.unlinkSync(fp); } catch {} throw Object.assign(e, { deliveryUnknown: true }); }
   const sentId = sent?.key?.id || mid;
   if (sent?.key?.id) trackSentId(sent.key.id);
@@ -924,17 +946,18 @@ function protoQuoted(jid, info) {
   };
 }
 export async function sendNow(jid, text, opts = {}) {
-  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  if (!waReady(jid)) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  const sock = sockFor(jid);
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const quoted = protoQuoted(jid, opts.quoted);
   let sent;
   try {
-    sent = await sockRef.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
+    sent = await sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
   } catch (e) {
     // 被引用的旧消息可能已不在对方服务器，退化为普通文本发送，确保消息不丢
     if (!quoted) throw e;
     console.warn('[send] 引用回复失败，改为普通发送:', e.message);
-    sent = await sockRef.sendMessage(jid, { text });
+    sent = await sock.sendMessage(jid, { text });
   }
   const id = sent?.key?.id || '';
   if (id) trackSentId(id);
@@ -952,9 +975,10 @@ function buildReplyTo(jid, replyId) {
   return { stored: JSON.stringify(info), quoted: info };
 }
 
-async function handleOne(sock, m) {
+async function handleOne(sock, m, accId = 'main') {
   const jid = resolveJid(m.key);
   if (!jid) return; // 跳过群组/频道/状态/无法映射到手机号的 @lid
+  setJidAccount(jid, accId);
   const id = m.key.id || `${Date.now()}`;
   const waTs = waTsMs(m.messageTimestamp) || Date.now();
   const fromMe = !!m.key.fromMe;
@@ -980,7 +1004,7 @@ async function handleOne(sock, m) {
   if (fromMe) {
     if (sentIds.has(id) || db.hasMessage(id)) return; // 自己程序发的回声
     // 手机/其它设备手动发的 → 人工已接手
-    db.touchContact(jid, '', '');
+    db.touchContact(jid, '', '', { accountId: accId });
     let mediaName = '';
     if (media) mediaName = await saveMedia(m, media, id);
     const fallbackText = text || (media ? mediaPlaceholder(type) : '');
@@ -1008,7 +1032,7 @@ async function handleOne(sock, m) {
   if (media) mediaName = await saveMedia(m, media, id);
 
   const pushName = m.pushName || '';
-  const { contact, isNew } = db.touchContact(jid, pushName, ad);
+  const { contact, isNew } = db.touchContact(jid, pushName, ad, { accountId: accId });
   const metaIn = ad || (docName ? JSON.stringify({ fileName: docName }) : '');
   db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || mediaPlaceholder(type), media: mediaName, ts: Date.now(), wa_ts: waTs, meta: metaIn, reply_to: reply || '' });
   if (media && !mediaName) {
@@ -1088,9 +1112,9 @@ async function handleOne(sock, m) {
   if (cAfter && cAfter.status === 'ai') scheduleAiReply(jid);
 }
 
-export async function handleMessages(sock, msgs) {
+export async function handleMessages(sock, msgs, accId = 'main') {
   for (const m of msgs || []) {
-    try { await handleOne(sock, m); } catch (e) { console.error('[msg] 处理失败:', e.message); }
+    try { await handleOne(sock, m, accId); } catch (e) { console.error('[msg] 处理失败:', e.message); }
   }
 }
 
@@ -1130,7 +1154,7 @@ function dumpHistorySample(ev) {
   } catch {}
 }
 
-export async function importHistory(ev = {}) {
+export async function importHistory(ev = {}, accId = 'main') {
   dumpHistorySample(ev);
   const chats = ev.chats || [];
   const msgs = ev.messages || [];
@@ -1269,7 +1293,7 @@ export async function importHistory(ev = {}) {
       if (!text && !media) { skippedEmpty++; continue; }
       const name = (!fromMe && db.bestName(nameMap.get(jid), m.pushName)) || nameMap.get(jid) || '';
       // 历史会话不自动保存，留到用户在对话页点击「添加联系人」确认；实时新会话才自动保存
-      const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '', { autoSaved: false });
+      const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '', { autoSaved: false, accountId: accId });
       if (isNew) {
         db.updateContact(jid, { status: 'human', needs_human: 0, unread: 0, last_ts: waTs });
         historyNewContacts.push(jid);
@@ -1562,13 +1586,15 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   let sent;
   try {
     if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
+    const sock = sockFor(jid);
+    if (!sock) throw new Error('WhatsApp 未连接');
     try {
-      sent = await sockRef.sendMessage(jid, content, quoted ? { quoted } : undefined);
+      sent = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
     } catch (e) {
       // 被引用的旧消息不在对方服务器时退化为普通媒体发送，避免引用失败导致文件发不出去
       if (!quoted) throw e;
       console.warn('[send-media] 引用回复失败，改为普通发送:', e.message);
-      sent = await sockRef.sendMessage(jid, content);
+      sent = await sock.sendMessage(jid, content);
     }
   } catch (e) {
     try { fs.unlinkSync(filePath); } catch {}
@@ -1596,10 +1622,10 @@ export async function reactToMessage(messageId, emoji) {
   const m = db.getMessage(String(messageId || ''));
   if (!m) throw new Error('消息不存在');
   const text = String(emoji || '').trim().slice(0, 16);
-  if (waReady()) {
+  if (waReady(m.jid)) {
     try {
       const key = { remoteJid: m.jid, fromMe: m.dir === 'out', id: m.id };
-      await sockRef.sendMessage(m.jid, { react: { text, key } });
+      await sockFor(m.jid).sendMessage(m.jid, { react: { text, key } });
     } catch (e) {
       console.warn('[react] 协议发送失败（仅本地生效）:', e.message);
     }

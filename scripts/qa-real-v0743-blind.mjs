@@ -3,9 +3,11 @@
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const root=process.cwd();
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'wsai-blind-'));
-// 从旧树 .env 读取真实 Key（仅注入环境变量，绝不打印明文）
+// 读取真实 Key 的 .env（优先当前项目根目录，其次旧树 H:/wsai；仅注入环境变量，绝不打印明文）
 let keyLoaded=false;
-try{for(const line of fs.readFileSync('H:/wsai/.env','utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);if(m&&['LLM_API_KEY','LLM_BASE_URL'].includes(m[1])){process.env[m[1]]=m[2].replace(/^["']|["']$/g,'');if(m[1]==='LLM_API_KEY')keyLoaded=true;}}}catch{}
+for(const envPath of [path.join(root,'.env'),'H:/wsai/.env']){
+  try{for(const line of fs.readFileSync(envPath,'utf8').split(/\r?\n/)){const m=line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/);if(m&&['LLM_API_KEY','LLM_BASE_URL','LLM_MODEL'].includes(m[1])&&process.env[m[1]]===undefined){process.env[m[1]]=m[2].replace(/^["']|["']$/g,'');if(m[1]==='LLM_API_KEY')keyLoaded=true;}}}catch{}
+}
 Object.assign(process.env,{DATA_DIR:tmp,KB_BACKUP_DISABLE:'1',NODE_ENV:'test',WSAI_INDUSTRY:'bags'});
 if(!keyLoaded){console.log('NO_KEY: 旧树 .env 未找到 LLM_API_KEY，盲测中止');process.exit(2);}
 const db=await import('../src/db.js'),sc=await import('../src/screen.js');

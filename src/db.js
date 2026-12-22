@@ -128,6 +128,56 @@ CREATE TABLE IF NOT EXISTS chat_archives (
   rules_added INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_chat_archives_last_ts ON chat_archives(last_ts DESC);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  industry TEXT DEFAULT '',
+  site TEXT DEFAULT '',
+  created_ts INTEGER
+);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT UNIQUE NOT NULL,
+  pass_hash TEXT NOT NULL,
+  display_name TEXT DEFAULT '',
+  role TEXT DEFAULT 'sales',        -- owner 老板 | admin 主管 | sales 业务员 | support 客服 | viewer 只读
+  workspace_id TEXT DEFAULT '',
+  status INTEGER DEFAULT 1,
+  created_ts INTEGER,
+  last_login_ts INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS wa_accounts (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT DEFAULT 'default',
+  name TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  auth_dir TEXT DEFAULT '',
+  proxy_type TEXT DEFAULT '',       -- ''=直连 | socks5 | http
+  proxy_host TEXT DEFAULT '',
+  proxy_port INTEGER DEFAULT 0,
+  proxy_user TEXT DEFAULT '',
+  proxy_pass TEXT DEFAULT '',
+  enabled INTEGER DEFAULT 1,
+  ai_enabled INTEGER DEFAULT 1,
+  daily_cap INTEGER DEFAULT 0,
+  last_connected_ts INTEGER DEFAULT 0,
+  created_ts INTEGER
+);
+CREATE TABLE IF NOT EXISTS user_wa_accounts (
+  user_id INTEGER NOT NULL,
+  account_id TEXT NOT NULL,
+  PRIMARY KEY(user_id, account_id)
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER DEFAULT 0,
+  username TEXT DEFAULT '',
+  action TEXT DEFAULT '',
+  target TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
 `);
 
 // ---------- 轻量迁移：老库补列（幂等） ----------
@@ -161,6 +211,9 @@ const NEW_CONTACT_COLS = [
   ['lost_reason', "TEXT DEFAULT ''"],    // 输单原因（stage=lost 时填写，固定选项）
   ['lost_ts', 'INTEGER DEFAULT 0'],      // 标记流失时间（ms）
   ['profile_ts', 'INTEGER DEFAULT 0'],   // AI 最近一次更新画像/标签/摘要的时间（ms）
+  ['workspace_id', "TEXT DEFAULT 'default'"], // 所属工作空间
+  ['owner_user_id', 'INTEGER DEFAULT 0'], // 负责业务员（0=公共池）
+  ['source_account_id', "TEXT DEFAULT 'main'"], // 来源 WhatsApp 账号
 ];
 // 输单原因固定选项（前后端与接口校验共用）
 export const LOST_REASONS = ['价格太高', '交期/运费', '付款方式', '规格/质量不符', '已选别家', '暂无需求', '失联未回复', '其他'];
@@ -179,6 +232,7 @@ const NEW_MSG_COLS = [
   ['reply_to', "TEXT DEFAULT ''"],   // 引用回复 JSON {id,text,dir,sender}
   ['ack', 'INTEGER DEFAULT 0'],      // 回执：0未知 | 1已发送✓ | 2已送达✓✓ | 3已读(蓝✓✓) | 4已播放 | -1发送失败
   ['ack_ts', 'INTEGER DEFAULT 0'],   // 回执时间
+  ['wa_account_id', "TEXT DEFAULT 'main'"], // 收发该消息的 WhatsApp 账号
 ];
 for (const [col, def] of NEW_MSG_COLS) {
   if (!msgCols.has(col)) {
@@ -188,6 +242,10 @@ for (const [col, def] of NEW_MSG_COLS) {
 try {
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_starred ON messages(jid, starred)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_pinned ON messages(jid, pinned)');
+  // v0.8.0 多工作空间/多账号查询加速
+  db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_ws_owner ON contacts(workspace_id, owner_user_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_source_acc ON contacts(source_account_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_jid_acc ON messages(jid, wa_account_id)');
 } catch {}
 // docs 表补列（老库升级；幂等）：人民币录入 + 汇率折算 + 复制文字报价
 const docCols = new Set(db.prepare('PRAGMA table_info(docs)').all().map((c) => c.name));
@@ -452,14 +510,27 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
   const pn = bestName(pushName);
   const isPn = !!pn && !isNumericName(pn);
   const realName = isPn ? pn : '';
+  const accId = String(opts.accountId || '');
   if (!exists) {
     const autoSaved = opts.autoSaved === false ? 0 : 1;
+    const sourceAcc = accId || 'main';
+    let wsId = String(opts.workspaceId || '');
+    if (!wsId) { try { wsId = getWaAccount(sourceAcc)?.workspace_id || 'default'; } catch { wsId = 'default'; } }
+    const ownerId = pickAssignee(wsId);
     db.prepare(
-      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts, saved, tags)
-       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, '')`
+      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts, saved, tags, workspace_id, owner_user_id, source_account_id)
+       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, '', ?, ?, ?)`
     ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0,
-      autoSaved);
+      autoSaved, wsId, ownerId, sourceAcc);
     return { contact: getContact(jid), isNew: true };
+  }
+  // 客户在某个 WhatsApp 账号上来消息：记录来源账号（答复时从同一账号发回），来源为老数据时补工作空间
+  if (accId) {
+    try {
+      const a = getWaAccount(accId);
+      db.prepare("UPDATE contacts SET source_account_id = ?, workspace_id = CASE WHEN COALESCE(workspace_id,'') = '' THEN ? ELSE workspace_id END WHERE jid = ?")
+        .run(accId, a?.workspace_id || 'default', jid);
+    } catch {}
   }
   // 老数据缺国家/时区时补上（LID 匿名号没有真实手机号，不做区号猜测）
   if (phone && ((!exists.country_code && geo.country_code) || (!exists.tz && geo.tz))) {
@@ -766,10 +837,12 @@ export function threadVersion(jid) {
   } catch { return String(Date.now()); }
 }
 
-export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
+export function listContacts({ filter = 'all', q = '', limit = 500, workspaceId = '', ownerId = 0 } = {}) {
   let where = [];
   const args = [];
   const now = Date.now();
+  const sc = scopeClause({ workspaceId, ownerId }, '');
+  if (sc.sql) { where.push(sc.sql); args.push(...sc.args); }
   if (filter === 'quote') where.push("a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
   else if (filter === 'todo') where.push('(needs_human = 1 OR a.task_id IS NOT NULL)');
   else if (filter === 'A' || filter === 'B' || filter === 'C') { where.push('grade = ?'); args.push(filter); }
@@ -790,24 +863,29 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
 }
 
 /** 商机漏斗 + 输单原因统计（阶段分布、各阶段意向金额、流失原因分布、最近流失客户） */
-export function funnelStats() {
+export function funnelStats(opts = {}) {
   const stages = ['new', 'contacted', 'quoted', 'sampling', 'won', 'lost'];
-  const rows = db.prepare("SELECT COALESCE(NULLIF(stage,''),'new') AS stage, COUNT(*) AS n, COALESCE(SUM(deal_value),0) AS v FROM contacts GROUP BY 1").all();
+  const sc = scopeClause(opts, '');
+  const w = sc.sql ? `WHERE ${sc.sql}` : '';
+  const rows = db.prepare(`SELECT COALESCE(NULLIF(stage,''),'new') AS stage, COUNT(*) AS n, COALESCE(SUM(deal_value),0) AS v FROM contacts ${w} GROUP BY 1`).all(...sc.args);
   const map = Object.fromEntries(rows.map((r) => [r.stage, r]));
   const funnel = stages.map((s) => ({ stage: s, count: Number(map[s]?.n || 0), value: Math.round(Number(map[s]?.v || 0) * 100) / 100 }));
-  const totalContacts = db.prepare('SELECT COUNT(*) AS n FROM contacts').get().n || 0;
+  const totalContacts = db.prepare(`SELECT COUNT(*) AS n FROM contacts ${w}`).get(...sc.args).n || 0;
   const lostTotal = funnel.find((x) => x.stage === 'lost')?.count || 0;
   let lostReasons = [];
   let lostRows = [];
   try {
-    lostReasons = db.prepare("SELECT COALESCE(NULLIF(lost_reason,''),'未填写') AS reason, COUNT(*) AS n FROM contacts WHERE stage='lost' GROUP BY 1 ORDER BY n DESC, reason").all().map((r) => ({ reason: r.reason, count: r.n }));
-    lostRows = db.prepare("SELECT jid,code,name,phone,country,lost_reason,deal_value,last_ts,lost_ts,summary,note FROM contacts WHERE stage='lost' ORDER BY COALESCE(NULLIF(lost_ts,0),last_ts,0) DESC LIMIT 60").all();
+    const lw = `WHERE stage='lost'${sc.sql ? ' AND ' + sc.sql : ''}`;
+    lostReasons = db.prepare(`SELECT COALESCE(NULLIF(lost_reason,''),'未填写') AS reason, COUNT(*) AS n FROM contacts ${lw} GROUP BY 1 ORDER BY n DESC, reason`).all(...sc.args).map((r) => ({ reason: r.reason, count: r.n }));
+    lostRows = db.prepare(`SELECT jid,code,name,phone,country,lost_reason,deal_value,last_ts,lost_ts,summary,note,owner_user_id FROM contacts ${lw} ORDER BY COALESCE(NULLIF(lost_ts,0),last_ts,0) DESC LIMIT 60`).all(...sc.args);
   } catch {}
   return { stages: funnel, total: totalContacts, lostTotal, lostReasons, lostRows, reasons: LOST_REASONS, now: Date.now() };
 }
 
-export function contactStats() {
-  const rows = db.prepare('SELECT grade, status, needs_human, stage, COUNT(*) AS n FROM contacts GROUP BY grade, status, needs_human, stage').all();
+export function contactStats(opts = {}) {
+  const sc = scopeClause(opts, '');
+  const w = sc.sql ? `WHERE ${sc.sql}` : '';
+  const rows = db.prepare(`SELECT grade, status, needs_human, stage, COUNT(*) AS n FROM contacts ${w} GROUP BY grade, status, needs_human, stage`).all(...sc.args);
   const out = { total: 0, A: 0, B: 0, C: 0, todo: 0, ai: 0, human: 0, closed: 0, followup: 0, saved: 0, won: 0, quoted: 0, sampling: 0, contacted: 0, new: 0, lost: 0 };
   for (const r of rows) {
     out.total += r.n;
@@ -817,16 +895,18 @@ export function contactStats() {
     const st = r.stage || 'new';
     if (st in out) out[st] += r.n;
   }
-  out.pendingQuotes=db.prepare("SELECT COUNT(DISTINCT a.customer_jid) n FROM reception_alerts a JOIN contacts c ON c.jid=a.customer_jid WHERE a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'").get().n;
-  try { out.followup = db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ? AND status<>'closed' AND coalesce(ai_followup_hold_reason,'')<>'customer_stop'").get(Date.now()).n || 0; } catch {}
-  try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE wa_confirmed = 1').get().n || 0; } catch {}
+  out.pendingQuotes=db.prepare(`SELECT COUNT(DISTINCT a.customer_jid) n FROM reception_alerts a JOIN contacts c ON c.jid=a.customer_jid WHERE a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'${sc.sql ? ' AND ' + scopeClause(opts, 'c').sql : ''}`).get(...scopeClause(opts, 'c').args).n;
+  try { out.followup = db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ? AND status<>'closed' AND coalesce(ai_followup_hold_reason,'')<>'customer_stop'${sc.sql ? ' AND ' + sc.sql : ''}`).get(Date.now(), ...sc.args).n || 0; } catch {}
+  try { out.saved = db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE wa_confirmed = 1${sc.sql ? ' AND ' + sc.sql : ''}`).get(...sc.args).n || 0; } catch {}
   return out;
 }
 
-/** 导出全部客户（CSV 用，不截断） */
-export function exportContacts() {
+/** 导出全部客户（CSV 用，不截断；可按工作空间/负责人范围过滤） */
+export function exportContacts(opts = {}) {
   try {
-    return db.prepare('SELECT * FROM contacts ORDER BY last_ts DESC').all().map((r) => {
+    const sc = scopeClause(opts, '');
+    const w = sc.sql ? `WHERE ${sc.sql}` : '';
+    return db.prepare(`SELECT * FROM contacts ${w} ORDER BY last_ts DESC`).all(...sc.args).map((r) => {
       let slots = {};
       try { slots = JSON.parse(r.slots || '{}'); } catch {}
       return { ...r, slots };
@@ -1414,3 +1494,225 @@ export function setDocStatus(id, status) {
 export function deleteDoc(id) {
   return db.prepare('DELETE FROM docs WHERE id = ?').run(Number(id) || 0).changes > 0;
 }
+
+// ================= 多工作空间 / 用户角色 / 多 WhatsApp 账号（v0.8.0） =================
+
+/** 把明文口令做成 scrypt 哈希（内置随机盐） */
+export function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const h = crypto.scryptSync(String(pw), salt, 32).toString('hex');
+  return `${salt}:${h}`;
+}
+export function verifyPassword(pw, stored) {
+  try {
+    const [salt, h] = String(stored || '').split(':');
+    if (!salt || !h) return false;
+    const a = Buffer.from(crypto.scryptSync(String(pw), salt, 32).toString('hex'));
+    const b = Buffer.from(h);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch { return false; }
+}
+
+export const ROLES = ['owner', 'admin', 'sales', 'support', 'viewer'];
+export const ROLE_LABELS = { owner: '老板', admin: '主管', sales: '业务员', support: '客服', viewer: '只读' };
+export const ROLE_PERMS = {
+  owner: ['*'],
+  admin: ['chat', 'docs', 'trade', 'funnel', 'kb.read', 'kb.edit', 'wa.manage', 'team.manage', 'settings.write', 'data.export', 'audit.view'],
+  sales: ['chat', 'docs', 'trade'],
+  support: ['chat', 'docs'],
+  viewer: ['chat.view', 'docs.view'],
+};
+/** 权限判定：带 .view 的权限允许通过基础权限或同名 .view 权限满足 */
+export function roleCan(role, perm) {
+  const list = ROLE_PERMS[role] || [];
+  if (list.includes('*') || list.includes(perm)) return true;
+  if (perm.endsWith('.view') && list.includes(perm.replace(/\.view$/, ''))) return true;
+  return false;
+}
+
+// ----- 工作空间 -----
+export function listWorkspaces() {
+  try { return db.prepare('SELECT * FROM workspaces ORDER BY created_ts ASC').all(); } catch { return []; }
+}
+export function getWorkspace(id) {
+  try { return db.prepare('SELECT * FROM workspaces WHERE id = ?').get(String(id || '')) || null; } catch { return null; }
+}
+export function upsertWorkspace({ id, name, industry = '', site = '' }) {
+  const wid = String(id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+  if (!wid) throw new Error('工作空间 ID 只能包含小写字母、数字、- 和 _');
+  const now = Date.now();
+  const old = getWorkspace(wid);
+  if (old) {
+    db.prepare('UPDATE workspaces SET name = ?, industry = ?, site = ? WHERE id = ?').run(String(name || old.name), String(industry ?? old.industry ?? ''), String(site ?? old.site ?? ''), wid);
+  } else {
+    db.prepare('INSERT INTO workspaces(id, name, industry, site, created_ts) VALUES(?,?,?,?,?)').run(wid, String(name || wid), String(industry || ''), String(site || ''), now);
+  }
+  return getWorkspace(wid);
+}
+
+// ----- 用户 -----
+const USER_PUBLIC = 'id, username, display_name, role, workspace_id, status, created_ts, last_login_ts';
+export function listUsers() {
+  try { return db.prepare(`SELECT ${USER_PUBLIC} FROM users ORDER BY id ASC`).all(); } catch { return []; }
+}
+export function getUserById(id) {
+  try { return db.prepare(`SELECT ${USER_PUBLIC} FROM users WHERE id = ?`).get(Number(id) || 0) || null; } catch { return null; }
+}
+export function getUserByName(username) {
+  try { return db.prepare(`SELECT ${USER_PUBLIC} FROM users WHERE username = ?`).get(String(username || '').trim()) || null; } catch { return null; }
+}
+export function getUserAuth(username) {
+  try { return db.prepare('SELECT * FROM users WHERE username = ?').get(String(username || '').trim()) || null; } catch { return null; }
+}
+export function createUser({ username, password, display_name = '', role = 'sales', workspace_id = 'default' }) {
+  const un = String(username || '').trim().toLowerCase();
+  if (!/^[a-z0-9_.-]{2,32}$/.test(un)) throw new Error('用户名需为 2-32 位小写字母/数字/._-');
+  if (String(password || '').length < 6) throw new Error('密码至少 6 位');
+  if (!ROLES.includes(role)) throw new Error('角色不合法');
+  if (getUserByName(un)) throw new Error('用户名已存在');
+  const ws = workspace_id === '' ? '' : (getWorkspace(workspace_id) ? workspace_id : 'default');
+  const r = db.prepare('INSERT INTO users(username, pass_hash, display_name, role, workspace_id, status, created_ts) VALUES(?,?,?,?,?,1,?)')
+    .run(un, hashPassword(password), String(display_name || un).slice(0, 40), role, ws, Date.now());
+  return getUserById(r.lastInsertRowid);
+}
+export function updateUser(id, fields = {}) {
+  const u = getUserById(id);
+  if (!u) throw new Error('用户不存在');
+  const patch = {};
+  if (fields.display_name !== undefined) patch.display_name = String(fields.display_name || '').slice(0, 40);
+  if (fields.role !== undefined) { if (!ROLES.includes(fields.role)) throw new Error('角色不合法'); patch.role = fields.role; }
+  if (fields.workspace_id !== undefined) patch.workspace_id = fields.workspace_id === '' ? '' : (getWorkspace(fields.workspace_id) ? fields.workspace_id : 'default');
+  if (fields.status !== undefined) patch.status = Number(fields.status) ? 1 : 0;
+  if (fields.password) {
+    if (String(fields.password).length < 6) throw new Error('密码至少 6 位');
+    patch.pass_hash = hashPassword(fields.password);
+  }
+  const keys = Object.keys(patch);
+  if (keys.length) db.prepare(`UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k]), u.id);
+  return getUserById(u.id);
+}
+export function deleteUser(id) {
+  const u = getUserById(id);
+  if (!u) return false;
+  const owners = db.prepare("SELECT COUNT(*) n FROM users WHERE role = 'owner' AND status = 1").get().n;
+  if (u.role === 'owner' && owners <= 1) throw new Error('至少保留一个老板账号');
+  db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
+  db.prepare('DELETE FROM user_wa_accounts WHERE user_id = ?').run(u.id);
+  return true;
+}
+export function touchUserLogin(id) {
+  try { db.prepare('UPDATE users SET last_login_ts = ? WHERE id = ?').run(Date.now(), Number(id) || 0); } catch {}
+}
+/** 首次启动：users 表为空时，用 .env 的 ADMIN_PASSWORD 建一个老板账号 admin（老登录方式继续可用） */
+export function ensureOwnerUser(adminPassword) {
+  try {
+    const n = db.prepare('SELECT COUNT(*) n FROM users').get().n || 0;
+    if (n > 0) return null;
+    return createUser({ username: 'admin', password: adminPassword, display_name: '老板', role: 'owner', workspace_id: '' });
+  } catch (e) { console.warn('[db] ensureOwnerUser:', e.message); return null; }
+}
+export function userWaAccountIds(userId) {
+  try { return db.prepare('SELECT account_id FROM user_wa_accounts WHERE user_id = ?').all(Number(userId) || 0).map((r) => r.account_id); } catch { return []; }
+}
+export function setUserWaAccounts(userId, accountIds = []) {
+  try {
+    db.prepare('DELETE FROM user_wa_accounts WHERE user_id = ?').run(Number(userId) || 0);
+    const ins = db.prepare('INSERT OR IGNORE INTO user_wa_accounts(user_id, account_id) VALUES(?, ?)');
+    for (const a of accountIds) ins.run(Number(userId) || 0, String(a));
+  } catch {}
+}
+
+// ----- WhatsApp 账号（每账号独立登录态 + 独立代理） -----
+const WA_ACC_FIELDS = ['workspace_id', 'name', 'phone', 'auth_dir', 'proxy_type', 'proxy_host', 'proxy_port', 'proxy_user', 'proxy_pass', 'enabled', 'ai_enabled', 'daily_cap', 'last_connected_ts'];
+export function listWaAccounts(workspaceId = '') {
+  try {
+    const rows = workspaceId
+      ? db.prepare('SELECT * FROM wa_accounts WHERE workspace_id = ? ORDER BY created_ts ASC').all(workspaceId)
+      : db.prepare('SELECT * FROM wa_accounts ORDER BY created_ts ASC').all();
+    return rows;
+  } catch { return []; }
+}
+export function getWaAccount(id) {
+  try { return db.prepare('SELECT * FROM wa_accounts WHERE id = ?').get(String(id || 'main')) || null; } catch { return null; }
+}
+export function createWaAccount({ id = '', workspace_id = 'default', name = '', phone = '', auth_dir = '', proxy_type = '', proxy_host = '', proxy_port = 0, proxy_user = '', proxy_pass = '', daily_cap = 0, enabled = 1, ai_enabled = 1 }) {
+  let aid = String(id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24);
+  if (!aid) aid = 'wa' + Date.now().toString(36);
+  if (getWaAccount(aid)) throw new Error('账号 ID 已存在');
+  const ws = getWorkspace(workspace_id) ? workspace_id : 'default';
+  const pt = ['', 'socks5', 'http'].includes(proxy_type) ? proxy_type : '';
+  const port = Math.max(0, Math.min(65535, Number(proxy_port) || 0));
+  if (pt && (!proxy_host || !port)) throw new Error('启用代理时必须填写代理地址和端口');
+  db.prepare(`INSERT INTO wa_accounts(id, workspace_id, name, phone, auth_dir, proxy_type, proxy_host, proxy_port, proxy_user, proxy_pass, enabled, ai_enabled, daily_cap, created_ts)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(aid, ws, String(name || aid).slice(0, 40), String(phone || '').replace(/\D/g, ''), String(auth_dir || ''), pt, String(proxy_host || '').trim(), port, String(proxy_user || ''), String(proxy_pass || ''), enabled ? 1 : 0, ai_enabled ? 1 : 0, Math.max(0, Number(daily_cap) || 0), Date.now());
+  return getWaAccount(aid);
+}
+export function updateWaAccount(id, fields = {}) {
+  const old = getWaAccount(id);
+  if (!old) throw new Error('账号不存在');
+  const patch = {};
+  for (const k of WA_ACC_FIELDS) if (fields[k] !== undefined) patch[k] = fields[k];
+  if (patch.workspace_id !== undefined) patch.workspace_id = getWorkspace(patch.workspace_id) ? patch.workspace_id : old.workspace_id;
+  if (patch.proxy_type !== undefined) patch.proxy_type = ['', 'socks5', 'http'].includes(patch.proxy_type) ? patch.proxy_type : '';
+  if (patch.proxy_port !== undefined) patch.proxy_port = Math.max(0, Math.min(65535, Number(patch.proxy_port) || 0));
+  if (patch.daily_cap !== undefined) patch.daily_cap = Math.max(0, Number(patch.daily_cap) || 0);
+  for (const k of ['enabled', 'ai_enabled']) if (patch[k] !== undefined) patch[k] = Number(patch[k]) ? 1 : 0;
+  const merged = { ...old, ...patch };
+  if (merged.proxy_type && (!merged.proxy_host || !merged.proxy_port)) throw new Error('启用代理时必须填写代理地址和端口');
+  const keys = Object.keys(patch);
+  if (keys.length) db.prepare(`UPDATE wa_accounts SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k]), old.id);
+  return getWaAccount(old.id);
+}
+export function deleteWaAccount(id) {
+  if (String(id) === 'main') throw new Error('默认主账号不能删除');
+  db.prepare('DELETE FROM wa_accounts WHERE id = ?').run(String(id));
+  db.prepare('DELETE FROM user_wa_accounts WHERE account_id = ?').run(String(id));
+  return true;
+}
+export function touchWaAccountConnected(id) {
+  try { db.prepare('UPDATE wa_accounts SET last_connected_ts = ? WHERE id = ?').run(Date.now(), String(id)); } catch {}
+}
+
+/** 新客户轮询分配：按工作空间内启用中的业务员/主管顺序轮流分配；没有可分配的人返回 0（公共池） */
+export function pickAssignee(workspaceId) {
+  try {
+    const ws = workspaceId || 'default';
+    const us = db.prepare("SELECT id FROM users WHERE status = 1 AND role IN ('sales','admin') AND workspace_id = ? ORDER BY id").all(ws);
+    if (!us.length) return 0;
+    const key = `rr:${ws}`;
+    const cur = Number(getSetting(key) || 0);
+    const u = us[cur % us.length];
+    setSetting(key, String((cur + 1) % us.length));
+    return u.id;
+  } catch { return 0; }
+}
+
+/** 数据范围条件：工作空间隔离 + 业务员只看自己名下和公共池 */
+export function scopeClause(scope = {}, alias = '') {
+  const p = alias ? alias + '.' : '';
+  const where = [];
+  const args = [];
+  if (scope.workspaceId) { where.push(`COALESCE(${p}workspace_id,'default') = ?`); args.push(scope.workspaceId); }
+  if (scope.ownerId) { where.push(`(COALESCE(${p}owner_user_id,0) = 0 OR ${p}owner_user_id = ?)`); args.push(Number(scope.ownerId)); }
+  return { sql: where.length ? where.join(' AND ') : '', args };
+}
+
+// ----- 审计日志 -----
+export function addAudit(user, action, target = '', detail = '') {
+  try {
+    db.prepare('INSERT INTO audit_logs(user_id, username, action, target, detail, ts) VALUES(?,?,?,?,?,?)').run(
+      Number(user?.id) || 0, String(user?.username || 'system').slice(0, 40), String(action || '').slice(0, 60), String(target || '').slice(0, 120), String(detail || '').slice(0, 500), Date.now());
+  } catch {}
+}
+export function listAudit(limit = 200) {
+  try { return db.prepare('SELECT * FROM audit_logs ORDER BY ts DESC LIMIT ?').all(Math.max(1, Math.min(1000, Number(limit) || 200))); } catch { return []; }
+}
+
+// ----- 默认工作空间与默认主账号（幂等种子；老数据自动归到 default / main） -----
+try {
+  if (!getWorkspace('default')) upsertWorkspace({ id: 'default', name: 'Orient Carry 箱包', industry: 'bags', site: 'orientcarry.com' });
+  if (!getWaAccount('main')) {
+    db.prepare(`INSERT INTO wa_accounts(id, workspace_id, name, phone, auth_dir, proxy_type, proxy_host, proxy_port, proxy_user, proxy_pass, enabled, ai_enabled, daily_cap, created_ts)
+      VALUES('main','default',?,?,?,'','',0,'','',1,1,0,?)`).run('主账号', '', config.authDir, Date.now());
+  }
+} catch (e) { console.warn('[db] seed workspace/wa account:', e.message); }

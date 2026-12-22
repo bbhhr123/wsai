@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=ddfb83e93b3d4943">
+  <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
@@ -23,8 +23,9 @@
   <div id="loginView" class="login-view hidden">
     <form id="loginForm" class="login-card">
       <div class="brand-lg">wsai</div>
-      <p class="muted">WhatsApp 外贸 AI 工作台</p>
-      <input id="loginPassword" type="password" placeholder="后台密码" autocomplete="current-password" required>
+      <p class="muted">WhatsApp 外贸 AI 工作台 · 团队版</p>
+      <input id="loginUsername" type="text" placeholder="用户名（老板默认 admin）" autocomplete="username" value="admin">
+      <input id="loginPassword" type="password" placeholder="密码" autocomplete="current-password" required>
       <button class="btn primary wide" type="submit">登录</button>
       <p id="loginErr" class="err"></p>
     </form>
@@ -37,6 +38,7 @@
         <div class="brand">WSAI<span class="brand-sub">外贸工作台</span></div>
         <div class="side-actions">
           <button id="btnBell" class="bell-btn" title="桌面消息提醒：开启后新客户来信会在电脑弹出系统通知（点击可开关提示音）">🔔 开提醒</button>
+          <button id="btnTeam" class="icon-btn hidden" title="团队 · WhatsApp 账号 · 权限">👥</button>
           <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
           <button id="btnWa" class="wa-pill" title="WhatsApp 连接状态"><span id="waDot" class="dot"></span><span id="waText">…</span></button>
         </div>
@@ -46,6 +48,11 @@
         <button id="tabCustomers" class="side-tab">客户</button>
         <button id="tabDocs" class="side-tab">工作台</button>
         <button id="tabKb" class="side-tab">知识库</button>
+      </div>
+      <div id="sideCtx" class="side-ctx hidden">
+        <select id="wsSelect" title="工作空间"></select>
+        <select id="accSelect" title="WhatsApp 账号"></select>
+        <button id="btnLogout" class="side-user" title="点击退出登录"><span id="userBadge"></span></button>
       </div>
       <div class="search-row"><input id="searchInput" placeholder="搜索 编号 / 姓名 / 号码 / 国家 / 备注"></div>
       <div class="chips" id="chips">
@@ -363,6 +370,14 @@
     </div>
   </div>
 
+  <!-- 团队 · WhatsApp 多账号 · 权限（owner/admin） -->
+  <div id="teamModal" class="modal hidden">
+    <div class="modal-card team-card">
+      <div class="modal-head"><b>团队 · WhatsApp 账号 · 权限</b><button class="icon-btn modal-close" data-close="teamModal">✕</button></div>
+      <div id="teamModalBody" class="modal-body"></div>
+    </div>
+  </div>
+
   <!-- 设置弹窗 -->
   <div id="settingsModal" class="modal hidden">
     <div class="modal-card">
@@ -450,6 +465,6 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=050eec3dbbaa8fa9"></script>
-  <script src="/app.js?v=c82a616da7670747"></script>
+  <script src="/app.js?v=cd676c69b5df4fc1"></script>
 </body>
 </html>

@@ -55,7 +55,10 @@ try {
     assert.ok(out.includes('技能包·'), '缺少技能方法论补充：' + out);
     assert.ok(out.includes('PU leather') || out.includes('leather'), '缺少行业术语补充：' + out);
     assert.ok(out.includes('补充参考'), '缺少低优先级补充标识');
-    assert.ok(out.split('\n').filter(Boolean).length <= 3, '超出 3 行预算');
+    // v0.8.0 起本地也带复盘规则：方法卡仍严格 ≤3 张；复盘补充 ≤1 行标题 + 2 条规则；低优先级补充 ≤1 行
+    const __lines = out.split('\n').filter(Boolean);
+    assert.ok(__lines.filter((l) => l.startsWith('[')).length <= 3, '方法卡超出 3 张预算');
+    assert.ok(__lines.length <= 7, '超出总预算（3 方法卡 + 复盘标题 + 2 规则 + 1 补充）：' + __lines.length);
   });
 
   ok('K1b 方法卡/复盘已占满 3 行时不挤入补充（预算纪律）', () => {

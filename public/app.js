@@ -75,7 +75,47 @@ const state = {
   mediaSyncTried: new Set(),
   mediaSyncingJid: '',
   scrollUnread: 0,
+  user: null, perms: [], waAccounts: [], workspaces: [], teamUsers: [],
+  wsScope: '', accFilter: '',
 };
+const ROLE_BADGE = { owner: '老板', admin: '主管', sales: '业务员', support: '客服', viewer: '只读' };
+/** 当前登录账号是否拥有某权限 */
+function can(perm) { return Array.isArray(state.perms) && state.perms.includes(perm); }
+/** 按角色显示/隐藏入口：业务员看不到知识库、设置、团队；只读账号不能发消息 */
+function applyRoleUi() {
+  const kbTab = $('#tabKb'); if (kbTab) kbTab.classList.toggle('hidden', !can('kb.read'));
+  const setBtn = $('#btnSettings'); if (setBtn) setBtn.classList.toggle('hidden', !can('settings.write'));
+  const teamBtn = $('#btnTeam'); if (teamBtn) teamBtn.classList.toggle('hidden', !(can('team.manage') || can('wa.manage')));
+  const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !can('funnel.view'));
+  const expBtn = $('#btnExportCust'); if (expBtn) expBtn.classList.toggle('hidden', !can('data.export'));
+  const badge = $('#userBadge');
+  if (badge && state.user) badge.textContent = `${state.user.display_name || state.user.username} · ${ROLE_BADGE[state.user.role] || state.user.role}`;
+  const sideCtx = $('#sideCtx'); if (sideCtx) sideCtx.classList.remove('hidden');
+  if (!can('chat')) {
+    const input = $('#msgInput'); if (input) { input.disabled = true; input.placeholder = '只读账号：不能发送消息'; }
+    const send = $('#btnSend'); if (send) { send.disabled = true; send.title = '只读账号'; }
+  }
+  if (!can('kb.read') && state.view === 'kb') setView('chats');
+}
+/** 侧栏上下文：工作空间（老板可切换）+ WhatsApp 账号筛选 + 当前用户 */
+function setupSideCtx() {
+  const wsSel = $('#wsSelect'), accSel = $('#accSelect');
+  if (wsSel) {
+    const ws = Array.isArray(state.workspaces) ? state.workspaces : [];
+    const showWs = state.user?.role === 'owner' && ws.length > 1;
+    wsSel.classList.toggle('hidden', !showWs);
+    wsSel.innerHTML = '<option value="">全部工作空间</option>' + ws.map((w) => `<option value="${esc(w.id)}">${esc(w.name || w.id)}</option>`).join('');
+    wsSel.value = state.wsScope || '';
+    wsSel.onchange = () => { state.wsScope = wsSel.value; state.contactsEtag = ''; state.customersEtag = ''; loadContacts(true); if (state.view === 'customers') loadCustomers(); };
+  }
+  if (accSel) {
+    const accs = Array.isArray(state.waAccounts) ? state.waAccounts : [];
+    accSel.classList.toggle('hidden', accs.length <= 1 && state.user?.role !== 'owner');
+    accSel.innerHTML = '<option value="">全部账号</option>' + accs.map((a) => `<option value="${esc(a.id)}">${esc(a.name || a.id)}</option>`).join('');
+    accSel.value = state.accFilter || '';
+    accSel.onchange = () => { state.accFilter = accSel.value; state.contactsEtag = ''; state.customersEtag = ''; loadContacts(true); if (state.view === 'customers') loadCustomers(); };
+  }
+}
 
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
 const STAGE_LABEL = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
@@ -265,7 +305,7 @@ $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   $('#loginErr').textContent = '';
   try {
-    await api('/api/login', { method: 'POST', body: { password: $('#loginPassword').value } });
+    await api('/api/login', { method: 'POST', body: { username: ($('#loginUsername')?.value || 'admin').trim() || 'admin', password: $('#loginPassword').value } });
     $('#loginPassword').value = '';
     await boot();
   } catch (err) {
@@ -329,11 +369,18 @@ async function boot() {
     state.stats = data.stats || {};
     state.settings = data.settings || {};
     state.wa = data.wa || {};
+    state.user = data.user || null;
+    state.perms = data.perms || [];
+    state.waAccounts = data.waAccounts || [];
+    state.workspaces = data.workspaces || [];
+    state.teamUsers = data.users || [];
     state.outToday = data.outToday || 0;
     state.maxOut = data.maxOutPerDay || 300;
     state.contactsEtag = '';
     resetUiSigs();
     showApp();
+    applyRoleUi();
+    setupSideCtx();
     applySettings();
     renderWaPill();
     renderContacts();
@@ -382,7 +429,8 @@ async function loadContacts(force = false) {
   if (state.contactsBusy) { state.contactsPending = true; return; }
   state.contactsBusy = true;
   try {
-    const data = await api(`/api/contacts?limit=2000&filter=${encodeURIComponent(state.filter)}&q=${encodeURIComponent(state.q)}`, { etag: force ? '' : state.contactsEtag });
+    const scopeQ = `&workspace=${encodeURIComponent(state.wsScope || '')}&account=${encodeURIComponent(state.accFilter || '')}`;
+    const data = await api(`/api/contacts?limit=2000&filter=${encodeURIComponent(state.filter)}&q=${encodeURIComponent(state.q)}${scopeQ}`, { etag: force ? '' : state.contactsEtag });
     if (data.__notModified) return;
     // 服务端未返回新 ETag 时保持兼容；正常会带新 ETag
     state.contactsEtag = data.etag || '';
@@ -405,7 +453,7 @@ async function loadCustomers() {
   if (state.customersBusy) { state.customersPending = true; return; }
   state.customersBusy = true;
   try {
-    const data = await api('/api/contacts?filter=all&limit=2000', { etag: state.customersEtag || '' });
+    const data = await api(`/api/contacts?filter=all&limit=2000&workspace=${encodeURIComponent(state.wsScope || '')}&account=${encodeURIComponent(state.accFilter || '')}`, { etag: state.customersEtag || '' });
     if (data.__notModified) return;
     if (data.etag) state.customersEtag = data.etag;
     state.customers = data.contacts || [];
@@ -421,6 +469,7 @@ async function loadCustomers() {
 }
 
 function setView(v, fromPop = false) {
+  if (v === 'kb' && !can('kb.read')) v = 'chats';
   state.view = v;
   $('#tabChats').classList.toggle('active', v === 'chats');
   $('#tabCustomers').classList.toggle('active', v === 'customers');
@@ -935,6 +984,7 @@ async function loadWa() {
     const data = await api('/api/wa/status');
     const prev = JSON.stringify([state.wa?.state, state.wa?.me, state.wa?.pairingCode, state.wa?.lastError]);
     state.wa = data.wa;
+    if (Array.isArray(data.accounts)) { const sig = JSON.stringify(data.accounts.map((a) => [a.id, a.wa?.state, a.wa?.me])); if (!state.accSig || state.accSig !== sig) { state.accSig = sig; state.waAccounts = data.accounts; setupSideCtx(); } }
     if (prev !== JSON.stringify([state.wa?.state, state.wa?.me, state.wa?.pairingCode, state.wa?.lastError])) renderWaPill();
     // 弹窗由 refreshWaModal 单独轮询渲染，这里不再重复渲染，避免闪烁
   } catch {} finally { state.waBusy = false; }
@@ -2991,16 +3041,22 @@ $('#aiGlobal').addEventListener('change', async (e) => {
 
 // ---------- WhatsApp 状态 ----------
 function renderWaPill() {
+  const accounts = Array.isArray(state.waAccounts) && state.waAccounts.length ? state.waAccounts : [{ id: 'main', wa: state.wa || {} }];
+  const states = accounts.map((a) => a.wa?.state || a.state || '');
   const wa = state.wa || {};
   const dot = $('#waDot');
   const txt = $('#waText');
   dot.className = 'dot';
-  if (wa.state === 'connected') { dot.classList.add('ok'); txt.textContent = '已连接'; }
-  else if (wa.state === 'logged_out') { dot.classList.add('bad'); txt.textContent = '需重新配对'; }
-  else if (wa.state === 'qr' || wa.state === 'connecting') { dot.classList.add('warn'); txt.textContent = '等待配对'; }
+  const connected = states.filter((s) => s === 'connected').length;
+  if (connected > 0) { dot.classList.add('ok'); txt.textContent = accounts.length > 1 ? `已连接 ${connected}/${accounts.length}` : '已连接'; }
+  else if (states.includes('logged_out')) { dot.classList.add('bad'); txt.textContent = '需重新配对'; }
+  else if (states.some((s) => s === 'qr' || s === 'connecting')) { dot.classList.add('warn'); txt.textContent = '等待配对'; }
   else { dot.classList.add('warn'); txt.textContent = '未连接'; }
 }
-$('#btnWa').addEventListener('click', () => { showModal('waModal'); refreshWaModal(); });
+$('#btnWa').addEventListener('click', () => {
+  if (can('wa.manage')) { openTeamModal('wa'); return; }
+  showModal('waModal'); refreshWaModal();
+});
 $('#btnSettings').addEventListener('click', openSettings);
 
 let waModalTimer = null;
@@ -4490,3 +4546,273 @@ window.addEventListener('popstate', () => {
 
 // ---------- 自启 ----------
 boot();
+
+// ================= v0.8.0 团队 · WhatsApp 多账号（每号代理）· 权限 =================
+state.tmEdit = '';       // '' | '__new__' | 账号 id
+state.waCodes = {};      // accountId -> 配对码
+$('#btnLogout')?.addEventListener('click', async () => {
+  if (!confirm('退出登录？')) return;
+  try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
+  location.reload();
+});
+$('#btnTeam')?.addEventListener('click', () => openTeamModal('wa'));
+
+async function openTeamModal(section = 'wa') {
+  showModal('teamModal');
+  state.tmEdit = '';
+  await refreshTeamModal();
+}
+async function refreshTeamModal() {
+  const body = $('#teamModalBody');
+  if (!body) return;
+  let team = {}, waData = {};
+  try { team = await api('/api/team'); } catch (e) { toast(e.message || '读取团队失败'); }
+  try { waData = await api('/api/wa/accounts'); } catch (e) { }
+  if (Array.isArray(team.users)) state.teamUsers = team.users;
+  if (Array.isArray(team.workspaces)) state.workspaces = team.workspaces;
+  if (Array.isArray(waData.accounts)) state.waAccounts = waData.accounts;
+  if (Array.isArray(waData.workspaces)) state.workspaces = waData.workspaces;
+  setupSideCtx();
+  renderTeamBody(team);
+}
+const WA_STATE_TXT = { connected: ['已连接', 'ok'], qr: ['等待扫码', 'warn'], connecting: ['连接中', 'warn'], logged_out: ['已登出 · 需重新配对', 'bad'], idle: ['未启动', 'muted'], error: ['出错', 'bad'] };
+
+function renderTeamBody(team = {}) {
+  const body = $('#teamModalBody');
+  if (!body) return;
+  const accs = state.waAccounts || [];
+  const users = team.users || state.teamUsers || [];
+  const wss = team.workspaces || state.workspaces || [];
+  const roles = team.roles || [
+    { id: 'owner', label: '老板' }, { id: 'admin', label: '主管' }, { id: 'sales', label: '业务员' }, { id: 'support', label: '客服' }, { id: 'viewer', label: '只读' },
+  ];
+  const roleLabel = (r) => (roles.find((x) => x.id === r)?.label) || ROLE_BADGE[r] || r;
+  const wsName = (id) => wss.find((w) => w.id === id)?.name || id || '—';
+  const wsOpts = (sel) => wss.map((w) => `<option value="${esc(w.id)}" ${w.id === sel ? 'selected' : ''}>${esc(w.name || w.id)}</option>`).join('');
+  const editing = state.tmEdit ? (accs.find((a) => a.id === state.tmEdit) || { id: '' }) : null;
+
+  const accHtml = accs.map((a) => {
+    const w = a.wa || {};
+    const st = WA_STATE_TXT[w.state || 'idle'] || [w.state || '未启动', 'muted'];
+    const proxyTxt = a.proxy_type ? `${String(a.proxy_type).toUpperCase()} · ${esc(a.proxy_host)}:${a.proxy_port}${a.proxy_user ? ' · 已设账号' : ''}` : '直接连接';
+    const code = state.waCodes[a.id];
+    const qr = w.qrDataUrl ? `<div class="tm-qr"><img src="${w.qrDataUrl}" alt="QR"><div class="muted">手机 WhatsApp → 已关联的设备 → 扫描二维码</div></div>` : '';
+    return `<div class="tm-acc">
+      <div class="tm-acc-head"><b>${esc(a.name || a.id)}</b><span class="tm-id">${esc(a.id)}</span><span class="tm-tag ${st[1]}">${st[0]}</span>${a.phone ? `<span class="muted">${esc(a.phone)}</span>` : ''}</div>
+      <div class="tm-acc-meta">工作空间：${esc(wsName(a.workspace_id))} · 代理：${proxyTxt} · AI：${a.ai_enabled ? '开' : '关'} · 每日上限：${a.daily_cap || '不限'}</div>
+      ${w.me ? `<div class="tm-acc-meta">已登录：${esc(w.me)}</div>` : ''}
+      ${code ? `<div class="tm-code">配对码：<b>${esc(code)}</b>（手机 WhatsApp → 已关联的设备 → 用手机号码关联 → 输入此码）</div>` : ''}
+      ${qr}
+      <div class="tm-acc-actions">
+        <button class="btn sm primary" data-act="pair" data-id="${esc(a.id)}">手机号配对码</button>
+        <button class="btn sm" data-act="reset" data-id="${esc(a.id)}">清除登录重配</button>
+        ${a.enabled ? `<button class="btn sm" data-act="stop" data-id="${esc(a.id)}">停用</button>` : `<button class="btn sm" data-act="start" data-id="${esc(a.id)}">启用</button>`}
+        <button class="btn sm" data-act="edit" data-id="${esc(a.id)}">编辑 / 代理设置</button>
+        ${a.id !== 'main' ? `<button class="btn sm danger" data-act="del" data-id="${esc(a.id)}">删除</button>` : ''}
+      </div>
+    </div>`;
+  }).join('') || '<p class="muted">暂无账号</p>';
+
+  const accForm = editing ? `
+    <form id="tmAccForm" class="tm-form">
+      <div class="tm-form-title">${state.tmEdit === '__new__' ? '新增 WhatsApp 账号' : `编辑账号 ${esc(editing.id)}`}</div>
+      <div class="grid3">
+        <label>账号 ID（小写字母/数字）<input name="id" value="${esc(editing.id || '')}" ${state.tmEdit === '__new__' ? '' : 'disabled'} placeholder="如 bags2 / yiwu1"></label>
+        <label>账号名称<input name="name" value="${esc(editing.name || '')}" placeholder="如 箱包二部 · 义乌号"></label>
+        <label>工作空间<select name="workspace_id">${wsOpts(editing.workspace_id || 'default')}</select></label>
+      </div>
+      <div class="tm-proxy">
+        <div class="tm-form-title">代理设置（每号独立 IP，降低 WhatsApp 风控；不改本机其它软件）</div>
+        <div class="grid3">
+          <label>连接方式<select name="proxy_type">
+            <option value="" ${!editing.proxy_type ? 'selected' : ''}>直接连接（默认）</option>
+            <option value="socks5" ${editing.proxy_type === 'socks5' ? 'selected' : ''}>使用代理 · SOCKS5</option>
+            <option value="http" ${editing.proxy_type === 'http' ? 'selected' : ''}>使用代理 · HTTP/HTTPS</option>
+          </select></label>
+          <label>代理地址<input name="proxy_host" value="${esc(editing.proxy_host || '')}" placeholder="IP 或域名，如 gate.example.com"></label>
+          <label>端口<input name="proxy_port" type="number" min="0" max="65535" value="${editing.proxy_port || ''}" placeholder="如 1080 / 8080"></label>
+        </div>
+        <div class="grid3">
+          <label>代理账号（可留空）<input name="proxy_user" value="${esc(editing.proxy_user || '')}" autocomplete="off"></label>
+          <label>代理密码（留空 = 不修改）<input name="proxy_pass" type="password" value="" placeholder="${editing.has_proxy_pass ? '已保存，留空不修改' : '可留空'}" autocomplete="new-password"></label>
+          <label>每日发送上限（0 = 不限）<input name="daily_cap" type="number" min="0" value="${editing.daily_cap || 0}"></label>
+        </div>
+        <p class="muted tm-hint">每个账号单独配置代理，登录态与 IP 独立；稳定账号建议“一号一固定代理 IP”。「测试网络」只检测代理地址端口是否可达。</p>
+      </div>
+      <div class="tm-form-foot">
+        <button type="button" class="btn" data-act="testproxy">测试网络</button>
+        <button type="button" class="btn" data-act="cancelacc">取消</button>
+        <button type="submit" class="btn primary">保存账号</button>
+      </div>
+    </form>` : `<button class="btn primary sm" data-act="newacc" style="margin-top:8px">＋ 新增 WhatsApp 账号</button>`;
+
+  const userHtml = users.map((u) => `<tr>
+      <td><b>${esc(u.display_name || u.username)}</b><span class="tm-id">${esc(u.username)}</span></td>
+      <td><select data-uact="role" data-id="${u.id}">${roles.map((r) => `<option value="${r.id}" ${r.id === u.role ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
+      <td><select data-uact="ws" data-id="${u.id}"><option value="" ${!u.workspace_id ? 'selected' : ''}>全部（老板）</option>${wsOpts(u.workspace_id)}</select></td>
+      <td>${u.status ? '<span class="tm-tag ok">启用</span>' : '<span class="tm-tag muted-t">已停用</span>'}</td>
+      <td class="tm-ops">
+        <button class="btn sm" data-act="utoggle" data-id="${u.id}" data-status="${u.status ? 0 : 1}">${u.status ? '停用' : '启用'}</button>
+        <button class="btn sm" data-act="upw" data-id="${u.id}">改密</button>
+        <button class="btn sm danger" data-act="udel" data-id="${u.id}">删除</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="5" class="muted">还没有团队成员</td></tr>';
+
+  const wsHtml = can('workspace.manage') ? `
+    <div class="tm-sec"><div class="tm-sec-title">工作空间（行业隔离）</div>
+      <div class="tm-ws-list">${wss.map((w) => `<span class="tm-ws-chip">${esc(w.name || w.id)} <i>${esc(w.id)}${w.site ? ' · ' + esc(w.site) : ''}</i></span>`).join('')}</div>
+      <form id="tmWsForm" class="tm-inline-form">
+        <input name="id" placeholder="ID，如 yiwu" required>
+        <input name="name" placeholder="名称，如 义乌小商品" required>
+        <input name="industry" placeholder="行业（可选）">
+        <input name="site" placeholder="官网域名（可选）">
+        <button class="btn sm primary" type="submit">新增 / 保存</button>
+      </form>
+    </div>` : '';
+
+  const audit = (team.audit || []).slice(0, 40).map((a) => `<div class="tm-audit-row"><span class="muted">${new Date(a.ts).toLocaleString('zh-CN', { hour12: false })}</span> ${esc(a.username)} · <b>${esc(a.action)}</b> ${esc(a.target)} <span class="muted">${esc(a.detail)}</span></div>`).join('') || '<p class="muted">暂无记录</p>';
+
+  body.innerHTML = `
+    <div class="tm-sec">
+      <div class="tm-sec-title">WhatsApp 账号（${accs.length}）<span class="muted">· 每号独立登录态 + 独立代理</span></div>
+      ${accHtml}
+      ${accForm}
+    </div>
+    <div class="tm-sec">
+      <div class="tm-sec-title">团队成员（${users.length}）<span class="muted">· 业务员看不到设置/知识库/团队</span></div>
+      <table class="tm-table"><thead><tr><th>成员</th><th>角色</th><th>工作空间</th><th>状态</th><th>操作</th></tr></thead><tbody>${userHtml}</tbody></table>
+      <form id="tmUserForm" class="tm-inline-form">
+        <input name="username" placeholder="登录用户名（小写）" required>
+        <input name="display_name" placeholder="显示名字">
+        <input name="password" type="password" placeholder="初始密码（≥6位）" required autocomplete="new-password">
+        <select name="role">${roles.filter((r) => r.id !== 'owner' || can('workspace.manage')).map((r) => `<option value="${r.id}" ${r.id === 'sales' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select>
+        <select name="workspace_id">${wsOpts('default')}</select>
+        <button class="btn sm primary" type="submit">添加成员</button>
+      </form>
+      <p class="muted tm-hint">新客户会按工作空间内启用的业务员轮流自动分配；业务员只看自己名下 + 公共池客户，可在客户资料里认领公共池客户。</p>
+    </div>
+    ${wsHtml}
+    <div class="tm-sec"><div class="tm-sec-title">操作审计（最近 40 条）</div><div class="tm-audit">${audit}</div></div>
+  `;
+}
+
+// 团队弹窗事件（委托）
+$('#teamModalBody')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const act = btn.dataset.act, id = btn.dataset.id || '';
+  try {
+    if (act === 'newacc') { state.tmEdit = '__new__'; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
+    if (act === 'edit') { state.tmEdit = id; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
+    if (act === 'cancelacc') { state.tmEdit = ''; renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces }); return; }
+    if (act === 'pair') {
+      const phone = prompt('输入该 WhatsApp 账号的手机号（带国家区号，只填数字，如 8618103397788）');
+      if (!phone) return;
+      btn.disabled = true;
+      const r = await api('/api/wa/pair', { method: 'POST', body: { accountId: id, phone } });
+      state.waCodes[id] = r.code || '';
+      toast('配对码已生成：' + (r.code || ''));
+      await refreshTeamModal(); return;
+    }
+    if (act === 'reset') {
+      if (!confirm('清除该账号登录态并重新配对？现有登录会失效。')) return;
+      btn.disabled = true;
+      await api('/api/wa/reset', { method: 'POST', body: { accountId: id } });
+      delete state.waCodes[id];
+      toast('已清除，正在重新生成二维码…');
+      await refreshTeamModal(); return;
+    }
+    if (act === 'stop') { await api('/api/wa/accounts/' + encodeURIComponent(id), { method: 'PUT', body: { enabled: 0 } }); toast('已停用该账号'); await refreshTeamModal(); return; }
+    if (act === 'start') { await api('/api/wa/accounts/' + encodeURIComponent(id), { method: 'PUT', body: { enabled: 1, restart: true } }); toast('已启用，正在连接'); await refreshTeamModal(); return; }
+    if (act === 'del') {
+      if (!confirm(`删除账号 ${id}？将同时删除其本地登录态（不会注销手机 WhatsApp）。`)) return;
+      await api('/api/wa/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+      toast('已删除'); await refreshTeamModal(); return;
+    }
+    if (act === 'testproxy') {
+      const f = $('#tmAccForm'); if (!f) return;
+      const fd = new FormData(f);
+      btn.disabled = true;
+      const r = await api('/api/wa/test-proxy', { method: 'POST', body: { proxy_type: fd.get('proxy_type'), proxy_host: fd.get('proxy_host'), proxy_port: fd.get('proxy_port'), proxy_user: fd.get('proxy_user'), proxy_pass: fd.get('proxy_pass') } });
+      btn.disabled = false;
+      toast(r.ok ? `代理端口可达（${r.ms}ms）— 还需确认账号密码与出口 IP 正确` : (r.error || '无法连接代理'), 3600);
+      return;
+    }
+    if (act === 'utoggle') { await api('/api/team/users/' + btn.dataset.id, { method: 'PUT', body: { status: Number(btn.dataset.status) } }); await refreshTeamModal(); return; }
+    if (act === 'upw') {
+      const pw = prompt('输入新密码（至少 6 位）'); if (!pw) return;
+      await api('/api/team/users/' + btn.dataset.id, { method: 'PUT', body: { password: pw } });
+      toast('密码已更新'); return;
+    }
+    if (act === 'udel') {
+      if (!confirm('删除该成员账号？')) return;
+      await api('/api/team/users/' + btn.dataset.id, { method: 'DELETE' });
+      toast('已删除成员'); await refreshTeamModal(); return;
+    }
+  } catch (err) { btn.disabled = false; toast(err.message || '操作失败', 3600); }
+});
+$('#teamModalBody')?.addEventListener('change', async (e) => {
+  const sel = e.target.closest('select[data-uact]');
+  if (!sel) return;
+  const id = sel.dataset.id;
+  const body = sel.dataset.uact === 'role' ? { role: sel.value } : { workspace_id: sel.value };
+  try { await api('/api/team/users/' + id, { method: 'PUT', body }); toast('已保存'); } catch (err) { toast(err.message || '保存失败'); await refreshTeamModal(); }
+});
+$('#teamModalBody')?.addEventListener('submit', async (e) => {
+  if (e.target.id === 'tmAccForm') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const payload = {
+      id: String(fd.get('id') || '').trim(), name: String(fd.get('name') || '').trim(), workspace_id: fd.get('workspace_id') || 'default',
+      proxy_type: fd.get('proxy_type') || '', proxy_host: String(fd.get('proxy_host') || '').trim(), proxy_port: Number(fd.get('proxy_port') || 0),
+      proxy_user: String(fd.get('proxy_user') || ''), proxy_pass: String(fd.get('proxy_pass') || ''), daily_cap: Number(fd.get('daily_cap') || 0),
+    };
+    try {
+      if (state.tmEdit === '__new__') { delete payload.id; await api('/api/wa/accounts', { method: 'POST', body: payload }); toast('账号已创建，正在连接'); }
+      else {
+        const body = { ...payload }; delete body.id; if (!body.proxy_pass) delete body.proxy_pass;
+        await api('/api/wa/accounts/' + encodeURIComponent(state.tmEdit), { method: 'PUT', body });
+        toast('账号已保存');
+      }
+      state.tmEdit = '';
+      await refreshTeamModal();
+    } catch (err) { toast(err.message || '保存失败', 3600); }
+    return;
+  }
+  if (e.target.id === 'tmUserForm') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/team/users/create', { method: 'POST', body: { username: fd.get('username'), display_name: fd.get('display_name'), password: fd.get('password'), role: fd.get('role'), workspace_id: fd.get('workspace_id') } });
+      toast('成员已添加'); await refreshTeamModal();
+    } catch (err) { toast(err.message || '添加失败', 3600); }
+    return;
+  }
+  if (e.target.id === 'tmWsForm') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/workspaces', { method: 'POST', body: { id: fd.get('id'), name: fd.get('name'), industry: fd.get('industry'), site: fd.get('site') } });
+      toast('工作空间已保存'); await refreshTeamModal();
+    } catch (err) { toast(err.message || '保存失败', 3600); }
+  }
+});
+
+// 团队弹窗打开时低频刷新账号状态（有二维码/配对中时自动更新；正在编辑表单时不打断）
+setInterval(async () => {
+  const m = $('#teamModal');
+  if (!m || m.classList.contains('hidden') || state.tmEdit) return;
+  if (document.hidden) return;
+  try {
+    const d = await api('/api/wa/accounts');
+    const sig = JSON.stringify((d.accounts || []).map((a) => [a.id, a.enabled, a.wa?.state, a.wa?.me, !!a.wa?.qrDataUrl, a.wa?.qrDataUrl ? String(a.wa.qrDataUrl).length : 0]));
+    if (sig !== state.tmSig) { state.waAccounts = d.accounts || state.waAccounts; state.tmSig = sig; await refreshTeamModal(); }
+  } catch {}
+}, 4500);
+
+// 初次渲染团队内容时记录签名（用于轮询对比，避免整块闪烁）
+const __origRenderTeamBody = renderTeamBody;
+renderTeamBody = function (team = {}) {
+  state.tmSig = JSON.stringify((state.waAccounts || []).map((a) => [a.id, a.enabled, a.wa?.state, a.wa?.me, !!a.wa?.qrDataUrl, a.wa?.qrDataUrl ? String(a.wa.qrDataUrl).length : 0]));
+  return __origRenderTeamBody(team);
+};

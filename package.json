@@ -1,6 +1,6 @@
 {
   "name": "wsai",
-  "version": "0.7.46",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "WhatsApp 询盘 AI 初筛与接待台（Baileys 协议层 + 网页后台）",
@@ -19,8 +19,10 @@
     "baileys": "^7.2.4",
     "better-sqlite3": "^12.11.1",
     "hono": "^5.0.3",
+    "https-proxy-agent": "^9.1.0",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
-    "sharp": "^0.33.5"
+    "sharp": "^0.33.5",
+    "socks-proxy-agent": "^10.1.0"
   }
 }
