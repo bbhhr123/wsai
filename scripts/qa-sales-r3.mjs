@@ -78,5 +78,13 @@ try{
  seed();await turn('Pics and price 500 backpacks');a=await turn('Now only 100');check('reduced-before-style',a.c.slots.qty_num===100&&/300/.test(a.out)&&!a.c.alert_kind,a.out);
  a=await turn('XINYUFEI-8622');check('reduced-after-style',/100 of XINYUFEI-8622 and 200/.test(a.out)&&/300/.test(a.out)&&!/500/.test(a.out)&&!a.c.alert_kind,a.out);
  seed();await turn('Pics and price 500 backpacks');a=await turn('Actually 350 instead\nXINYUFEI-8622');check('revised-with-sku',/350 pcs/.test(a.out)&&a.c.alert_kind==='quote',a.out);
+ for(const [line,market] of [['Share with me in pakistan','Pakistan'],['Please send them to me in Kenya','Kenya'],["I'm from Ghana",'Ghana'],['for the UAE','UAE'],['In south africa pls','South Africa']]){
+  seed();await turn('Bag pics and rate');a=await turn(line);
+  check('market-'+market,a.out.includes(market)&&/backpack/i.test(a.out)&&!/shortly|http|warehouse|zip|ship|—/i.test(a.out)&&a.c.status==='ai'&&!a.c.alert_kind,a.out);
+  a=await turn('Backpacks');check('market-continue-'+market,a.out.includes('/c/backpacks')&&/how many/i.test(a.out)&&!a.c.alert_kind,a.out);
+  await turn('XINYUFEI-8622');a=await turn('500');check('market-complete-'+market,a.c.alert_kind==='quote'&&!a.c.ai_followup_on&&/500 pcs/.test(a.out)&&/excluding freight/.test(a.out),a.out);
+ }
+ seed();await turn('Pics and rate for XINYUFEI-8622');a=await turn('For Kenya');check('market-specific',/XINYUFEI-8622/.test(a.out)&&/how many/i.test(a.out)&&!a.c.alert_kind,a.out);
+ seed();await turn('Bag pics and rate');a=await turn('Share with me in Pakistan, any local warehouse?');check('market-warehouse',a.c.alert_kind==='verification'&&!/Got it, for|we have/i.test(a.out),a.out);
  fs.writeFileSync('logs/sales-r3.json',JSON.stringify({checks,failed},null,2));console.log(JSON.stringify({total:checks.length,failed,details:checks.filter(x=>!x.ok)}));process.exitCode=failed.length?1:0;
 }finally{db.db.close();if(path.dirname(tmp)===os.tmpdir()&&path.basename(tmp).startsWith('wsai-multi-'))fs.rmSync(tmp,{recursive:true,force:true})}

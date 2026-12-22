@@ -1,3 +1,16 @@
+import {GEO_ROWS,regionNameEn} from './geo.js';
+
+// A second short message may just add the buyer's market to an earlier photo
+// request. Only recognize known countries, never infer local stock or freight.
+const markets=new Map([...new Set(GEO_ROWS.map(r=>r[1]))].map(code=>{
+ const name=regionNameEn(code);return [name.toLowerCase(),name];
+}));
+for(const [key,name] of [['uae','the UAE'],['uk','the UK'],['usa','the US'],['us','the US'],['united states','the United States'],['united kingdom','the United Kingdom'],['philippines','the Philippines'],['netherlands','the Netherlands']])markets.set(key,name);
+function sharedMarket(text){
+ const m=text.trim().match(/^(?:(?:(?:please|pls)\s+)?(?:send|share)(?:\s+(?:it|them|pics|photos|pictures|the catalog))?(?:\s+(?:(?:with|to)\s+)?(?:me|us))?\s+(?:in|for|to)|i(?:['’]m| am)\s+(?:in|from)|in|for|from)\s+(?:the\s+)?([\p{L} .'-]{2,48}?)(?:\s+(?:please|pls))?[.!, ]*$/iu);
+ return m&&markets.get(m[1].toLowerCase());
+}
+
 // Only buyer statements can select a product or start an inquiry. Never infer a sale from an ad, recommendation or outgoing question.
 export const withdraw=/(?:do not|don['’]?t|no need to|not ready to|not asking (?:you )?to)\s+(?:send (?:me )?(?:a )?|give (?:me )?(?:a )?)?(?:quote|price)|(?:no need for|not ready for|don['’]?t need|do not need|don['’]?t want|do not want) (?:a |the )?(?:quote|price|quotation)\b|no (?:prices?|quote|quotation)(?: yet| needed| for now)?\b|(?:cancel|hold off (?:on )?|pause|skip|forget|stop|postpone)\s*(?:the |my |a )?(?:quote|quotation)|not (?:asking for|looking for|ready for) (?:a )?(?:quote|prices?)|暂时不报价|不用报价|不要报价|不需要报价|sin cotización|لا أريد سعر/i;
 const visuals=/\b(?:photos?|pics?|pix|pictures?|images?|catalog(?:ue)?s?|fotos?|catálogo)\b|صور|كتالوج|图片|款式图|目录/i;
@@ -34,6 +47,14 @@ export function guideReply({text,lang,sale,selected,links,preferences,qty,change
  const show=signal.photos||sale.photos&&changed;
  if(sale.cancelled&&show&&link)return say('Sure, just the photos for now. '+link,'好的，先看图片。'+link,'Solo las fotos por ahora. '+link,'إليك الصور فقط. '+link);
  if(sale.cancelled)return;
+ const market=lang==='en'&&sale.photos&&!sale.shipping&&!quote?.term&&!quote?.door&&!changed&&!qty&&sharedMarket(text);
+ if(market){
+   const ask=selected?'How many pieces of '+selected.sku+' would you need?':category?'Which style caught your eye? You can send me a screenshot.':'Would school backpacks or everyday handbags be a better fit for your customers?';
+   const cn=selected?'这款 '+selected.sku+' 大概需要多少件？':category?'喜欢哪款？直接发截图就行。':'你的顾客更需要学生双肩包还是日常手提包？';
+   const attach=link&&!previous.includes(link)?'\n'+link:'';
+   return {t:'Got it, for '+market+'. '+ask+attach,zh:'明白了，面向 '+market+'。'+cn+attach};
+ }
+
  if(!selected&&!category&&(generic||signal.photos&&(sale.price||!/catalog|catálogo|كتالوج|目录/i.test(text)))){
   const repeat=/backpacks|handbags/i.test(previous)&&!!link&&signal.photos;
   const url=signal.photos&&link?'\n'+link:'';
