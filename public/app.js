@@ -4851,6 +4851,96 @@ $('#btnLogout')?.addEventListener('click', async () => {
   location.reload();
 });
 
+// ================= v0.11.0 会话栏拖拽调宽（仅桌面；记忆宽度、双击复位、键盘可调） =================
+const SIDEBAR_W_KEY = 'wsai_sidebar_w';
+const SIDEBAR_MIN_W = 320, SIDEBAR_MAX_W = 560;
+const sidebarEl = $('#sidebar');
+function sidebarWidthLimit() { return Math.min(SIDEBAR_MAX_W, Math.max(360, Math.round(window.innerWidth * 0.36))); }
+function setSidebarWidth(px, persist) {
+  if (!sidebarEl) return null;
+  if (window.innerWidth <= 860) {
+    sidebarEl.style.removeProperty('width'); sidebarEl.style.removeProperty('flex-basis');
+    return null;
+  }
+  const rz = $('#sidebarResizer');
+  if (rz) rz.setAttribute('aria-valuemax', String(sidebarWidthLimit()));
+  if (px == null || !Number.isFinite(px)) {
+    sidebarEl.style.removeProperty('width'); sidebarEl.style.removeProperty('flex-basis');
+    if (persist) { try { localStorage.removeItem(SIDEBAR_W_KEY); } catch {} }
+    const cur = Math.round(sidebarEl.getBoundingClientRect().width);
+    if (rz && cur > 0) rz.setAttribute('aria-valuenow', String(cur));
+    return null;
+  }
+  const w = Math.max(SIDEBAR_MIN_W, Math.min(sidebarWidthLimit(), Math.round(px)));
+  sidebarEl.style.width = w + 'px';
+  sidebarEl.style.flexBasis = w + 'px';
+  if (persist) { try { localStorage.setItem(SIDEBAR_W_KEY, String(w)); } catch {} }
+  if (rz) rz.setAttribute('aria-valuenow', String(w));
+  return w;
+}
+function restoreSidebarWidth() {
+  if (!sidebarEl) return;
+  if (window.innerWidth <= 860) {
+    sidebarEl.style.removeProperty('width'); sidebarEl.style.removeProperty('flex-basis');
+    return;
+  }
+  let saved = 0;
+  try { saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10); } catch {}
+  if (saved) setSidebarWidth(saved, false);
+  else setSidebarWidth(null, false);
+}
+(() => {
+  const rz = $('#sidebarResizer');
+  if (!rz || !sidebarEl) return;
+  let drag = null;
+  const endDrag = (e) => {
+    if (!drag) return;
+    drag = null;
+    document.body.classList.remove('sidebar-resizing');
+    try { if (e && e.pointerId != null) rz.releasePointerCapture(e.pointerId); } catch {}
+    setSidebarWidth(Math.round(sidebarEl.getBoundingClientRect().width), true);
+  };
+  rz.addEventListener('pointerdown', (e) => {
+    if (window.innerWidth <= 860 || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    drag = { x: e.clientX, w: sidebarEl.getBoundingClientRect().width };
+    try { rz.setPointerCapture(e.pointerId); } catch {}
+    document.body.classList.add('sidebar-resizing');
+  });
+  rz.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    setSidebarWidth(drag.w + (e.clientX - drag.x), false);
+  });
+  rz.addEventListener('pointerup', endDrag);
+  rz.addEventListener('pointercancel', endDrag);
+  rz.addEventListener('lostpointercapture', () => { if (drag) endDrag(); });
+  rz.addEventListener('dblclick', () => { setSidebarWidth(null, true); try { toast('会话栏宽度已恢复默认'); } catch {} });
+  rz.addEventListener('focus', () => {
+    const cur = Math.round(sidebarEl.getBoundingClientRect().width);
+    if (cur > 0) rz.setAttribute('aria-valuenow', String(cur));
+    rz.setAttribute('aria-valuemax', String(sidebarWidthLimit()));
+  });
+  rz.addEventListener('keydown', (e) => {
+    if (window.innerWidth <= 860) return;
+    const cur = sidebarEl.getBoundingClientRect().width;
+    let next = null;
+    if (e.key === 'ArrowLeft') next = cur - (e.shiftKey ? 32 : 8);
+    else if (e.key === 'ArrowRight') next = cur + (e.shiftKey ? 32 : 8);
+    else if (e.key === 'Home') next = SIDEBAR_MIN_W;
+    else if (e.key === 'End') next = sidebarWidthLimit();
+    if (next == null) return;
+    e.preventDefault();
+    setSidebarWidth(next, true);
+  });
+  let rzTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(rzTimer);
+    rzTimer = setTimeout(restoreSidebarWidth, 140);
+  }, { passive: true });
+})();
+restoreSidebarWidth();
+
 async function openTeamModal(section = 'wa') {
   state.tmEdit = '';
   if (section === 'wa') state.tmTab = 'accounts';

@@ -3091,3 +3091,347 @@ body { background: #071219; color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) {
   .ls-glow.g1, .ls-glow.g2, .kpi-card, .kpi-bars i, #emptyChat .ev-ring, #emptyChat .ev-chip, .settings-pane.active, .tm-panel.active { animation: none !important; }
 }
+
+/* ===================== v0.11.0 登录/聊天/会话栏/全站视觉与动效精修 ===================== */
+/* 会话栏宽度体系：默认更宽，各断点平滑收窄；桌面可拖拽调宽、双击复位 */
+:root { --sidebar-w: 440px; --thread-max: 980px; }
+@media (min-width: 1760px) { :root { --sidebar-w: 480px; } }
+@media (max-width: 1440px) { :root { --sidebar-w: 408px; } }
+@media (max-width: 1280px) { :root { --sidebar-w: 368px; } }
+@media (max-width: 1100px) { :root { --sidebar-w: 320px; } }
+#appView .sidebar { position: relative; }
+#appView .sidebar-resizer {
+  display: none; position: absolute; top: 0; right: -4px; width: 8px; height: 100%;
+  z-index: 40; cursor: col-resize; touch-action: none; outline: none;
+}
+@media (min-width: 861px) { #appView .sidebar-resizer { display: block; } }
+#appView .sidebar-resizer::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
+  background: linear-gradient(180deg, transparent, rgba(95, 231, 215, .72) 18%, rgba(95, 216, 255, .68) 55%, rgba(143, 145, 251, .55) 82%, transparent);
+  opacity: 0; transition: opacity .16s ease;
+}
+@media (hover: hover) and (pointer: fine) { #appView .sidebar-resizer:hover::after { opacity: .92; } }
+body.sidebar-resizing #appView .sidebar-resizer::after, #appView .sidebar-resizer:focus-visible::after { opacity: 1; }
+body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
+body.sidebar-resizing #appView .contact-item, body.sidebar-resizing #appView .contact-item .avatar { transition: none !important; }
+
+/* 整体氛围：在 Graphite Teal 基调上增加极光青蓝紫层次，不改变护眼底色 */
+#appView .w-main {
+  background:
+    radial-gradient(1050px 520px at 86% -6%, rgba(95, 216, 255, .13), transparent 60%),
+    radial-gradient(900px 520px at 2% 104%, rgba(143, 145, 251, .115), transparent 64%),
+    radial-gradient(720px 420px at 46% 36%, rgba(95, 231, 215, .05), transparent 70%),
+    linear-gradient(180deg, #07141e 0%, #081823 44%, #061119 100%);
+}
+#appView .customers-view, #appView .docs-view, #appView .kb-view { background: transparent !important; }
+#appView .w-topbar {
+  background: radial-gradient(520px 130px at 13% -40%, rgba(95, 231, 215, .22), transparent 70%), radial-gradient(460px 130px at 86% -46%, rgba(143, 145, 251, .18), transparent 70%), linear-gradient(90deg, #08141c 0%, #0c1e29 46%, #0a1a24 100%);
+}
+#appView .w-topbar::after { animation: topLineGlow 5.5s ease-in-out infinite; }
+@keyframes topLineGlow { 0%, 100% { opacity: .68; } 50% { opacity: 1; } }
+#appView .customers-view:not(.hidden), #appView .docs-view:not(.hidden), #appView .kb-view:not(.hidden) { animation: viewIn .24s var(--ease-out); }
+
+/* ---------- 登录页：修复文字裁切/按钮溢出/错位玻璃框，重做分屏层次 ---------- */
+#loginView.login-view {
+  background:
+    radial-gradient(900px 620px at 78% 0%, rgba(95, 216, 255, .13), transparent 62%),
+    radial-gradient(760px 560px at 6% 96%, rgba(143, 145, 251, .12), transparent 66%),
+    radial-gradient(620px 460px at 42% 42%, rgba(95, 231, 215, .05), transparent 70%),
+    #071219 !important;
+}
+#loginView .login-showcase {
+  padding: clamp(26px, 4vh, 42px) clamp(28px, 4vw, 56px) clamp(18px, 2.6vh, 26px) !important;
+  border-right: 1px solid rgba(95, 231, 215, .18) !important;
+  background:
+    radial-gradient(760px 520px at 14% 6%, rgba(95, 231, 215, .17), transparent 64%),
+    radial-gradient(720px 580px at 94% 102%, rgba(143, 145, 251, .18), transparent 67%),
+    linear-gradient(145deg, #0b1a24 0%, #08141c 56%, #0a1420 100%) !important;
+}
+#loginView .ls-brand b { line-height: 1.3; }
+#loginView .ls-copy h1 { line-height: 1.22; }
+#loginView .ls-copy h1 em {
+  background-image: linear-gradient(90deg, #7cefdc 0%, #5fd8ff 55%, #b9b8ff 100%) !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  background-color: transparent !important;
+}
+#loginView .ls-copy p { color: #a9c3d2; font-size: 14.5px; line-height: 1.74; }
+#loginView .ls-kicker { background: rgba(95, 231, 215, .09); border-color: rgba(95, 231, 215, .26); color: #a9f3e9; }
+#loginView .ls-win { position: relative; overflow: hidden; }
+#loginView .ls-win::before {
+  content: ''; position: absolute; top: 0; left: 10%; right: 10%; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(95, 231, 215, .75), rgba(143, 145, 251, .5), transparent);
+}
+#loginView .ls-feat {
+  border-radius: 13px; background: linear-gradient(145deg, rgba(95, 231, 215, .055), rgba(255, 255, 255, .018));
+  border-color: rgba(148, 192, 214, .14);
+  transition: transform .18s var(--ease-out), border-color .18s ease, background-color .18s ease;
+}
+#loginView .ls-feat .ls-fi { background: linear-gradient(135deg, rgba(95, 231, 215, .22), rgba(95, 216, 255, .08)); border-color: rgba(95, 231, 215, .26); color: #a5f8ee; }
+#loginView .ls-feat b { font-size: 12.5px; color: #eefafc; }
+#loginView .ls-feat small { color: #92afc0; }
+#loginView .ls-foot { color: #7c98a9; }
+#loginView .login-panel {
+  position: relative; overflow: hidden;
+  padding: clamp(24px, 5vh, 48px) clamp(20px, 4vw, 46px) !important;
+  background: linear-gradient(180deg, rgba(9, 22, 31, .94), rgba(7, 17, 25, .98)) !important;
+}
+#loginView .login-panel::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(560px 440px at 72% 26%, rgba(95, 216, 255, .095), transparent 68%),
+    radial-gradient(460px 380px at 16% 86%, rgba(143, 145, 251, .08), transparent 70%);
+}
+#loginView .login-panel > * { position: relative; z-index: 1; }
+#loginView .login-card, #loginView .login-panel .login-card {
+  width: 100%; max-width: 432px; margin: 0 auto; padding: 34px 34px 28px !important;
+  display: flex; flex-direction: column; gap: 15px;
+  background: linear-gradient(158deg, rgba(23, 48, 64, .88) 0%, rgba(12, 28, 39, .95) 58%, rgba(9, 22, 31, .98) 100%) !important;
+  border: 1px solid rgba(95, 231, 215, .2) !important;
+  border-radius: 20px !important;
+  box-shadow: 0 30px 74px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .028) inset, 0 1px 0 rgba(255, 255, 255, .07) inset !important;
+  position: relative; overflow: hidden; text-align: left;
+}
+#loginView .login-card::before {
+  content: ''; position: absolute; left: 12%; right: 12%; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(95, 231, 215, .78), rgba(143, 145, 251, .58), transparent);
+}
+#loginView .login-card::after {
+  content: ''; position: absolute; width: 260px; height: 260px; right: -112px; top: -142px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(95, 231, 215, .16), transparent 68%);
+}
+#loginView .login-card > * { position: relative; z-index: 1; }
+#loginView .login-panel-head { gap: 6px; margin-bottom: 3px; }
+#loginView .lp-badge {
+  padding: 4px 10px; color: #a9f5eb; letter-spacing: .09em;
+  background: linear-gradient(105deg, rgba(95, 231, 215, .16), rgba(95, 216, 255, .08));
+  border: 1px solid rgba(95, 231, 215, .32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+#loginView .login-panel-head h2 { margin: 6px 0 0; font-size: 30px; line-height: 1.25; letter-spacing: -.5px; color: #f5fbff; font-weight: 790; }
+#loginView .login-card .login-panel-head p, #loginView .login-card .login-panel-head p { margin: 0; color: #9db8c8; font-size: 13.5px; line-height: 1.65; }
+#loginView .login-field > span { margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: #bcd2df; }
+#loginView .login-in-ic { left: 14px; width: 18px; height: 18px; color: #7d9cae; transition: color .16s ease; }
+#loginView .login-input-wrap:focus-within .login-in-ic { color: #8ff5e9; }
+#loginView .login-card input, #loginView .login-card input {
+  height: 50px !important; padding: 0 48px 0 42px !important;
+  background: rgba(5, 15, 22, .82) !important;
+  border: 1px solid rgba(148, 192, 214, .22) !important;
+  border-radius: 12px !important; color: #f1fbff !important; font-size: 15px !important;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .24);
+  transition: border-color .16s ease, box-shadow .16s ease, background-color .16s ease;
+}
+#loginView .login-card input::placeholder { color: #6f8c9d; opacity: 1; }
+#loginView .login-card input:focus {
+  background: rgba(7, 20, 28, .96) !important; border-color: rgba(95, 231, 215, .62) !important;
+  box-shadow: 0 0 0 3px rgba(95, 231, 215, .13), inset 0 1px 3px rgba(0, 0, 0, .24) !important;
+}
+#loginView .login-eye { right: 8px; width: 34px; height: 34px; border-radius: 9px; }
+#loginView .login-card .login-submit {
+  width: 100%; height: 50px; min-height: 50px; margin-top: 3px; padding: 0 18px;
+  border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  font-size: 15px; font-weight: 680; line-height: 1.3 !important; letter-spacing: .04em;
+  white-space: nowrap; overflow: hidden;
+}
+#loginView .login-submit .lsb-text { display: inline-block; line-height: 1.3; white-space: nowrap; }
+#loginView .login-submit .lsb-arrow { width: 18px; height: 18px; flex: none; }
+#loginView .login-meta { margin-top: 3px; color: #8fa9ba; font-size: 12px; }
+#loginView .login-copy { color: #6d8798; font-size: 11.5px; }
+@media (hover: hover) and (pointer: fine) {
+  #loginView .ls-feat:hover { transform: translateY(-2px); border-color: rgba(95, 231, 215, .32); background-color: rgba(95, 231, 215, .07); }
+}
+
+/* ---------- 聊天区：按 WhatsApp Web 原生阅读习惯居中线程列 + 克制的气泡留白 ---------- */
+#chatView .messages {
+  padding: 20px max(38px, calc((100% - 980px) / 2)) 18px !important;
+  background-color: #09151e !important;
+  background-image:
+    radial-gradient(680px 300px at 50% 0%, rgba(95, 231, 215, .06), transparent 72%),
+    radial-gradient(circle at 1px 1px, rgba(164, 208, 230, .052) 1px, transparent 1.6px) !important;
+  background-size: auto, 22px 22px !important;
+  background-position: center top, 0 0 !important;
+}
+#chatView .msg-row { margin: 3px 0; }
+#chatView .msg-row.in + .msg-row.in, #chatView .msg-row.out + .msg-row.out { margin-top: 2px; }
+#chatView .msg-row.in + .msg-row.out, #chatView .msg-row.out + .msg-row.in { margin-top: 7px; }
+#chatView .bubble {
+  max-width: min(66%, 640px); padding: 10px 14px 7px;
+  border-radius: 14px; font-size: 14.5px; line-height: 1.56;
+}
+#chatView .msg-row.in .bubble { border-radius: 14px 14px 14px 5px; }
+#chatView .msg-row.out .bubble { border-radius: 14px 14px 5px 14px; }
+#chatView .msg-row.in .bubble {
+  background: linear-gradient(150deg, rgba(32, 52, 64, .97), rgba(22, 39, 49, .99)) !important;
+  border: 1px solid rgba(134, 174, 196, .22) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .035) !important;
+}
+#chatView .msg-row.out .bubble {
+  background: linear-gradient(128deg, #0f7d7b 0%, #126d96 54%, #2f5cae 100%) !important;
+  border: 1px solid rgba(105, 233, 219, .36) !important;
+  box-shadow: 0 8px 22px rgba(6, 32, 56, .34), inset 0 1px 0 rgba(255, 255, 255, .17) !important;
+}
+#chatView .msg-row.out .bubble.from-ai { background: linear-gradient(128deg, #0e8a7f 0%, #1b6fa0 52%, #5a58c9 100%) !important; }
+#chatView .bubble .meta { margin-top: 4px; gap: 5px; font-size: 10.5px; line-height: 1.35; }
+#chatView .msg-row.in .bubble .meta { color: #8ba6b7; }
+#chatView .msg-row.out .bubble .meta { color: rgba(236, 251, 249, .82); }
+#chatView .bubble .tr { margin-top: 6px; padding-top: 6px; font-size: 12.5px; line-height: 1.55; }
+#chatView .msg-day {
+  display: flex; align-items: center; gap: 12px; width: 100%; max-width: none;
+  margin: 15px 0 11px; padding: 0; background: transparent; border: 0;
+}
+#chatView .msg-day::before, #chatView .msg-day::after { content: ''; flex: 1; height: 1px; min-width: 12px; }
+#chatView .msg-day::before { background: linear-gradient(90deg, transparent, rgba(148, 192, 214, .17)); }
+#chatView .msg-day::after { background: linear-gradient(90deg, rgba(148, 192, 214, .17), transparent); }
+#chatView .msg-day span {
+  display: inline-block; padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+  background: rgba(15, 35, 47, .9); border: 1px solid rgba(148, 192, 214, .16);
+  font-size: 11.5px; line-height: 1.5; color: #a2bdcc; box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
+}
+#chatView .messages > .ad-card { margin: 8px auto 12px; width: min(560px, 100%); background: linear-gradient(180deg, rgba(20, 38, 49, .95), rgba(15, 30, 40, .97)); border-color: rgba(95, 231, 215, .2); border-left-color: #45b3a7; }
+#chatView .composer {
+  padding: 10px max(38px, calc((100% - 980px) / 2)) calc(12px + env(safe-area-inset-bottom)) !important;
+  background: linear-gradient(180deg, rgba(9, 23, 32, .84), rgba(8, 20, 28, .98)) !important;
+  border-top: 1px solid rgba(95, 231, 215, .13) !important;
+}
+#chatView .composer-main {
+  min-height: 56px; padding: 7px 9px; gap: 7px;
+  background: linear-gradient(180deg, rgba(15, 35, 47, .94), rgba(11, 27, 37, .96));
+  border: 1px solid rgba(148, 192, 214, .19); border-radius: 16px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .045);
+}
+#chatView .composer-main:focus-within { border-color: rgba(95, 231, 215, .5); background: linear-gradient(180deg, rgba(16, 37, 50, .97), rgba(12, 29, 40, .98)); box-shadow: 0 0 0 3px rgba(95, 231, 215, .09), 0 12px 30px rgba(0, 0, 0, .24); }
+#chatView .composer textarea, #chatView #msgInput { padding: 8px 6px !important; line-height: 1.5; }
+#chatView .composer .send-btn, #chatView .composer .btn.primary { height: 38px; min-height: 38px; padding: 0 16px; border-radius: 11px; }
+#chatView .composer .cmp-btn { height: 38px; min-width: 38px; border-radius: 10px; }
+
+/* ---------- 卡片 / 选项卡 / 弹窗：统一高光边、渐变层次与微动效 ---------- */
+#settingsModal .modal-card.settings-card {
+  background:
+    radial-gradient(620px 340px at 88% -8%, rgba(95, 216, 255, .13), transparent 62%),
+    radial-gradient(520px 320px at 4% 108%, rgba(143, 145, 251, .1), transparent 66%),
+    linear-gradient(165deg, #0e212e 0%, #091720 68%, #0a1822 100%);
+  border-color: rgba(95, 231, 215, .24);
+  box-shadow: 0 34px 100px rgba(0, 0, 0, .72), 0 0 0 1px rgba(255, 255, 255, .035) inset, 0 0 90px rgba(95, 231, 215, .07);
+}
+#teamModal .modal-card.team-card {
+  background:
+    radial-gradient(640px 340px at 86% -8%, rgba(143, 145, 251, .14), transparent 64%),
+    radial-gradient(520px 320px at 6% 108%, rgba(95, 231, 215, .1), transparent 66%),
+    linear-gradient(165deg, #0e212e 0%, #091720 68%, #0a1822 100%);
+  border-color: rgba(143, 145, 251, .28);
+  box-shadow: 0 34px 100px rgba(0, 0, 0, .72), 0 0 0 1px rgba(255, 255, 255, .035) inset, 0 0 90px rgba(143, 145, 251, .08);
+}
+#settingsModal .settings-head, #teamModal .team-head {
+  background: radial-gradient(420px 130px at 10% -60%, rgba(95, 231, 215, .22), transparent 70%), linear-gradient(105deg, rgba(23, 49, 65, .95), rgba(12, 29, 40, .97));
+}
+#settingsModal .settings-foot { box-shadow: inset 0 1px 0 rgba(95, 231, 215, .07); }
+#settingsModal .settings-foot .sf-actions .btn.primary, #teamModal .team-head .btn { box-shadow: 0 8px 20px rgba(10, 86, 106, .32), inset 0 1px 0 rgba(255, 255, 255, .18); }
+.settings-nav-item[data-set-tab="quote"] .sn-ic { color: #8ff5e9; background: rgba(95, 231, 215, .11); box-shadow: inset 0 0 0 1px rgba(95, 231, 215, .18); }
+.settings-nav-item[data-set-tab="company"] .sn-ic { color: #8fd6ff; background: rgba(95, 216, 255, .11); box-shadow: inset 0 0 0 1px rgba(95, 216, 255, .18); }
+.settings-nav-item[data-set-tab="followup"] .sn-ic { color: #ffd98a; background: rgba(248, 196, 91, .11); box-shadow: inset 0 0 0 1px rgba(248, 196, 91, .18); }
+.settings-nav-item[data-set-tab="ai"] .sn-ic { color: #c3c4ff; background: rgba(143, 145, 251, .12); box-shadow: inset 0 0 0 1px rgba(143, 145, 251, .2); }
+.settings-nav-item.active[data-set-tab="quote"] .sn-ic { background: linear-gradient(135deg, rgba(95, 231, 215, .34), rgba(95, 216, 255, .14)); color: #c8fff8; }
+.settings-nav-item.active[data-set-tab="company"] .sn-ic { background: linear-gradient(135deg, rgba(95, 216, 255, .32), rgba(95, 231, 215, .12)); color: #d1efff; }
+.settings-nav-item.active[data-set-tab="followup"] .sn-ic { background: linear-gradient(135deg, rgba(248, 196, 91, .3), rgba(245, 158, 108, .12)); color: #ffe6ad; }
+.settings-nav-item.active[data-set-tab="ai"] .sn-ic { background: linear-gradient(135deg, rgba(143, 145, 251, .34), rgba(95, 216, 255, .14)); color: #dedfff; }
+.settings-nav-item.active .sn-arrow { opacity: 1; color: #9bf4e4; }
+.set-card { position: relative; overflow: hidden; }
+.set-card::before {
+  content: ''; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(95, 231, 215, .34), rgba(143, 145, 251, .22), transparent);
+  opacity: .7;
+}
+.set-card-title > .ic {
+  width: 28px; height: 28px; padding: 6px; box-sizing: border-box; border-radius: 9px;
+  background: linear-gradient(135deg, rgba(95, 231, 215, .2), rgba(95, 216, 255, .08));
+  box-shadow: inset 0 0 0 1px rgba(95, 231, 215, .24); color: #9bf4e9;
+}
+.set-flow-step { transition: transform .18s var(--ease-out), border-color .18s ease, background-color .18s ease; }
+.tm-ov::before {
+  content: ''; position: absolute; left: 14px; right: 14px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--ov-b, rgba(95, 231, 215, .42)), transparent);
+}
+#teamModal .tm-tab .ic { transition: color .18s ease, filter .18s ease; }
+#teamModal .tm-tab[data-tmtab="accounts"] .ic { color: #8ff5e9; }
+#teamModal .tm-tab[data-tmtab="members"] .ic { color: #8fd6ff; }
+#teamModal .tm-tab[data-tmtab="workspaces"] .ic { color: #ffd98a; }
+#teamModal .tm-tab[data-tmtab="audit"] .ic { color: #c3c4ff; }
+#teamModal .tm-tab.active .ic { filter: drop-shadow(0 0 6px currentColor); }
+#teamModal .tm-sec { position: relative; }
+#teamModal .tm-sec::before {
+  content: ''; position: absolute; left: 16px; right: 16px; top: 0; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(95, 231, 215, .3), rgba(143, 145, 251, .2), transparent); opacity: .65;
+}
+#teamModal .tm-ws-card { box-shadow: 0 8px 22px rgba(0, 0, 0, .16), inset 0 1px 0 rgba(255, 255, 255, .04); }
+#teamModal .tm-ws-card:hover { box-shadow: 0 14px 30px rgba(0, 0, 0, .24); }
+#appView .docs-head .docs-tabs, #appView .kb-lib-tabs { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .26), 0 1px 0 rgba(255, 255, 255, .03); }
+#appView .docs-tabs .chip, #appView .kb-lib-tabs .chip { transition: transform .16s var(--ease-out), background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease; }
+#appView .fn-sum { background: linear-gradient(160deg, rgba(12, 30, 42, .82), rgba(7, 19, 27, .9)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04); }
+#appView .trade-pane .trade-stat { transition: transform .2s var(--ease-out), border-color .2s ease, box-shadow .2s ease; }
+#appView .trade-pane .trade-stat:hover { transform: translateY(-2px); border-color: rgba(95, 231, 215, .3); box-shadow: 0 14px 30px rgba(0, 0, 0, .24); }
+#appView .kb-cat.active { box-shadow: inset 3px 0 0 #5fe7d7, 0 6px 16px rgba(3, 20, 26, .22); }
+#appView #kbReceptionPane .kb-item summary { cursor: pointer; }
+#appView .cust-table-wrap:hover, #appView .docs-pane:hover, #appView .kb-main:hover { border-color: rgba(148, 192, 214, .18); }
+#appView .editable, #appView .btn, #appView .icon-btn, #appView .chip { -webkit-tap-highlight-color: transparent; }
+
+@media (hover: hover) and (pointer: fine) {
+  .set-card:hover { transform: translateY(-1px); }
+  .set-flow-step:hover { transform: translateY(-2px); border-color: rgba(95, 231, 215, .28); background-color: rgba(95, 231, 215, .045); }
+  #teamModal .tm-sec:hover { border-color: rgba(148, 192, 214, .2); }
+  #appView .kb-cat:hover { transform: translateX(2px); }
+}
+.set-card, .set-flow-step, #teamModal .tm-sec { transition: transform .18s var(--ease-out), border-color .18s ease, background-color .18s ease, box-shadow .18s ease; }
+
+/* ---------- 响应式精修（放在最后，确保覆盖桌面新规） ---------- */
+@media (max-width: 1180px) and (min-width: 981px) {
+  #loginView .login-showcase { padding: 28px 28px 20px !important; }
+  #loginView .ls-feats { gap: 7px; }
+  #loginView .ls-feat { padding: 7px 8px; gap: 6px; }
+  #loginView .ls-feat .ls-fi { width: 26px; height: 26px; border-radius: 8px; }
+  #loginView .ls-feat .ls-fi .ic { width: 13px; height: 13px; }
+  #loginView .ls-feat b { font-size: 11.5px; }
+  #loginView .ls-feat small { font-size: 10px; line-height: 1.35; }
+  #loginView .login-panel { padding: 28px 22px !important; }
+  #loginView .login-card, #loginView .login-panel .login-card { max-width: 410px; padding: 28px 26px 24px !important; }
+}
+@media (max-width: 980px) {
+  :root { --sidebar-w: 100%; }
+  #loginView.login-view {
+    background:
+      radial-gradient(720px 520px at 50% 0%, rgba(95, 231, 215, .15), transparent 68%),
+      radial-gradient(520px 420px at 50% 100%, rgba(143, 145, 251, .1), transparent 70%),
+      #071219 !important;
+  }
+  #loginView .login-panel { min-height: 100dvh; padding: 24px 18px calc(24px + env(safe-area-inset-bottom)) !important; justify-content: center; background: transparent !important; overflow: visible; }
+  #loginView .login-panel::before { display: none; }
+  #loginView .login-card, #loginView .login-panel .login-card {
+    max-width: 420px; padding: 4px 2px !important; gap: 14px;
+    background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; overflow: visible;
+  }
+  #loginView .login-card::before, #loginView .login-card::after { display: none; }
+  #loginView .login-panel-head h2 { font-size: 27px; }
+  #loginView .login-card input, #loginView .login-card input { height: 50px !important; font-size: 16px !important; }
+  #loginView .login-card .login-submit { height: 50px; min-height: 50px; }
+  #loginView .login-copy { padding-bottom: 2px; }
+}
+@media (max-width: 860px) {
+  #appView .sidebar-resizer { display: none !important; }
+  #chatView .messages { padding: 14px 14px 12px !important; background-size: auto, 20px 20px !important; }
+  #chatView .bubble { max-width: 86%; padding: 9px 12px 7px; font-size: 14.5px; }
+  #chatView .msg-row.in + .msg-row.out, #chatView .msg-row.out + .msg-row.in { margin-top: 6px; }
+  #chatView .composer { padding: 8px 12px calc(9px + env(safe-area-inset-bottom)) !important; }
+  #chatView .composer-main { min-height: 50px; padding: 5px 6px; gap: 4px; border-radius: 14px; }
+  #chatView .composer .send-btn, #chatView .composer .btn.primary { height: 36px; min-height: 36px; padding: 0 13px; border-radius: 10px; }
+  #chatView .composer .cmp-btn { height: 36px; min-width: 36px; }
+  #chatView .msg-day { margin: 12px 0 9px; gap: 8px; }
+}
+@media (max-width: 390px) {
+  #chatView .bubble { max-width: 88%; }
+  #loginView .login-panel { padding-inline: 16px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #appView .w-topbar::after, #appView .customers-view:not(.hidden), #appView .docs-view:not(.hidden), #appView .kb-view:not(.hidden) { animation: none !important; }
+}
