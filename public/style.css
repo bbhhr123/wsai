@@ -1646,3 +1646,92 @@ input, textarea, select { box-sizing: border-box; }
 #contactList .tag.price-task {color:#ffe4e6;background:#9f123977;border:1px solid #fb718599}
 @keyframes wsaiQuote {from{background-position:0% 50%}to{background-position:95% 50%}}
 @media(prefers-reduced-motion:reduce){#contactList .contact-item.quote-waiting{animation:none !important}}
+
+/* Sales desk, graphite and deep teal. Keep the quotation animation independent. */
+:root{
+ --bg0:#0d151c;--bg1:#121e27;--bg2:#182732;--bg3:#1e303d;--bg4:#263c49;
+ --accent:#55d6c4;--accent2:#42bcae;--muted:#9fb4c2;--cyan:#62dfcf;--txt:#f2f7fa;--txt2:#cee0e7;
+ --grad-out:linear-gradient(118deg,#115b5c,#114f57);--grad-brand:linear-gradient(90deg,#76efda,#bdece8);
+ --grad-btn:linear-gradient(100deg,#117365,#126b71);--radius:12px;--shadow:0 8px 24px #0003;
+}
+#appView .sidebar,.chat-head,.docs-head,.composer,.cust-head,.kb-head{background:var(--bg1);box-shadow:none}
+#appView .brand{color:#79e0ce;-webkit-text-fill-color:currentColor;font-weight:800;letter-spacing:.045em;font-size:21px}
+#appView .brand-sub{color:var(--muted);letter-spacing:0;font-weight:500}
+.side-tabs{border:1px solid var(--line);padding:4px;border-radius:12px;background:#0d171e}
+#appView .side-tab.active,#appView .chip.active{color:#a5f4e8;background:#18413f;border-color:#378b80;box-shadow:none}
+#appView .ai-row{background:#163032;border:1px solid #2d504e;color:#b5e4db}
+#appView .contact-item.active:not(.quote-waiting){border-color:#43897f;background:#173536;box-shadow:inset 3px 0 #5fd8bf}
+#appView .contact-item{border-radius:11px;padding-block:11px}
+#appView .messages{background:#0d171f}
+#appView .msg-row.in .bubble{background:#1c2d39;border-color:#314654;box-shadow:none}
+#appView .msg-row.out .bubble{background:var(--grad-out);border-color:#2a7171;box-shadow:none}
+#appView .bubble .tr{color:#bbd8df;font-size:.86em;border-color:#b0e4e339;line-height:1.55}
+#appView .msg-row.out .bubble .tr{color:#c2eee6}
+#appView .btn.primary{background:var(--grad-btn);border-color:#23867b;box-shadow:none;color:#fff}
+#appView .btn.primary:hover{filter:brightness(1.17)}
+#appView .docs-head{padding:14px 20px}
+#appView .docs-tabs .chip{border-radius:9px;font-weight:550}
+#salesCue{padding:7px 18px;line-height:1.5;font-size:13px;color:#89e4d6;background:#123234;border-block:1px solid #26504d;overflow-wrap:anywhere}
+#salesCue.urgent{background:#3a252e;color:#ffc7c7;border-color:#6b3845}
+#salesBoard{flex:1;min-height:0;overflow:auto;padding:clamp(14px,2.2vw,32px);container-type:inline-size;scrollbar-gutter:stable}
+.queue-top,.queue-foot,#queueFind,.queue-actions{display:flex;align-items:center;gap:10px}
+.queue-top{justify-content:space-between;flex-wrap:wrap}
+.queue-top h2{margin:0;font-size:24px;letter-spacing:.025em}
+.queue-top span,.queue-row small,.queue-foot{font-size:13px;color:var(--muted)}
+.queue-count{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:22px 0}
+.queue-count button{background:var(--bg1);border:1px solid var(--line-strong);padding:14px 12px;color:var(--txt2);border-radius:12px;text-align:left;line-height:1.4;font-size:13px}
+.queue-count strong{display:block;font-variant-numeric:tabular-nums;font-size:26px;margin-top:6px;color:#edf7fa}
+.queue-count [data-bucket=quote] strong,.queue-row.quote .queue-clock{color:#ffadb5}
+.queue-count button:hover,.queue-count button[aria-pressed=true]{border-color:var(--accent);background:#173735;color:#9bf4e4}
+#queueFind input{background:var(--bg1);padding:9px 14px;color:var(--txt);border:1px solid var(--line-strong);border-radius:9px;flex:1;max-width:430px;min-width:0;font-size:14px}
+.queue-list{margin-top:16px;background:var(--bg1);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.queue-list p{text-align:center;padding:40px;color:var(--muted)}
+.queue-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(160px,2.2fr) minmax(95px,.6fr) 154px;align-items:center;gap:15px;padding:16px 18px;font-size:14px;overflow-wrap:anywhere}
+.queue-row+.queue-row{border-top:1px solid var(--line)}
+.queue-row:hover{background:#172732}
+.queue-row.quote{box-shadow:inset 3px 0 #e57e89}
+.queue-row small{display:block;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.queue-row>div{min-width:0}
+.queue-clock{color:#8de0d1;font-size:13px}
+.queue-actions{justify-content:flex-end;flex-wrap:wrap;gap:6px}
+.queue-foot{justify-content:center;margin-block:18px}
+.queue-foot button:disabled{opacity:.45;cursor:default}
+@container (max-width:800px){
+ .queue-count{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:14px 0}
+ .queue-count button{padding:10px}
+ .queue-row{grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:15px}
+ .queue-clock{grid-area:1/2;text-align:right}
+ .queue-work,.queue-actions{grid-column:1/-1}
+ .queue-work small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+}
+@container (max-width:440px){
+ .queue-count button{font-size:12px;padding:9px 6px}
+ .queue-count strong{margin-top:3px;font-size:21px}
+ .queue-top h2{font-size:20px}
+ .queue-top span{font-size:11px}
+ .queue-actions .btn{flex:1;min-height:36px}
+}
+@media(max-width:780px){
+ #appView .docs-head{padding:9px;gap:7px}
+ #appView .docs-tabs{flex:1;min-width:0;gap:5px}
+ #appView .docs-tabs .chip{padding:6px 8px;font-size:12px}
+ #appView .brand{font-size:18px}
+ #salesCue{padding:6px 12px;font-size:12px}
+ #salesBoard{padding:12px;scrollbar-gutter:auto}
+}
+@media(prefers-reduced-motion:reduce){#messages{scroll-behavior:auto}}
+
+#appView #chips{display:grid;grid-template-columns:1fr 1.65fr 1.3fr repeat(3,.85fr);gap:5px}
+#appView #chips .chip{padding:7px 2px;font-size:13px;min-width:0;border-radius:10px;white-space:normal}
+@media(max-width:390px){
+ #appView #chips{padding-inline:10px;gap:4px;grid-template-columns:repeat(3,minmax(0,1fr))}
+ #appView #chips .chip{font-size:12px;padding:5px 1px}
+}
+@media(max-width:780px){
+ #appView .add-contact-bar{padding:7px 9px;gap:6px;flex-wrap:nowrap;align-items:center}
+ #appView .add-contact-ic,#appView .add-contact-sub{display:none}
+ #appView .add-contact-txt{flex:1 1 0}
+ #appView .add-contact-title{font-size:12px;line-height:1.4}
+ #appView .add-contact-actions{width:auto}
+ #appView .add-contact-actions .btn.sm{padding:6px;font-size:12px}
+}

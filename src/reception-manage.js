@@ -16,11 +16,11 @@ export function receptionManage(cards,faq){
  const stored=readReceptionMethods(),file=process.env.WSAI_RECEPTION_FILE||path.join(ROOT,'data/kb/reception.json');
  const specs=JSON.parse(fs.readFileSync(file,'utf8'));
  const list=Object.values(specs.specs||{});
- return {hash:digest(stored),methods:cards.map(([id,re,text])=>({id,route:re.source,base:text,...stored.items[id]})),faq,
+ return {hash:digest(stored),methods:cards.map(([id,re,text,label,scope,scopeLabel])=>({...stored.items[id],id,route:re.source,base:text,label,scope,scopeLabel})),faq,
   stats:{products:list.length,materials:list.filter(p=>p.material).length,dimensions:list.filter(p=>p.size).length,weights:list.filter(p=>p.weight).length,version:specs.version,sourceHash:specs.sourceHash},
   pending:['ZYX1979','SS65077','ZYXWYF10','JIUYI8613'].map(sku=>({sku,reason:'尺寸只有单字段资料，未导入接待证据'})),
   history:stored.history.slice(-30).reverse(),
-  policy:'精选销售方法作为沟通参考。经营事实以当前设置、核准政策和带来源商品证据为准。旧通用库和行业库保留为历史参考，不再整库注入自动接待。补充资料与提示仍参与接待，不能覆盖事实限制。'};
+  policy:'通用方法管理沟通和推进节奏，行业方法负责选款与规格判断。每轮最多选三条相关方法。经营事实以当前设置、核准政策和带来源商品证据为准。旧通用库和行业库保留为历史参考，不再整库注入自动接待。补充资料与提示仍参与接待，不能覆盖事实限制。'};
 }
 export function updateReceptionMethod(body,cards){
  const old=readReceptionMethods();

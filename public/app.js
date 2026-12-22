@@ -436,6 +436,7 @@ function setView(v, fromPop = false) {
   if (v === 'customers') loadCustomers();
   if (v === 'docs') {
     renderDocs();
+    if(['trade','board'].includes(state.docsTab))return;
     if (state.docsTab === 'fx') {
       if (!state.fx) loadFx().catch(() => {}); else renderFx();
     } else {
@@ -1388,6 +1389,7 @@ function renderChatHeader() {
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
   const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}`;
+  salesCue(c);
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
   const av = $('#chatAvatar');
@@ -1423,7 +1425,7 @@ function renderChatHeader() {
   }
 }
 
-// 对话页默认提示：未保存为联系人的会话显示「是否添加此联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
+// 对话页默认提示：未保存为联系人的会话显示「添加到 WhatsApp 联系人？」；点一下直接添加并自动沿用 WhatsApp 昵称
 function renderAddContactBar() {
   const bar = $('#addContactBar');
   if (!bar) return;
@@ -3764,7 +3766,7 @@ state.docs = [];
 state.docsPage=1;
 state.docsPagination={page:1,pages:1,total:0};
 let docsLoadSequence=0;
-state.docsTab = 'quotation';
+state.docsTab = 'board';
 state.editingDocId = 0;
 state.editingDocType = '';
 state.savingDoc = false;
@@ -3798,7 +3800,9 @@ async function loadDocs(skipCustomers = false) {
     // 从右侧客户栏跳转：直接为该客户新建报价单/PI，或打开已有单证编辑
     if (state.pendingDocCustomer) {
       const pd = state.pendingDocCustomer; state.pendingDocCustomer = null;
-      newDoc();
+      if(!state.docCustomers.some(c=>c.jid===pd.jid)){toast('未找到对应客户，暂未创建报价草稿');return}
+      await newDoc();
+      if(sequence!==docsLoadSequence)return;
       $('#docCustomer').value = pd.jid;
       $('#docCustomer').dispatchEvent(new Event('change', { bubbles: true }));
     } else if (state.pendingDocEdit) {
@@ -3819,15 +3823,75 @@ function fillDocCustomerSelect() {
 }
 
 window.TradeUI.init({api,toast,chat:jid=>{setView('chats');openChat(jid)}});
+const salesLabels={all:'全部',quote:'待报价',reply:'待回复',review:'待核实 / 接手',due:'到期跟进',collect:'询价中'};
+const steps={category:'先确认包型',style:'请客户选款',quantity:'确认采购量',review:'核对报价条件'};
+let boardFilter='all',boardPage=1,boardRequest=0,boardSearch='';
+function salesCue(c){
+  const node=$('#salesCue'),s=c.slots||{},sale=s.sales||{};
+  const quote=c.alert_kind==='quote',stop=c.ai_followup_hold_reason==='customer_stop';
+  const label=stop?'客户已停联 · 请勿主动联系':quote?'待人工核价 · 请核对最新来信':sale.price&&c.status==='ai'?steps[sale.step]:c.alert_kind==='verification'?'待核实 · 请查看接待任务':'';
+  node.classList.toggle('hidden',!label);
+  node.classList.toggle('urgent',quote||stop);
+  node.textContent=[label,!stop&&s.sku,!stop&&s.qty_num>0&&s.qty_num+' 件',quote&&'自动跟进已关闭'].filter(Boolean).join('  ·  ');
+}
+async function loadBoard(){
+  const id=++boardRequest,el=$('#salesBoard');
+  try{
+    const d=await api('/api/sales-board?'+new URLSearchParams({filter:boardFilter,page:String(boardPage),q:boardSearch}));
+    if(id!==boardRequest||state.docsTab!=='board')return;
+    boardPage=d.page;
+    const cards=Object.entries(salesLabels).map(([k,label])=>`<button data-bucket="${k}" aria-pressed="${k===boardFilter}">${label}<strong>${d.counts[k]}</strong></button>`).join('');
+    const rows=d.rows.map(r=>{
+      const t=r.bucket==='due'?r.follow_up_at:r.created_ts||r.ts;
+      const minutes=Math.max(0,Math.floor((d.now-t)/60000));
+      const age=!t?'':minutes>=1440?Math.floor(minutes/1440)+' 天':minutes>=60?Math.floor(minutes/60)+' 小时':minutes+' 分钟';
+      const next=r.updated?'转交后有新来信，先复核再报价':r.title||({due:r.follow_up_note||'查看跟进计划',reply:'客户最后发言，查看是否需要回复',collect:steps[r.step]||'确认需求'})[r.bucket]||'查看对话并核实需求';
+      return `<article class="queue-row ${r.bucket}"><div class="queue-who"><b>${esc(r.name||r.code||'未命名客户')}</b><small>${esc([r.code,r.country].filter(Boolean).join(' · '))}</small></div>
+       <div class="queue-work"><strong>${esc(next)}</strong><small>${esc((r.dir==='in'?'客户 · ':r.dir==='out'?'我方 · ':'')+(r.latest||r.summary||'查看对话'))}</small></div>
+       <div class="queue-clock">${salesLabels[r.bucket]}<small>${esc(age)}${age?'前':''}</small></div>
+       <div class="queue-actions"><button class="btn sm" data-thread="${esc(r.jid)}">看对话</button>${r.bucket==='quote'&&!r.updated?'<button class="btn primary sm" data-draft="'+esc(r.jid)+'">建报价</button>':''}</div></article>`;
+    }).join('');
+    el.innerHTML=`<div class="queue-top"><div><h2>销售看板</h2><span>每位客户按优先事项显示一次 · ${esc(new Date(d.now).toLocaleTimeString())}</span></div><button class="btn sm" data-refresh>刷新</button></div>
+      <div class="queue-count">${cards}</div>
+      <form id="queueFind"><input aria-label="搜索销售看板" maxlength="100" value="${esc(boardSearch)}" placeholder="客户、国家、款号或任务"><button class="btn sm">搜索</button>${boardSearch?'<button type="button" class="btn sm" data-clear>清除</button>':''}</form>
+      <div class="queue-list">${rows||'<p>当前没有匹配的客户</p>'}</div><div class="queue-foot"><button class="btn sm" data-page="-1" ${d.page<=1?'disabled':''}>上一页</button> ${d.page} / ${d.pages} <button class="btn sm" data-page="1" ${d.page>=d.pages?'disabled':''}>下一页</button></div>`;
+  }catch(e){if(id===boardRequest)el.innerHTML='<p>看板加载失败 <button class="btn sm" data-refresh>重试</button></p>'}
+}
+$('#salesBoard').addEventListener('submit',e=>{
+ e.preventDefault();boardSearch=e.target.querySelector('input').value.trim();boardPage=1;loadBoard();
+});
+$('#salesBoard').addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b||b.type==='submit'&&b.form)return;
+ const a=b.dataset;
+ if(a.thread){setView('chats');openChat(a.thread);return}
+ if(a.draft){
+   b.disabled=true;
+   try{
+     const d=await api('/api/sales-board/check?jid='+encodeURIComponent(a.draft));
+     if(!b.isConnected||state.view!=='docs'||state.docsTab!=='board')return;
+     if(!d.eligible){toast('报价状态已变化，请先看最新对话');loadBoard();return}
+     state.pendingDocCustomer={jid:a.draft,type:'quotation'};setDocsTab('quotation');
+   }catch(e){toast('暂时无法核对状态，请重试')}finally{b.disabled=false}
+   return;
+ }
+ if(a.bucket){boardFilter=a.bucket;boardPage=1}
+ if(a.page)boardPage+=Number(a.page);
+ if('clear' in a){boardSearch='';boardPage=1}
+ loadBoard();
+});
+
 function renderDocs() {
+  const board=state.docsTab==='board';
+  $('#salesBoard').classList.toggle('hidden',!board);
   const body = $('#docsBody'); if (!body) return;
   const isFx = state.docsTab === 'fx';
   const isTrade = state.docsTab === 'trade';
   $('#tradePane').classList.toggle('hidden',!isTrade);
-  $('#docsListPane').classList.toggle('hidden', isTrade || isFx || !$('#docEditor').classList.contains('hidden'));
+  $('#docsListPane').classList.toggle('hidden', board || isTrade || isFx || !$('#docEditor').classList.contains('hidden'));
   $('#fxPane').classList.toggle('hidden', !isFx);
-  $('#btnNewDoc').classList.toggle('hidden', isTrade || isFx);
+  $('#btnNewDoc').classList.toggle('hidden', board || isTrade || isFx);
   document.querySelectorAll('#docsTabs .chip').forEach((b) => b.classList.toggle('active', b.dataset.dt === state.docsTab));
+  if(board){loadBoard();return}
   if (isTrade) { window.TradeUI.show(); return; }
   if (isFx) return;
   const list = (state.docs || []).filter((d) => (d.type === 'pi' ? 'pi' : 'quotation') === state.docsTab);
@@ -3862,9 +3926,11 @@ function renderDocs() {
 
 function setDocsTab(dt) {
   state.docsPage=1;
+  ++docsLoadSequence;
   state.docsTab = dt;
   closeDocEditor(true);
   renderDocs();
+  if(['board','trade'].includes(dt))return;
   if (dt === 'fx') { if (!state.fx) loadFx(); else renderFx(); }
   else loadDocs();
 }

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=4f567168b24ce8cc">
+  <link rel="stylesheet" href="/style.css?v=d9fa76a319b7c6ea">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
@@ -34,7 +34,7 @@
   <div id="appView" class="app hidden">
     <aside id="sidebar" class="sidebar">
       <div class="side-head">
-        <div class="brand">wsai<span class="brand-sub">外贸工作台</span></div>
+        <div class="brand">WSAI<span class="brand-sub">外贸工作台</span></div>
         <div class="side-actions">
           <button id="btnBell" class="bell-btn" title="桌面消息提醒：开启后新客户来信会在电脑弹出系统通知（点击可开关提示音）">🔔 开提醒</button>
           <button id="btnSettings" class="icon-btn" title="设置">⚙</button>
@@ -69,6 +69,7 @@
       <div class="docs-head">
         <button id="btnDocsBack" class="icon-btn mobile-back" title="返回聊天">←</button>
         <div class="docs-tabs" id="docsTabs">
+          <button data-dt="board" class="chip">销售看板</button>
           <button data-dt="quotation" class="chip active">报价单 Quotation</button>
           <button data-dt="pi" class="chip">形式发票 PI</button>
           <button data-dt="trade" class="chip">订单与履约</button>
@@ -77,6 +78,7 @@
         <button id="btnNewDoc" class="btn primary sm">+ 新建报价单</button>
       </div>
 
+      <section id="salesBoard" class="hidden" aria-label="销售看板"></section>
       <section id="tradePane" class="trade-pane hidden" aria-label="订单与履约"></section>
       <div id="docsListPane" class="docs-pane">
         <form id="docFilters" class="doc-filters">
@@ -279,6 +281,7 @@
               <button id="btnInfo" class="icon-btn" title="客户资料">👤</button>
             </div>
           </header>
+          <div id="salesCue" class="hidden"></div>
           <div id="addContactBar" class="add-contact-bar hidden"></div>
           <div id="pinBar" class="pin-bar hidden"></div>
           <div class="chat-body">
@@ -445,7 +448,7 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
-  <script src="/reception.js?v=96985e70230ab0c3"></script>
-  <script src="/app.js?v=54ad97c768185f28"></script>
+  <script src="/reception.js?v=751a928546dcb8b1"></script>
+  <script src="/app.js?v=08836bb9c691b97b"></script>
 </body>
 </html>

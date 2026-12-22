@@ -1015,6 +1015,11 @@ app.get('/api/fx', async (c) => {
 });
 
 registerTrade(app, db);
+app.get('/api/sales-board',c=>{c.header('Cache-Control','private, no-store');return c.json(db.salesBoard(c.req.query()))});
+app.get('/api/sales-board/check',c=>{
+  c.header('Cache-Control','private, no-store');
+  return c.json({eligible:db.canDraftQuote(c.req.query('jid'))});
+});
 app.get('/api/docs', (c) => {
   try{return c.json(db.listDocsPage(c.req.query()))}
   catch(e){return c.json({error:e.message},400)}

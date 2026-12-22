@@ -217,18 +217,25 @@ export function buildBackupFiles(reason) {
   const methods=readReceptionMethods();
   const catalog=JSON.parse(specs);
   if(!catalog.specs||!Object.keys(catalog.specs).length)throw Error('商品规格文件为空，已停止本次备份');
-  const curated={cards:cards.map(([id,re,text])=>({id,match:re.source,flags:re.flags,text})),policies:verifiedFaq('MOQ sample price deliver payment logo factory catalog',true)};
+  const curated={cards:cards.map(([id,re,text,label,scope,scopeLabel])=>({id,match:re.source,flags:re.flags,text,label,scope,scopeLabel})),policies:verifiedFaq('MOQ sample price deliver payment logo factory catalog',true)};
+  const groups=[];
+  for(const scope of new Set(curated.cards.map(c=>c.scope))){
+    const entries=curated.cards.filter(c=>c.scope===scope);
+    const file='reception/methods-'+scope+'.json';
+    groups.push({scope,label:entries[0].scopeLabel,count:entries.length,file});
+    files.set(file,JSON.stringify(entries,null,2)+'\n');
+  }
   files.set('reception/reception.json',specs);
   files.set('reception/reception-methods.json',JSON.stringify(methods,null,2)+'\n');
   files.set('reception/curated.json',JSON.stringify(curated,null,2)+'\n');
-  manifest.reception={version:catalog.version,products:Object.keys(catalog.specs).length,methods:curated.cards.length,policies:curated.policies.length,
+  manifest.reception={version:catalog.version,products:Object.keys(catalog.specs).length,methods:curated.cards.length,groups,policies:curated.policies.length,
     files:[...files].filter(([k])=>k.startsWith('reception/')).map(([file,data])=>({file,sha256:crypto.createHash('sha256').update(data).digest('hex')}))};
   files.set('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   // 中文 README：分类备注 + 下载方式
   const lines = [];
   lines.push('# wsai 知识库自动备份（GitHub 专用分支）');
-  lines.push('接待知识位于 reception 目录，包含商品规格、销售方法草稿及核准历史、精选基础方法与政策快照。恢复基础方法时应配合同版本的项目代码，文件校验值见 manifest.json。');
+  lines.push('接待知识位于 reception 目录，包含商品规格、销售方法草稿及核准历史、精选基础方法与政策快照。通用与行业基础方法按 methods- 文件分别保存。草稿及核准记录以 reception-methods.json 为准。恢复基础方法时应配合同版本的项目代码，文件校验值见 manifest.json。');
   lines.push('');
   lines.push(`- 最近备份时间（北京时间）：${generatedAt}`);
   lines.push(`- 本次触发原因：${manifest.reasonLabel}`);

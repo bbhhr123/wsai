@@ -176,7 +176,8 @@ async function runScenarios(tag, width, height, mobile) {
   await sleep(200);
   // 工作台：报价单
   await ev(`document.querySelector('#tabDocs')?.click()`);
-  await waitFor(`!document.querySelector('#docsView').classList.contains('hidden') && document.querySelectorAll('#docsBody tr[data-id]').length > 0`, 8000);
+  await ev(`document.querySelector('#docsTabs [data-dt="quotation"]').click()`);
+  if (!await waitFor(`!document.querySelector('#docsView').classList.contains('hidden') && !!document.querySelector('#docsTabs [data-dt="quotation"].active') && !!document.querySelector('#docsListPane:not(.hidden)') && document.querySelectorAll('#docsBody tr[data-id]').length > 0`, 8000)) throw Error('Quotation list not visible');
   await sleep(500);
   await record('docs-list', '07-docs-list');
   await ev(`document.querySelector('[data-dact="edit"]')?.click()`);
@@ -201,10 +202,12 @@ async function runScenarios(tag, width, height, mobile) {
   // 知识库管理：通用库 / 行业库 / 补充资料与提示词 / 编辑弹窗
   await ev(`document.querySelector('#tabKb')?.click()`);
   await ev(`document.querySelector('#kbLibTabs [data-kblib="reception"]').click()`);
-  if(!await waitFor(`document.querySelector('#kbReceptionPane [data-method]')?.offsetWidth>0 && document.querySelectorAll('#kbReceptionPane [data-method]').length===13`,6000))throw Error('Reception page not visible');
+  if(!await waitFor(`document.querySelector('#kbReceptionPane [data-method]')?.offsetWidth>0 && document.querySelectorAll('#kbReceptionPane [data-method]').length===40 && document.querySelectorAll('#kbReceptionPane [data-scope=general] [data-method]').length===26 && document.querySelectorAll('#kbReceptionPane [data-scope=bags] [data-method]').length===14`,6000))throw Error('Reception page missing general or bag methods');
   await record('kb-reception','11a-kb-reception');
   await ev(`(()=>{const m=document.querySelector('[data-method="price"]');m.open=true;m.scrollIntoView()})()`);
   await record('kb-method','11a-kb-method');
+  await ev(`(()=>{const m=document.querySelector('[data-scope=bags] [data-method=launch]');m.open=true;m.scrollIntoView()})()`);
+  await record('kb-brand','11a-kb-brand');
   await ev(`document.querySelector('#kbLibTabs [data-kblib="general"]').click()`);
   if(!await waitFor(`document.querySelector('#kbItems .kb-item')?.offsetWidth>0`,6000))throw Error('General knowledge not visible');
   await sleep(500);

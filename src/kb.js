@@ -588,12 +588,13 @@ function allProductsFlat() {
 function productView(p, lang = 'en') {
   if (!p) return null;
   const links = siteLinks(lang);
+  const evidence=productEvidence(p.sku,p.slug);
   return {
     sku: p.sku || '', title: p.t || '', slug: p.slug || '', category: p.category || '', categoryName: p.categoryName || '',
-    colors: Array.isArray(p.colors) ? p.colors : [], materials: productEvidence(p.sku,p.slug)?.material ? [productEvidence(p.sku,p.slug).material] : [],
-    sizes: productEvidence(p.sku,p.slug)?.size ? [productEvidence(p.sku,p.slug).size.replace(/\s*×\s*/g,'×')] : [],
-    weight: productEvidence(p.sku,p.slug)?.weight || '',
-    evidence: productEvidence(p.sku,p.slug),
+    colors: Array.isArray(p.colors) ? p.colors : [], materials: evidence?.material ? [evidence.material] : [],
+    sizes: evidence?.size ? [evidence.size.replace(/\s*×\s*/g,'×')] : [],
+    weight: evidence?.weight || '',
+    evidence: evidence,
     moq: '', summary: '',
     url: p.slug ? links.product(p.slug) : '', img: p.img || '', gallery: Array.isArray(p.gallery) ? p.gallery : [],
   };
@@ -602,7 +603,8 @@ function productView(p, lang = 'en') {
 export function getProductBySlug(slugOrSku, lang = 'en') {
   const k = String(slugOrSku || '').trim().toLowerCase();
   if (!k) return null;
-  const hit = allProductsFlat().find((p) => String(p.slug || '').toLowerCase() === k || String(p.sku || '').toLowerCase() === k);
+  const idx=catalogIndex();
+  const hit=idx.slugs.get(k)||idx.products.get(canonSku(k));
   return hit ? productView(hit, lang) : null;
 }
 /** 按客户图片里 OCR 到的文字/标题/SKU/URL 精确或模糊匹配官网款式 */

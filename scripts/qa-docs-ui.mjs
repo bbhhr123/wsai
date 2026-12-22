@@ -20,6 +20,8 @@ try{
  await ev("if(!document.querySelector('#loginView').classList.contains('hidden')){document.querySelector('#loginPassword').value='testpass';document.querySelector('#loginForm button[type=submit]').click()}");
  await wait("!!document.querySelector('#contactList .contact-item')");
  await ev("document.querySelector('#tabDocs').click()");
+ await ev("document.querySelector('#docsTabs [data-dt=quotation]').click()");
+ await wait("!!document.querySelector('#docsTabs [data-dt=quotation].active') && !!document.querySelector('#docsListPane:not(.hidden)')");
  await wait("document.querySelectorAll('#docsBody tr[data-id]').length>0");
  for(const [name,width,height]of [['desktop',1440,1000],['mobile',390,844]]){
   await send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<600});

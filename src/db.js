@@ -1,4 +1,5 @@
 // SQLite 存储层（独立库文件 data/wsai.db，不与其他项目共用）
+import crypto from 'node:crypto';
 import Database from 'better-sqlite3';
 import { config, ensureDirs } from './config.js';
 import { geoFromPhone, regionName, countryToEnglish } from './geo.js';
@@ -61,6 +62,8 @@ CREATE TABLE IF NOT EXISTS reception_alerts (
  clicks INTEGER NOT NULL DEFAULT 0 CHECK(clicks BETWEEN 0 AND 2)
 );
 CREATE INDEX IF NOT EXISTS reception_alert_contact ON reception_alerts(customer_jid,kind,task_id);
+CREATE TABLE IF NOT EXISTS reception_task_sources(source_key TEXT PRIMARY KEY,task_id INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS reception_source_task ON reception_task_sources(task_id);
 CREATE TABLE IF NOT EXISTS customer_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   jid TEXT NOT NULL,
@@ -657,17 +660,76 @@ export function placeholderNameContacts(limit = 40) {
 }
 
 /** 联系人列表轻量版本号（用于 HTTP ETag，内容没变时前端直接 304 不传数据） */
-export function contactsVersion() {
-  try {
-    const r = db.prepare(`SELECT COUNT(*) c, COALESCE(MAX(last_ts),0) m, COALESCE(SUM(unread),0) u,
-      COALESCE(SUM(COALESCE(bot_turns,0)+COALESCE(ai_followups,0)+COALESCE(needs_human,0)+COALESCE(saved,0)),0) n,
-      COALESCE(SUM(COALESCE(deal_value,0)+COALESCE(score,0)+COALESCE(note_manual,0)+COALESCE(grade_manual,0)+COALESCE(auto_translate,0)+COALESCE(follow_up_at,0)+COALESCE(ai_next_followup_at,0)),0) v,
-      COALESCE(SUM(COALESCE(unicode(substr(grade,1,1)),0)+COALESCE(unicode(substr(status,1,1)),0)*3+COALESCE(unicode(substr(stage,1,1)),0)*5),0) q,
-      COALESCE(SUM(length(COALESCE(name,''))+length(COALESCE(first_name,''))+length(COALESCE(last_name,''))+length(COALESCE(summary,''))+length(COALESCE(note,''))+length(COALESCE(tags,''))+length(COALESCE(grade,''))+length(COALESCE(status,''))+length(COALESCE(stage,''))+length(COALESCE(source_ad,''))+length(COALESCE(country,''))+length(COALESCE(country_code,''))+length(COALESCE(tz,''))+length(COALESCE(phone,''))+length(COALESCE(lang,''))+length(COALESCE(code,''))+length(COALESCE(follow_up_note,''))+length(COALESCE(slots,''))),0) l
-      FROM contacts`).get();
-    const alerts=db.prepare('SELECT COUNT(*) n, SUM(task_id*3+clicks) v FROM reception_alerts').get();
-    return `${alerts.n}:${alerts.v}:${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}:${r.q}`;
-  } catch { return String(Date.now()); }
+// Include same-length edits, external commits and the next reminder becoming due.
+const bootId=crypto.randomUUID();
+db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_reminder ON contacts(follow_up_at)');
+const changes=db.prepare('SELECT total_changes() AS local, (SELECT data_version FROM pragma_data_version) AS external');
+const nextDue=db.prepare('SELECT min(follow_up_at) due FROM contacts WHERE follow_up_at>?');
+let contactClock={};
+export function contactsVersion(){
+  const {local,external}=changes.get(),now=Date.now();
+  if(local!==contactClock.local||external!==contactClock.external||now<contactClock.at||now>=contactClock.due){
+    contactClock={local,external,at:now,due:nextDue.get(now).due??Infinity};
+  }
+  return [bootId,local,external,contactClock.at].join(':');
+}
+
+// A newer inbound invalidates the quote snapshot even if the next message is outgoing.
+// At millisecond ties use the original customer message to separate it from a correction.
+const changedSinceQuote=`EXISTS(
+ SELECT 1 FROM messages later WHERE later.jid=c.jid AND later.dir='in'
+ AND later.ts>=t.created_ts AND (later.ts>t.created_ts OR later.rowid>coalesce((
+   SELECT original.rowid FROM reception_task_sources source JOIN messages original
+     ON original.id=json_extract(source.source_key,'$[1]') AND original.jid=c.jid
+   WHERE source.task_id=t.id LIMIT 1
+ ),0)))`;
+export function canDraftQuote(jid){
+  if(typeof jid!=='string'||!jid||jid.length>160)return false;
+  return !!db.prepare(`SELECT 1 FROM contacts c
+    JOIN reception_alerts a ON a.task_id=(SELECT task_id FROM reception_alerts
+      WHERE customer_jid=c.jid AND kind='quote' ORDER BY task_id DESC LIMIT 1)
+    JOIN trade_tasks t ON t.id=a.task_id AND t.customer_jid=c.jid AND t.status='open'
+    WHERE c.jid=? AND c.status='human' AND coalesce(c.ai_followup_hold_reason,'')<>'customer_stop'
+      AND NOT ${changedSinceQuote}`).get(jid);
+}
+export function salesBoard({filter='all',page=1,q=''}={}){
+  const now=Date.now(),like='%'+String(q).trim().slice(0,100).replace(/[!%_]/g,'!$&')+'%';
+  const base=`WITH queue AS (
+    SELECT c.jid,c.name,c.code,c.country,c.stage,c.status,c.follow_up_at,c.follow_up_note,
+     c.slots,c.summary,a.kind,t.created_ts,t.title,m.dir,m.ts,substr(m.text,1,120) AS latest,
+     CASE WHEN a.kind='quote' THEN ${changedSinceQuote} ELSE 0 END AS changed,
+     CASE WHEN a.kind='quote' THEN 'quote'
+          WHEN a.kind IS NOT NULL THEN 'review'
+          WHEN m.dir='in' AND c.status='human' THEN 'reply'
+          WHEN c.needs_human=1 THEN 'review'
+          WHEN c.follow_up_at>0 AND c.follow_up_at<=@now THEN 'due'
+          WHEN c.status='ai' AND CASE WHEN json_valid(c.slots) THEN json_extract(c.slots,'$.sales.price')=1 END THEN 'collect'
+          END AS bucket
+     FROM contacts c
+     LEFT JOIN reception_alerts a ON a.task_id=(SELECT task_id FROM reception_alerts WHERE customer_jid=c.jid
+       ORDER BY (kind='quote') DESC,(kind<>'verification') DESC,task_id DESC LIMIT 1)
+     LEFT JOIN trade_tasks t ON t.id=a.task_id AND t.customer_jid=c.jid AND t.status='open'
+     LEFT JOIN messages m ON m.rowid=(SELECT rowid FROM messages WHERE jid=c.jid AND deleted=0 ORDER BY ts DESC,rowid DESC LIMIT 1)
+     WHERE c.status<>'closed' AND coalesce(c.ai_followup_hold_reason,'')<>'customer_stop'
+       AND (a.task_id IS NULL OR t.id IS NOT NULL)
+       AND (@like='%%' OR c.name LIKE @like ESCAPE '!' OR c.first_name LIKE @like ESCAPE '!'
+         OR c.last_name LIKE @like ESCAPE '!' OR c.code LIKE @like ESCAPE '!' OR c.country LIKE @like ESCAPE '!'
+         OR c.phone LIKE @like ESCAPE '!' OR c.slots LIKE @like ESCAPE '!' OR t.title LIKE @like ESCAPE '!')
+   ) `;
+  const counts={all:0,quote:0,review:0,reply:0,due:0,collect:0};
+  for(const row of db.prepare(base+'SELECT bucket,count(*) n FROM queue WHERE bucket IS NOT NULL GROUP BY bucket').all({now,like})){
+    counts[row.bucket]=row.n;counts.all+=row.n;
+  }
+  if(!Object.hasOwn(counts,filter))filter='all';
+  const pages=Math.max(1,Math.ceil(counts[filter]/25));
+  page=Math.max(1,Math.min(pages,Math.floor(Number(page)||1)));
+  const rows=db.prepare(base+`SELECT * FROM queue WHERE bucket IS NOT NULL AND (@filter='all' OR bucket=@filter)
+    ORDER BY CASE bucket WHEN 'quote' THEN 1 WHEN 'reply' THEN 2 WHEN 'review' THEN 3 WHEN 'due' THEN 4 ELSE 5 END,
+    CASE WHEN bucket='due' THEN follow_up_at WHEN bucket='collect' THEN -ts ELSE coalesce(created_ts,ts) END,jid LIMIT 25 OFFSET @offset`).all({now,like,filter,offset:(page-1)*25});
+  return {counts,page,pages,now,rows:rows.map(({slots,changed,...row})=>{
+    const s=safeParse(slots,{})||{};
+    return {...row,sku:s.sku,qty:s.qty_num,step:s.sales?.step,updated:!!changed};
+  })};
 }
 
 /** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
@@ -691,13 +753,13 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   let where = [];
   const args = [];
   const now = Date.now();
-  if (filter === 'quote') where.push("a.kind='quote' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
+  if (filter === 'quote') where.push("a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
   else if (filter === 'todo') where.push('(needs_human = 1 OR a.task_id IS NOT NULL)');
   else if (filter === 'A' || filter === 'B' || filter === 'C') { where.push('grade = ?'); args.push(filter); }
   else if (filter === 'human') where.push("status = 'human'");
   else if (filter === 'ai') where.push("status = 'ai'");
   else if (filter === 'closed') where.push("status = 'closed'");
-  else if (filter === 'followup') { where.push('follow_up_at > 0 AND follow_up_at <= ?'); args.push(now); } // 到期/逾期待跟进
+  else if (filter === 'followup') { where.push("follow_up_at > 0 AND follow_up_at <= ? AND c.status<>'closed' AND coalesce(c.ai_followup_hold_reason,'')<>'customer_stop'"); args.push(now); }
   else if (filter === 'saved') where.push('wa_confirmed = 1');
   else if (filter.startsWith('stage:')) { where.push('stage = ?'); args.push(filter.slice(6)); }
   if (q) {
@@ -721,8 +783,8 @@ export function contactStats() {
     const st = r.stage || 'new';
     if (st in out) out[st] += r.n;
   }
-  out.pendingQuotes=db.prepare("SELECT COUNT(DISTINCT a.customer_jid) n FROM reception_alerts a JOIN contacts c ON c.jid=a.customer_jid WHERE a.kind='quote' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'").get().n;
-  try { out.followup = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ?').get(Date.now()).n || 0; } catch {}
+  out.pendingQuotes=db.prepare("SELECT COUNT(DISTINCT a.customer_jid) n FROM reception_alerts a JOIN contacts c ON c.jid=a.customer_jid WHERE a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'").get().n;
+  try { out.followup = db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ? AND status<>'closed' AND coalesce(ai_followup_hold_reason,'')<>'customer_stop'").get(Date.now()).n || 0; } catch {}
   try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE wa_confirmed = 1').get().n || 0; } catch {}
   return out;
 }
@@ -769,7 +831,8 @@ export function listEvents(jid, limit = 100) {
 /** 桌面提醒：取 (since, now] 之间到点的跟进提醒 */
 const stmtDueFollowups = db.prepare(
   `SELECT jid, name, phone, country, follow_up_at, follow_up_note, grade FROM contacts
-   WHERE follow_up_at > ? AND follow_up_at <= ? ORDER BY follow_up_at ASC LIMIT ?`
+   WHERE follow_up_at > ? AND follow_up_at <= ? AND status<>'closed'
+     AND coalesce(ai_followup_hold_reason,'')<>'customer_stop' ORDER BY follow_up_at ASC LIMIT ?`
 );
 export function getDueFollowups(sinceTs, nowTs, limit = 10) {
   try { return stmtDueFollowups.all(sinceTs, nowTs, limit); } catch { return []; }
