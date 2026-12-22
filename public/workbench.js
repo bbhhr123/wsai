@@ -18,14 +18,18 @@
   }
 
   function highlightByView() {
-    const activeTab = ['tabChats', 'tabCustomers', 'tabDocs', 'tabKb'].find((id) => {
-      const el = $('#' + id);
-      return el && el.classList.contains('active');
-    });
-    $$('.w-nav-item').forEach((b) => {
-      if (!['btnTeam', 'btnSettings'].includes(b.id)) b.classList.remove('active');
-    });
-    if (activeTab) $('#' + activeTab)?.classList.add('active');
+    // 以当前视图（body class）为准重新高亮；团队/设置弹窗打开时高亮对应菜单，关闭后恢复视图菜单
+    const viewTab = document.body.classList.contains('view-customers') ? 'tabCustomers'
+      : document.body.classList.contains('view-docs') ? 'tabDocs'
+      : document.body.classList.contains('view-kb') ? 'tabKb' : 'tabChats';
+    $$('.w-nav-item').forEach((b) => b.classList.remove('active'));
+    const teamModal = $('#teamModal');
+    const setModal = $('#settingsModal');
+    const teamOpen = teamModal && !teamModal.classList.contains('hidden');
+    const setOpen = setModal && !setModal.classList.contains('hidden');
+    if (teamOpen) $('#btnTeam')?.classList.add('active');
+    else if (setOpen) $('#btnSettings')?.classList.add('active');
+    else $('#' + viewTab)?.classList.add('active');
   }
 
   function syncRole(detail) {

@@ -89,7 +89,13 @@ function applyRoleUi() {
   const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !can('funnel.view'));
   const expBtn = $('#btnExportCust'); if (expBtn) expBtn.classList.toggle('hidden', !can('data.export'));
   const badge = $('#userBadge');
-  if (badge && state.user) badge.textContent = `${state.user.display_name || state.user.username} · ${ROLE_BADGE[state.user.role] || state.user.role}`;
+  if (badge && state.user) {
+    const uname = state.user.display_name || state.user.username || '';
+    const roleLabel = ROLE_BADGE[state.user.role] || state.user.role || '';
+    const full = uname + (roleLabel && !String(uname).includes(roleLabel) ? ` · ${roleLabel}` : '');
+    badge.innerHTML = `<span class="ub-name">${esc(uname || roleLabel)}</span>${roleLabel && !String(uname).includes(roleLabel) ? `<span class="ub-role"> · ${esc(roleLabel)}</span>` : ''}`;
+    if (badge.parentElement) badge.parentElement.setAttribute('title', `${full} · 点击退出登录`);
+  }
   const sideCtx = $('#sideCtx'); if (sideCtx) sideCtx.classList.remove('hidden');
   if (!can('chat')) {
     const input = $('#msgInput'); if (input) { input.disabled = true; input.placeholder = '只读账号：不能发送消息'; }
@@ -488,7 +494,11 @@ function setView(v, fromPop = false) {
   document.body.classList.toggle('view-docs', v === 'docs');
   document.body.classList.toggle('view-kb', v === 'kb');
   if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
-  if (v === 'customers') loadCustomers();
+  if (v === 'customers') {
+    // 先用本地缓存秒开表格，再后台校验最新数据，切换视图不再白屏等待网络
+    if (state.customers && state.customers.length) renderCustomers();
+    loadCustomers();
+  }
   if (v === 'docs') {
     renderDocs();
     if(['trade','board','funnel'].includes(state.docsTab))return;
@@ -1011,81 +1021,136 @@ function renderStats() {
 function syncActiveContact() {
   const list = $('#contactList');
   if (!list) return;
-  list.querySelectorAll('.contact-item').forEach((el) => el.classList.toggle('active', el.dataset.jid === state.currentJid));
+  const cur = state.currentJid || '';
+  if (state.activeCardJid && state.activeCardJid !== cur) {
+    const p = contactCardNodes.get(state.activeCardJid);
+    if (p) p.el.classList.remove('active');
+  }
+  if (cur) {
+    const c = contactCardNodes.get(cur);
+    if (c) c.el.classList.add('active');
+  }
+  state.activeCardJid = cur;
 }
 
-const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没变的卡片直接复用 HTML，减少列表重绘开销
-function contactCardSig(c, active, due) {
-  return [active ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没变的卡片直接复用 HTML
+const contactCardNodes = new Map(); // jid -> { sig, el }，按 jid 增量更新 DOM：只替换真正变化的卡片
+let contactCardOrder = [];
+function contactCardSig(c, due) {
+  return [due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+}
+function contactCardHtml(c, due) {
+  const sig = contactCardSig(c, due);
+  const hit = contactCardCache.get(c.jid);
+  if (hit && hit.sig === sig) return { sig, html: hit.html };
+  const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
+  const tags = [];
+  if (due) tags.push('<span class="tag due">⏰待跟进</span>');
+  const alertKind = c.ai_followup_hold_reason === 'customer_stop' ? 'stop' : c.alert_kind;
+  const quoteAlert = alertKind === 'quote' && Number(c.alert_clicks) < 2;
+  const alertText = ({ stop: '已停联', quote: '待报价', human: '请接手', payment: '核对付款', manager: '找负责人', callback: '请回电', aftercare: '售后', email: '邮件报价', verification: '待核实', release: '待回复' })[alertKind];
+  if (alertText) tags.push('<span class="tag reception-tag ' + (alertKind === 'quote' ? 'price-task' : '') + '" title="' + (quoteAlert ? '再点击客户卡片 ' + (2 - Number(c.alert_clicks)) + ' 次停止高亮，待办仍保留' : '请在外贸业务中处理待办') + '">' + alertText + '</span>');
+  else if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
+  if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
+  if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
+  if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
+  else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
+  else tags.push('<span class="tag closed">结束</span>');
+  const unread = c.unread ? `<span class="unread">${c.unread}</span>` : '';
+  const lt = localTimeStr(c.tz);
+  const countryHtml = countryChip(c);
+  const phone = c.phone ? fmtPhone(c.phone) : '';
+  const subParts = [];
+  if (countryHtml) subParts.push(`<span class="ci-country">${countryHtml}</span>`);
+  if (c.code) subParts.push(codeChip(c));
+  if (lt) subParts.push(`<span>当地 ${lt}</span>`);
+  if (c.lang) subParts.push(`<span>${esc(String(c.lang).toUpperCase())}</span>`);
+  if (!subParts.length && phone) subParts.push(`<span>${esc(phone)}</span>`);
+  const aliasId = (!c.phone && !hasRealName(c)) ? `ID ${String(c.jid || '').split('@')[0].slice(-8)}` : '';
+  let snippetHtml = '';
+  if (c.note) snippetHtml = `<span class="ci-note-inline">备注：${esc(c.note)}</span>`;
+  else if (c.summary) snippetHtml = `<span class="ci-ai-inline">✦ ${esc(c.summary)}</span>`;
+  else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
+  else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
+  const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
+  const snippetTitle = c.note ? `备注：${c.note}` : (c.summary ? `✦ ${c.summary}` : (c.follow_up_at ? `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}` : aliasId));
+  const subTitle = subParts.map((x) => x.replace(/<[^>]+>/g, '')).join(' · ');
+  // 姓名独占整行，国家/编号/当地时间/语言放到副信息行；标签独立一行小号展示，避免挤压姓名与备注
+  const html = `<div class="contact-item${quoteAlert ? ' quote-waiting' : ''}" data-seen="${Number(c.alert_clicks || 0)}" data-jid="${esc(c.jid)}">
+    ${avatarHtml(c, 'clickable')}
+    <div class="ci-main">
+      <div class="ci-top">
+        <span class="ci-name" title="${esc(displayName(c))}">${esc(displayName(c))}</span>
+        <span class="ci-time">${fmtTime(c.last_ts)}</span>
+      </div>
+      ${subParts.length ? `<div class="ci-sub" title="${esc(subTitle)}">${subParts.join('<span class="ci-dot">·</span>')}</div>` : ''}
+      ${snippetHtml ? `<div class="ci-snippet" title="${esc(snippetTitle || '')}">${snippetHtml}</div>` : ''}
+      <div class="ci-tags-row">${unread}${badge}${stage}${tags.join('')}</div>
+    </div>
+  </div>`;
+  contactCardCache.set(c.jid, { sig, html });
+  return { sig, html };
 }
 function renderContacts() {
   renderStats();
   const list = $('#contactList');
+  if (!list) return;
   if (!state.contacts.length) {
     const empty = '<div class="muted" style="padding:24px 14px;text-align:center">暂无客户。客户从 FB 广告点进 WhatsApp 发来消息后会自动出现在这里。</div>';
-    if (state.contactsSig !== 'EMPTY') { state.contactsSig = 'EMPTY'; list.innerHTML = empty; }
+    if (state.contactsSig !== 'EMPTY') {
+      state.contactsSig = 'EMPTY';
+      list.innerHTML = empty;
+      contactCardNodes.clear();
+      contactCardOrder = [];
+    }
     return;
   }
-  // 列表签名：数据没变化绝不重建 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
-  const csig = state.contacts.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~')).join('|');
+  // 列表签名：数据没变化不碰 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
+  const sigs = [];
+  for (const c of state.contacts) sigs.push(contactCardSig(c, !!followDue(c)));
+  const csig = sigs.join('|');
   if (csig === state.contactsSig) { syncActiveContact(); return; }
   state.contactsSig = csig;
-  list.innerHTML = state.contacts.map((c) => {
-    const active = c.jid === state.currentJid ? ' active' : '';
+  const alive = new Set();
+  const nodes = [];
+  for (let i = 0; i < state.contacts.length; i += 1) {
+    const c = state.contacts[i];
     const due = !!followDue(c);
-    const sig = contactCardSig(c, active, due);
-    const hit = contactCardCache.get(c.jid);
-    if (hit && hit.sig === sig) return hit.html;
-    const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
-    const tags = [];
-    if (due) tags.push('<span class="tag due">⏰待跟进</span>');
-    const alertKind=c.ai_followup_hold_reason==='customer_stop'?'stop':c.alert_kind;
-    const quoteAlert=alertKind==='quote'&&Number(c.alert_clicks)<2;
-    const alertText=({stop:'已停联',quote:'待报价',human:'请接手',payment:'核对付款',manager:'找负责人',callback:'请回电',aftercare:'售后',email:'邮件报价',verification:'待核实',release:'待回复'})[alertKind];
-    if(alertText)tags.push('<span class="tag reception-tag '+(alertKind==='quote'?'price-task':'')+'" title="'+(quoteAlert?'再点击客户卡片 '+(2-Number(c.alert_clicks))+' 次停止闪烁，待办仍保留':'请在外贸业务中处理待办')+'">'+alertText+'</span>');
-    else if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
-    if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
-    if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
-    if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
-    else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
-    else tags.push('<span class="tag closed">结束</span>');
-    const unread = c.unread ? `<span class="unread">${c.unread}</span>` : '';
-    const lt = localTimeStr(c.tz);
-    const countryHtml = countryChip(c);
-    const phone = c.phone ? fmtPhone(c.phone) : '';
-    const metaParts = [];
-    if (c.code) metaParts.push(codeChip(c));
-    if (lt) metaParts.push(`<span>当地 ${lt}</span>`);
-    if (phone) metaParts.push(`<span>${esc(phone)}</span>`);
-    if (c.lang) metaParts.push(`<span>${esc(String(c.lang).toUpperCase())}</span>`);
-    const aliasId = (!c.phone && !hasRealName(c)) ? `ID ${String(c.jid || '').split('@')[0].slice(-8)}` : '';
-    let snippetHtml = '';
-    if (c.note) snippetHtml = `<span class="ci-note-inline">备注：${esc(c.note)}</span>`;
-    else if (c.summary) snippetHtml = `<span class="ci-ai-inline">✦ ${esc(c.summary)}</span>`;
-    else if (c.follow_up_at) snippetHtml = `<span>跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + esc(c.follow_up_note) : ''}</span>`;
-    else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
-    const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
-    const snippetTitle = c.note ? `备注：${c.note}` : (c.summary ? `✦ ${c.summary}` : (c.follow_up_at ? `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}` : aliasId));
-    const html = `<div class="contact-item${active}${quoteAlert?' quote-waiting':''}" data-seen="${Number(c.alert_clicks||0)}" data-jid="${esc(c.jid)}">
-      ${avatarHtml(c, 'clickable')}
-      <div class="ci-main">
-        <div class="ci-top">
-          <span class="ci-name">${countryHtml ? `<span class="ci-country">${countryHtml}</span><span class="ci-dot">·</span>` : ''}${esc(displayName(c))}</span>
-          <span class="ci-time">${fmtTime(c.last_ts)}</span>
-        </div>
-        <div class="ci-sub">${metaParts.join('<span class="ci-dot">·</span>') || (c.phone ? '' : '号码待同步')}</div>
-        <div class="ci-bottom">
-          <span class="ci-snippet" title="${esc(snippetTitle || '')}">${snippetHtml}</span>
-          <span class="ci-tags">${unread}${badge}${stage}${tags.join('')}</span>
-        </div>
-      </div>
-    </div>`;
-    contactCardCache.set(c.jid, { sig, html });
-    return html;
-  }).join('');
+    alive.add(c.jid);
+    let rec = contactCardNodes.get(c.jid);
+    if (!rec) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = contactCardHtml(c, due).html;
+      rec = { sig: sigs[i], el: tmp.firstElementChild };
+      contactCardNodes.set(c.jid, rec);
+    } else if (rec.sig !== sigs[i]) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = contactCardHtml(c, due).html;
+      const el = tmp.firstElementChild;
+      rec.el.replaceWith(el);
+      rec.el = el;
+      rec.sig = sigs[i];
+    }
+    nodes.push(rec.el);
+  }
+  for (const [jid, rec] of contactCardNodes) {
+    if (!alive.has(jid)) { rec.el.remove(); contactCardNodes.delete(jid); }
+  }
+  let sameOrder = contactCardOrder.length === nodes.length;
+  if (sameOrder) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (contactCardOrder[i] !== nodes[i]) { sameOrder = false; break; }
+    }
+  }
+  if (!sameOrder) {
+    const frag = document.createDocumentFragment();
+    for (const el of nodes) frag.appendChild(el);
+    list.replaceChildren(frag);
+    contactCardOrder = nodes;
+  }
   if (contactCardCache.size > 2500) {
-    const alive = new Set(state.contacts.map((c) => c.jid));
-    for (const k of contactCardCache.keys()) if (!alive.has(k)) contactCardCache.delete(k);
+    const aliveSet = new Set(state.contacts.map((c) => c.jid));
+    for (const k of contactCardCache.keys()) if (!aliveSet.has(k)) contactCardCache.delete(k);
   }
   syncActiveContact();
 }
@@ -1152,7 +1217,7 @@ async function openChat(jid) {
   // 桌面端默认右侧常驻客户资料栏（记住用户的收起/展开选择）；窄屏仍保持抽屉式
   let infoPref = '';
   try { infoPref = localStorage.getItem('wsai_info_open') || ''; } catch {}
-  state.infoOpen = window.innerWidth >= 1280 && infoPref !== '0';
+  state.infoOpen = window.innerWidth >= 1400 && infoPref !== '0';
   if (state.infoOpen && !state.infoTab) state.infoTab = 'info';
   closePops();
   document.body.classList.add('chat-open');
@@ -4588,18 +4653,27 @@ $('#btnLogout')?.addEventListener('click', async () => {
 $('#btnTeam')?.addEventListener('click', () => openTeamModal('wa'));
 
 async function openTeamModal(section = 'wa') {
-  showModal('teamModal');
   state.tmEdit = '';
+  // 已有团队数据时先秒开渲染缓存，再并行拉取最新数据刷新，避免点开弹窗等待两轮网络
+  if (Array.isArray(state.teamUsers) && state.teamUsers.length) {
+    renderTeamBody({ users: state.teamUsers, workspaces: state.workspaces, roles: state.teamRoles, audit: state.teamAudit || [] });
+  }
+  showModal('teamModal');
   await refreshTeamModal();
 }
 async function refreshTeamModal() {
   const body = $('#teamModalBody');
   if (!body) return;
-  let team = {}, waData = {};
-  try { team = await api('/api/team'); } catch (e) { toast(e.message || '读取团队失败'); }
-  try { waData = await api('/api/wa/accounts'); } catch (e) { }
+  let team = {};
+  let waData = {};
+  const [teamRes, waRes] = await Promise.allSettled([api('/api/team'), api('/api/wa/accounts')]);
+  if (teamRes.status === 'fulfilled') team = teamRes.value || {};
+  else toast(teamRes.reason?.message || '读取团队失败');
+  if (waRes.status === 'fulfilled') waData = waRes.value || {};
   if (Array.isArray(team.users)) state.teamUsers = team.users;
   if (Array.isArray(team.workspaces)) state.workspaces = team.workspaces;
+  if (Array.isArray(team.roles)) state.teamRoles = team.roles;
+  if (Array.isArray(team.audit)) state.teamAudit = team.audit;
   if (Array.isArray(waData.accounts)) state.waAccounts = waData.accounts;
   if (Array.isArray(waData.workspaces)) state.workspaces = waData.workspaces;
   setupSideCtx();
@@ -4613,7 +4687,7 @@ function renderTeamBody(team = {}) {
   const accs = state.waAccounts || [];
   const users = team.users || state.teamUsers || [];
   const wss = team.workspaces || state.workspaces || [];
-  const roles = team.roles || [
+  const roles = team.roles || state.teamRoles || [
     { id: 'owner', label: '老板' }, { id: 'admin', label: '主管' }, { id: 'sales', label: '业务员' }, { id: 'support', label: '客服' }, { id: 'viewer', label: '只读' },
   ];
   const roleLabel = (r) => (roles.find((x) => x.id === r)?.label) || ROLE_BADGE[r] || r;
