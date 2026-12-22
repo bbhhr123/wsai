@@ -215,7 +215,7 @@ function reviewQueryTokens(text, stage) {
   if (stage === 'new') for (const w of ['hello', '问候', '首轮', '目录']) tokens.add(w);
   return tokens;
 }
-function selectReviewRules(pb, ind, queryText, stage, budget = REVIEW_CTX_BUDGET) {
+export function selectReviewRules(pb, ind, queryText, stage, budget = REVIEW_CTX_BUDGET) {
   const qTokens = reviewQueryTokens(queryText, stage);
   const labels = [
     [pb.review_rules, '- 复盘硬规则（通用销售/谈判）：', 'general'],

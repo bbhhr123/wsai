@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {ROOT,DATA_DIR} from './config.js';
 import {UNVERIFIED_INSTRUCTION_RE} from './reception-policy.js';
+import {reviewRuleStats} from './reception-review.js';
 export const receptionMethodsFile=()=>process.env.WSAI_METHODS_FILE||path.join(DATA_DIR,'kb/reception-methods.json');
 const digest=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export function readReceptionMethods(){
@@ -16,11 +17,13 @@ export function receptionManage(cards,faq){
  const stored=readReceptionMethods(),file=process.env.WSAI_RECEPTION_FILE||path.join(ROOT,'data/kb/reception.json');
  const specs=JSON.parse(fs.readFileSync(file,'utf8'));
  const list=Object.values(specs.specs||{});
+ const gaps=list.filter(p=>!p.material||!p.size||!p.weight).map(p=>({sku:p.sku,missing:[!p.material&&'材质',!p.size&&'尺寸',!p.weight&&'重量'].filter(Boolean),reason:'官网资料缺项，待供应商或实测核实，不填造数值'})).sort((a,b)=>b.missing.length-a.missing.length||String(a.sku).localeCompare(String(b.sku)));
  return {hash:digest(stored),methods:cards.map(([id,re,text,label,scope,scopeLabel])=>({...stored.items[id],id,route:re.source,base:text,label,scope,scopeLabel})),faq,
   stats:{products:list.length,materials:list.filter(p=>p.material).length,dimensions:list.filter(p=>p.size).length,weights:list.filter(p=>p.weight).length,version:specs.version,sourceHash:specs.sourceHash},
-  pending:['ZYX1979','SS65077','ZYXWYF10','JIUYI8613'].map(sku=>({sku,reason:'尺寸只有单字段资料，未导入接待证据'})),
+  review:reviewRuleStats(),
+  pending:gaps.slice(0,60),pendingTotal:gaps.length,
   history:stored.history.slice(-30).reverse(),
-  policy:'通用方法管理沟通和推进节奏，行业方法负责选款与规格判断。每轮最多选三条相关方法。经营事实以当前设置、核准政策和带来源商品证据为准。旧通用库和行业库保留为历史参考，不再整库注入自动接待。补充资料与提示仍参与接待，不能覆盖事实限制。'};
+  policy:'通用方法管理沟通和推进节奏，行业方法负责选款与规格判断。每轮最多选三条相关方法，另按相关性低优先级接入旧库复盘规则（最多两条）。经营事实以当前设置、核准政策和带来源商品证据为准；复盘规则仅借鉴沟通方法，不能覆盖事实与政策。补充资料与提示仍参与接待，不能覆盖事实限制。'};
 }
 export function updateReceptionMethod(body,cards){
  const old=readReceptionMethods();

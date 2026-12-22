@@ -5,6 +5,7 @@ function schema(store){
  store.exec(`
  CREATE TABLE IF NOT EXISTS trade_tasks(id INTEGER PRIMARY KEY,order_id INTEGER,customer_jid TEXT NOT NULL DEFAULT "",title TEXT NOT NULL,due_date TEXT NOT NULL,owner TEXT NOT NULL DEFAULT "",status TEXT NOT NULL DEFAULT "open",note TEXT NOT NULL DEFAULT "",created_ts INTEGER NOT NULL,updated_ts INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS reception_task_sources(source_key TEXT PRIMARY KEY,task_id INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_trade_tasks_customer_status ON trade_tasks(customer_jid,status);
  `);
  initialized.add(store);
 }

@@ -663,6 +663,7 @@ export function placeholderNameContacts(limit = 40) {
 // Include same-length edits, external commits and the next reminder becoming due.
 const bootId=crypto.randomUUID();
 db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_reminder ON contacts(follow_up_at)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_followup_queue ON contacts(status, ai_followup_done, ai_followup_hold, ai_next_followup_at)');
 const changes=db.prepare('SELECT total_changes() AS local, (SELECT data_version FROM pragma_data_version) AS external');
 const nextDue=db.prepare('SELECT min(follow_up_at) due FROM contacts WHERE follow_up_at>?');
 let contactClock={};
@@ -977,9 +978,12 @@ export function listAiFollowupCandidates(now = Date.now(), limit = 30, maxFollow
          AND COALESCE(ai_followup_on, 1) = 1
          AND COALESCE(ai_followup_done, 0) = 0
          AND COALESCE(ai_followup_hold, 0) = 0
+         AND COALESCE(needs_human, 0) = 0
          AND COALESCE(ai_followups, 0) < ?
          AND COALESCE(last_ts, 0) > 0 AND last_ts <= ?
          AND (COALESCE(ai_next_followup_at, 0) = 0 OR ai_next_followup_at <= ?)
+         AND NOT EXISTS (SELECT 1 FROM trade_tasks t WHERE t.customer_jid = contacts.jid AND t.status = 'open')
+         AND (SELECT m.dir FROM messages m WHERE m.jid = contacts.jid AND COALESCE(m.deleted, 0) = 0 ORDER BY m.ts DESC, m.rowid DESC LIMIT 1) = 'out'
        ORDER BY CASE WHEN COALESCE(ai_next_followup_at, 0) > 0 THEN ai_next_followup_at ELSE last_ts END ASC
        LIMIT ?`
     ).all(maxFollowups, cutoff, now, limit);

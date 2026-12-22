@@ -58,7 +58,8 @@ export function conversational(text,lang){
 }
 
 export function salesAdvice({text,lang,compares,selected,minimum,info,links,preferences}){
- if(activeIndustry!=='bags'||lang!=='en')return;
+ if(activeIndustry!=='bags')return;
+ if(!['en','es','ar','fr','ru'].includes(lang))return;
  const s=text.trim(),reply=(t,zh,verify=false)=>({t,zh,verify});
  if(compares){
   if(/last order|reorder/i.test(s))return reply('I can’t confirm the old price until we compare the new specs. '+(selected?'Is the quantity staying the same?':'Could you share the previous order number?'),'上次价格要按新规格核对。'+(selected?'数量保持不变吗？':'有上次订单号吗？'));
@@ -81,4 +82,22 @@ export function salesAdvice({text,lang,compares,selected,minimum,info,links,pref
    const url=preferences.catalog!==false&&preferences.images!==false?'\n'+links.category('crossbody'):'';
    return reply('I’d start with a compact crossbody. It keeps both hands free and suits a light everyday carry.'+url,'建议先看小斜挎包。能腾出双手，适合日常轻装。'+url);
  }
+ if(lang==='en')return;
+ // 批次2：四个关键销售场景扩展到 es/ar/fr/ru，只借鉴方法、不承诺，核实类转团队。
+ const mComp=compares||/(?:su|vuestra|tu|el) (?:precio|cotización|oferta).{0,24}(?:más (?:alto|caro)|car[oa])|otro proveedor|la competencia|precio de otro|leur (?:prix|offre|devis).{0,24}(?:plus (?:cher|élevé))|concurrent|autre fournisseur|سعرهم|عرضهم|منافس|их цен|предложение конкурента|дороже|ваша цена выше|у конкурент/i.test(s);
+ const mReorder=/pedido anterior|último pedido|commande précédente|dernière commande|طلب سابق|последн|повторн/i.test(s);
+ const mSample=/(?:muestra|échantillon|образц|عين).{0,45}(?:descont|descuent|rembours|dédui|зач|верн|خصم|استرداد)|(?:descont|rembours|dédui|зач|خصم).{0,45}(?:muestra|échantillon|образц|عين)/i.test(s);
+ const mRain=/(?:lluvia (?:intensa|fuerte)|averse|imperméable|pluie (?:forte|battante)|ливень|сильн(?:ый|ого) дожд|водонепроницаем|مطر (?:غزير|شديد)|مقاوم للماء)/i.test(s)&&!/(?:lluvia ligera|salpicad|pluie légère|éclabouss|легк(?:ий|ого) дожд|брызг|رذاذ|مطر خفيف)/i.test(s);
+ const mTrial=/(?:prueba|primer pedido|mezcl|surtid|essai|première commande|mélang|assortiment|пробн|перв заказ|микс|ассорти|تجرب|طلب أول|خلط|تشكيل)/i.test(s);
+ const R={
+  es:{comp:'Entiendo que compares. ¿La otra oferta incluye el envío?',reord:'No puedo confirmar el precio anterior hasta revisar las nuevas especificaciones. ',reordQ:selected?'¿Se mantiene la cantidad?':'¿Me pasas el número del pedido anterior?',samp:'Las muestras se cobran. Consultaré al equipo si la tarifa de muestra puede descontarse del pedido grande.',sampQ:selected?'':' ¿Qué modelo tienes en mente?',rain:'No me fiaría de '+(selected?.sku||'este modelo')+' bajo lluvia intensa sin una prueba. Pediré al equipo que revise el tejido, las costuras y las cremalleras.',mix:'Sí, '+info?.styles+' modelos a '+info?.perStyle+' cada uno suman '+info?.qty+' piezas. Cumples ambos mínimos. ',mixQ:selected?'¿Qué otros modelos tienes en la lista?':'¿Tienes una selección o te ayudo a combinar?'},
+  ar:{comp:'أتفهم المقارنة. هل عرضهم يشمل الشحن؟',reord:'لا أستطيع تأكيد السعر السابق قبل مراجعة المواصفات الجديدة. ',reordQ:selected?'هل الكمية كما هي؟':'هل ترسل رقم الطلب السابق؟',samp:'العينات مدفوعة. سأسأل الفريق إن كان يمكن خصم رسوم العينة من الطلب الكبير.',sampQ:selected?'':' أي موديل تفكر فيه؟',rain:'لا أنصح بالاعتماد على '+(selected?.sku||'هذا الموديل')+' تحت المطر الغزير دون اختبار. سأطلب من الفريق فحص القماش والدرزات والسحابات.',mix:'نعم، '+info?.styles+' موديلات × '+info?.perStyle+' قطعة = '+info?.qty+' قطعة. هذا يحقق الحدين. ',mixQ:selected?'ما الموديلات الأخرى في قائمتك؟':'هل لديك قائمة أم أساعدك في التشكيل؟'},
+  fr:{comp:'Je comprends la comparaison. Leur offre inclut-elle le fret ?',reord:'Je ne peux pas confirmer l’ancien prix avant de vérifier les nouvelles spécifications. ',reordQ:selected?'La quantité reste-t-elle la même ?':'Pouvez-vous m’envoyer le numéro de la commande précédente ?',samp:'Les échantillons sont payants. Je demanderai à l’équipe si les frais d’échantillon peuvent être déduits de la commande en gros.',sampQ:selected?'':' Quel modèle envisagez-vous ?',rain:'Je ne compterais pas sur '+(selected?.sku||'ce modèle')+' sous une pluie forte sans test. Je demanderai à l’équipe de vérifier le tissu, les coutures et les fermetures.',mix:'Oui, '+info?.styles+' modèles à '+info?.perStyle+' pièces chacun font '+info?.qty+' pièces. Les deux minimums sont atteints. ',mixQ:selected?'Quels autres modèles avez-vous en tête ?':'Avez-vous une sélection ou je vous aide à composer ?'},
+  ru:{comp:'Понимаю сравнение. Их предложение включает доставку?',reord:'Не могу подтвердить прежнюю цену, пока не проверю новые спецификации. ',reordQ:selected?'Количество остаётся прежним?':'Пришлите номер предыдущего заказа?',samp:'Образцы платные. Уточню у команды, можно ли зачесть стоимость образца в оптовый заказ.',sampQ:selected?'':' Какую модель рассматриваете?',rain:'Я бы не полагался на '+(selected?.sku||'эту модель')+' при сильном дожде без теста. Попрошу команду проверить ткань, швы и молнии.',mix:'Да, '+info?.styles+' моделей по '+info?.perStyle+' штук — это '+info?.qty+' штук. Оба минимума выполнены. ',mixQ:selected?'Какие ещё модели в вашем списке?':'Есть подборка или помочь составить микс?'},
+ }[lang];
+ if(mComp&&mReorder)return reply(R.reord+R.reordQ,'新规格核对前不能直接确认旧价格。'+(selected?'数量还一样吗？':'可以发一下之前的订单号吗？'));
+ if(mComp)return reply(R.comp,'我理解你在比价，对方报价含运费吗？');
+ if(mSample)return reply(R.samp+R.sampQ,'样品需要收费，我会请团队核实样品费能否抵扣后续大货。'+(selected?'':'你在考虑哪一款？'),true);
+ if(selected&&mRain)return reply(R.rain,'未经测试不建议当作可承受大雨，我会请团队核对面料、接缝和拉链。',true);
+ if(info?.styles>=2&&info.perStyle>0&&info.qty>=minimum.order&&info.perStyle>=minimum.style&&mTrial)return reply(R.mix+R.mixQ,'符合每款与整单两项起订门槛。'+(selected?'另外几款选好了吗？':'已有候选款还是需要我帮你搭配？'));
 }
