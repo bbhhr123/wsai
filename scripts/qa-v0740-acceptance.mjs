@@ -546,6 +546,12 @@ await check('W35', '明确品类目录', async () => {
   const _bpImgs = new Set((_bp?.samples || []).map((s) => s.img).filter(Boolean));
   assert(r.mediaCalls.length <= 2, 'too many illustration images: ' + r.mediaCalls.length);
   assert(r.mediaCalls.every((m) => _bpImgs.has(m.url)), 'sent cross-category images: ' + JSON.stringify(r.mediaCalls.map((m) => m.url)));
+  const jid2 = J(350); seed(jid2);
+  inbox(jid2, 'Send your backpack catalog.', Date.now());
+  const r2 = await runAi(jid2, { reply: { replies: ['https://orientcarry.com/en/c/backpacks\nHow many pieces do you need?'] } });
+  const txt2 = anyText(r2.sent);
+  const _linkIdx = txt2.indexOf('https://orientcarry.com/en/c/backpacks');
+  assert(_linkIdx >= 10 && /best-selling|collection|real photos/i.test(txt2.slice(0, _linkIdx)), 'link lacks spoken context before URL: ' + txt2);
 });
 
 await check('W36', '尺寸与电脑适配', async () => {

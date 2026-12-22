@@ -163,7 +163,8 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
  }
  if(preferences.catalog!==false&&!quote.asked&&!selected&&category&&/(?:show me|collection|catalog|mochilas|backpacks|travel bags|给我看|目录)/i.test(s)&&!/(?:waterproof|recommend|suggest|students|for |with |price|how much|logo|only need|no more|not interested|stop|don.t)/i.test(s)&&!hasCards){
   const url=links.category(category);
-  return t(reply('Here’s the collection: '+url,'这是对应分类 '+url,'Aquí tienes la colección: '+url,'تفضل رابط المجموعة: '+url));
+  const catName=String(category||'bags').replace(/-/g,' ');
+  return t(reply('Here are some of our best-selling '+catName+' — real photos below for a quick look. See the full '+catName+' collection here: '+url,'这是我们热销的'+catName+'实拍，下面有图可以先看，完整系列在这里：'+url,'Estos son algunos de nuestros '+catName+' más vendidos — abajo tienes fotos reales. Mira la colección completa aquí: '+url,'هذه بعض موديلات '+catName+' الأكثر مبيعاً — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: '+url));
  }
  if(/(?:precio.{0,15}(?:alto|caro)|السعر.{0,12}مرتفع)/i.test(s))return t(reply('I hear you. Are you comparing the same material and quantity?','我理解，比较的是相同材质和数量吗？','Entiendo. ¿Estás comparando el mismo material y la misma cantidad?','أتفهم ذلك. هل المقارنة لنفس الخامة والكمية؟'));
  return null;

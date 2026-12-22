@@ -1,3 +1,9 @@
+# v0.8.4 · 2026-12-22
+
+- 【纯链接拦截补漏】生产 16 题盲测 R3-13/14 暴露：模型把官网分类链接放在气泡最开头、后面才跟一句追问（`https://.../c/backpacks\n¿Cuántas unidades buscas?...`），绕过了只识别“整条只有链接”的兜底。`ensureLinkHasContext()` 升级：只要 URL 出现在气泡开头（链接前几乎没文字），自动把“这是什么+有实拍图”的口语说明补到链接前面，并保留后面的追问。
+- 【直达目录话术不再裸发链接】`reception-policy.js` 分类目录直达回复从 `Here’s the collection: <url>` 改为“这是我们热销的 xx 实拍，下面有图可以先看，完整系列在这里：<url>”（英/中/西/阿四语同步），避免只丢一个链接。
+- 验证：`npm run test:offline` 20 套件全部通过，业务验收 W01–W48 全 PASS（W35 新增“URL 开头必须补说明”断言），qa-races / qa-v0744 / qa-v0745 / qa-v080 / 静态体检全部通过。
+
 # v0.8.3 · 2026-12-22
 
 - 【链接必须先说清是什么】AI 回复里带官网链接时，必须先有一句口语说明“这是什么”（例如“Here are some of our best-selling backpacks — real photos below for a quick look”），链接放在说明后面，不再只丢一个光秃秃的网址；新增 `ensureLinkHasContext()` 保底：模型或模板只回了裸链接时，自动补上对应品类/产品说明后再发；系统提示词新增链接纪律：不得说“图片都在链接里”，系统会附实拍图。

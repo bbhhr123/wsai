@@ -1359,10 +1359,8 @@ const PRODUCT_SEE_T = {
 export function ensureLinkHasContext(replies, { lang = 'en', links, categorySlug = '', matched = [] } = {}) {
   const base = links && links.base;
   if (!base || !Array.isArray(replies)) return replies;
-  const bare = (t) => {
-    const without = String(t || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[\s:：\-–—,.!?，。！？•·()（）[\]【】"'“”‘’]+/g, '');
-    return without.length < 10;
-  };
+  const lettersOf = (s) => String(s || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[^A-Za-zÀ-ÿ\u0400-\u04FF\u0600-\u06FF\u4e00-\u9fff]+/g, '');
+  const bare = (t) => lettersOf(t).length < 10;
   const l = String(lang || 'en').toLowerCase().slice(0, 2);
   const catT = (lg, slug) => {
     const s = slug || categorySlug;
@@ -1371,15 +1369,29 @@ export function ensureLinkHasContext(replies, { lang = 'en', links, categorySlug
   };
   return replies.map((r) => {
     const t = String(r.t || '');
-    if (!hasOfficialLink(t, base, links) || !bare(t)) return r;
+    if (!hasOfficialLink(t, base, links)) return r;
+    const firstIdx = t.search(/https?:\/\//i);
+    const before = firstIdx > 0 ? t.slice(0, firstIdx) : '';
+    const urlLeads = firstIdx >= 0 && lettersOf(before).length < 10;
+    if (!bare(t) && !urlLeads) return r;
     let nt = '';
     const p0 = matched && matched[0];
-    if (links.category && categorySlug && t.includes(links.category(categorySlug))) nt = catT(lang, categorySlug);
+    const urlSlugMatch = t.match(/\/[a-z]{2,5}\/c\/([a-z0-9][a-z0-9-]*)/i);
+    const slugForLink = (urlSlugMatch && urlSlugMatch[1]) || categorySlug;
+    if (links.category && slugForLink && t.includes(links.category(slugForLink))) nt = catT(lang, slugForLink);
     else if (p0 && p0.url && t.includes(p0.url)) nt = (PRODUCT_SEE_T[l] || PRODUCT_SEE_T.en)(p0.title || 'this style', p0.url);
-    else if (links.catalog && t.includes(links.catalog) && !t.includes('/c/')) nt = catalogLinkText(lang, links, matched, categorySlug);
+    else if (links.catalog && t.includes(links.catalog) && !/\/c\/[a-z0-9-]+/i.test(t)) nt = catalogLinkText(lang, links, matched, categorySlug);
     else nt = catT(lang, categorySlug);
     if (!nt) return r;
-    return { ...r, t: nt, zh: bare(r.zh) ? (categorySlug ? categoryLinkText('zh', links, categorySlug) : catalogLinkText('zh', links, matched, categorySlug)) : (r.zh || '') };
+    // 只有 URL 在最前面（后面跟着追问）的情况：保留追问，把“这是什么”的口语说明补在链接前
+    let rest = '';
+    if (urlLeads && !bare(t)) {
+      const firstUrl = (t.match(/https?:\/\/\S+/i) || [''])[0];
+      rest = t.replace(firstUrl, '').replace(/^[\s\n]+/, '').trim();
+      if (rest) nt = `${nt}\n${rest}`;
+    }
+    const zhBase = slugForLink ? catT('zh', slugForLink) : catalogLinkText('zh', links, matched, categorySlug);
+    return { ...r, t: nt, zh: zhBase ? (urlLeads && rest ? `${zhBase}\n${rest}` : zhBase) : (r.zh || '') };
   });
 }
 function hasOfficialLink(text, base = 'orientcarry.com', links = null) {
