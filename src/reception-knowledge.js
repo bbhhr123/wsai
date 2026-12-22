@@ -98,9 +98,9 @@ export function curatedSalesContext(text='',slots={},stage=''){
  if(!methods&&!review)return '';
  const base=[methods,review?'复盘补充规则（优先级低于核准事实与政策，仅借鉴沟通方法，样例数字不能当政策）：\n'+review:''].filter(Boolean).join('\n');
  // v0.7.45：技能方法论 56 条（规则卡评分）+ 行业库术语/对话技巧/产品卡片纪律 低优先级补充。
- // 严格沿用原有 3 行预算：只有基础方法/复盘未占满 3 行时，才用剩余 1 行补充，绝不挤占方法卡与复盘规则。
- const baseLines=base.split('\n').filter(Boolean).length;
- if(baseLines>=3)return base;
+ // 严格沿用原有 3 行方法预算：3 张方法卡已占满时不再注入；未占满时用剩余空间补 1 行补充参考，绝不挤占方法卡与复盘规则（复盘规则按原逻辑独立追加）。
+ const methodLines=methods?methods.split('\n').filter(Boolean).length:0;
+ if(methodLines>=3)return base;
  const extra=[];
  const skill=extraMethodologyContext(t,slots,stage,1); if(skill)extra.push(skill);
  const notes=industryNotesContext(t,1); if(notes)extra.push(notes);
