@@ -535,12 +535,17 @@ await check('W34', '二次索要目录', async () => {
 
 await check('W35', '明确品类目录', async () => {
   const jid = J(35); seed(jid);
+  curMedia = async (j, url, caption, meta) => { mediaCalls.push({ j, url, caption, meta }); return { ok: true }; };
   inbox(jid, 'Send your backpack catalog.', Date.now());
   const r = await runAi(jid, { reply: { replies: ['I will send it later.'] } });
   const txt = anyText(r.sent);
   assert(/https:\/\/orientcarry\.com\/en\/c\/backpacks/.test(txt), 'backpacks category link missing: ' + txt);
   assert(!/\/c\/all/.test(txt), 'used generic catalog: ' + txt);
-  assert(r.mediaCalls.length === 0, 'sent cross-category images');
+  // v0.8.3 起：明确品类链接会附 1-2 张同品类实拍图做示意（客户不会点光秃秃的网址），要求只能配该品类图片，绝不能跨品类
+  const _bp = (kb.loadKb().categories || []).find((c) => c.slug === 'backpacks');
+  const _bpImgs = new Set((_bp?.samples || []).map((s) => s.img).filter(Boolean));
+  assert(r.mediaCalls.length <= 2, 'too many illustration images: ' + r.mediaCalls.length);
+  assert(r.mediaCalls.every((m) => _bpImgs.has(m.url)), 'sent cross-category images: ' + JSON.stringify(r.mediaCalls.map((m) => m.url)));
 });
 
 await check('W36', '尺寸与电脑适配', async () => {

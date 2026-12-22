@@ -1273,18 +1273,18 @@ export function ensureProductModelHasLink(replies, { matched = [], links, cardsT
 
 // —— 目录/设计/产品链接：客户索要时保证发真实官网链接（不依赖模型是否记得） ——
 const LINK_T = {
-  en: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Our ${catName}: ${catUrl}\n` : ''}Full catalog: ${catalog}\nCustom design / OEM-ODM: ${custom}`,
-  es: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Nuestros ${catName}: ${catUrl}\n` : ''}Catálogo completo: ${catalog}\nDiseño personalizado / OEM-ODM: ${custom}`,
-  fr: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Nos ${catName} : ${catUrl}\n` : ''}Catalogue complet : ${catalog}\nDesign personnalisé / OEM-ODM : ${custom}`,
-  ar: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `تصنيف ${catName}: ${catUrl}\n` : ''}الكتالوج الكامل: ${catalog}\nتصميم مخصص / OEM-ODM: ${custom}`,
-  ru: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Наши ${catName}: ${catUrl}\n` : ''}Полный каталог: ${catalog}\nИндивидуальный дизайн / OEM-ODM: ${custom}`,
-  pt: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Nossos ${catName}: ${catUrl}\n` : ''}Catálogo completo: ${catalog}\nDesign personalizado / OEM-ODM: ${custom}`,
-  de: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Unsere ${catName}: ${catUrl}\n` : ''}Gesamtkatalog: ${catalog}\nIndividuelles Design / OEM-ODM: ${custom}`,
-  it: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `I nostri ${catName}: ${catUrl}\n` : ''}Catalogo completo: ${catalog}\nDesign personalizzato / OEM-ODM: ${custom}`,
-  tr: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `${catName}: ${catUrl}\n` : ''}Tam katalog: ${catalog}\nÖzel tasarım / OEM-ODM: ${custom}`,
-  id: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `${catName} kami: ${catUrl}\n` : ''}Katalog lengkap: ${catalog}\nDesain khusus / OEM-ODM: ${custom}`,
-  vi: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Danh mục ${catName}: ${catUrl}\n` : ''}Toàn bộ catalog: ${catalog}\nThiết kế riêng / OEM-ODM: ${custom}`,
-  zh: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `${catName}分类：${catUrl}\n` : ''}产品总目录：${catalog}\n定制设计/OEM-ODM：${custom}`,
+  en: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Here are our best-selling ${catName} — real photos below for a quick look. See the full ${catName} collection: ${catUrl}\n` : ''}Full catalog: ${catalog}\nCustom design / OEM-ODM: ${custom}`,
+  es: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Estos son nuestros ${catName} más vendidos — fotos reales abajo. Ver la colección: ${catUrl}\n` : ''}Catálogo completo: ${catalog}\nDiseño personalizado / OEM-ODM: ${custom}`,
+  fr: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Voici nos ${catName} les plus vendus — photos réelles ci-dessous. Voir la collection : ${catUrl}\n` : ''}Catalogue complet : ${catalog}\nDesign personnalisé / OEM-ODM : ${custom}`,
+  ar: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `هذه أكثر موديلات ${catName} مبيعاً — صور حقيقية بالأسفل. شاهد المجموعة: ${catUrl}\n` : ''}الكتالوج الكامل: ${catalog}\nتصميم مخصص / OEM-ODM: ${custom}`,
+  ru: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Вот наши популярные ${catName} — реальные фото ниже. Смотреть коллекцию: ${catUrl}\n` : ''}Полный каталог: ${catalog}\nИндивидуальный дизайн / OEM-ODM: ${custom}`,
+  pt: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Estes são nossos ${catName} mais vendidos — fotos reais abaixo. Ver coleção: ${catUrl}\n` : ''}Catálogo completo: ${catalog}\nDesign personalizado / OEM-ODM: ${custom}`,
+  de: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Das sind unsere Bestseller ${catName} — echte Fotos unten. Kollektion ansehen: ${catUrl}\n` : ''}Gesamtkatalog: ${catalog}\nIndividuelles Design / OEM-ODM: ${custom}`,
+  it: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Ecco i nostri ${catName} più venduti — foto reali qui sotto. Vedi collezione: ${catUrl}\n` : ''}Catalogo completo: ${catalog}\nDesign personalizzato / OEM-ODM: ${custom}`,
+  tr: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `En çok satan ${catName} modellerimiz — gerçek fotoğraflar aşağıda. Koleksiyonu gör: ${catUrl}\n` : ''}Tam katalog: ${catalog}\nÖzel tasarım / OEM-ODM: ${custom}`,
+  id: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Ini ${catName} terlaris kami — foto asli di bawah. Lihat koleksi: ${catUrl}\n` : ''}Katalog lengkap: ${catalog}\nDesain khusus / OEM-ODM: ${custom}`,
+  vi: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `Đây là ${catName} bán chạy của chúng tôi — ảnh thật bên dưới. Xem bộ sưu tập: ${catUrl}\n` : ''}Toàn bộ catalog: ${catalog}\nThiết kế riêng / OEM-ODM: ${custom}`,
+  zh: ({ catName, catUrl, catalog, custom }) => `${catUrl ? `这是我们热销的${catName}实拍，下面有图可以先看，完整系列：${catUrl}\n` : ''}产品总目录：${catalog}\n定制设计/OEM-ODM：${custom}`,
 };
 function categoryDisplayName(slug) {
   if (!slug) return '';
@@ -1293,20 +1293,20 @@ function categoryDisplayName(slug) {
   return c?.name || String(slug).replace(/-/g, ' ');
 }
 const CATEGORY_LINK_T = {
-  en: ({ catName, catUrl }) => `Our ${catName}: ${catUrl}`,
-  es: ({ catName, catUrl }) => `Nuestros ${catName}: ${catUrl}`,
-  fr: ({ catName, catUrl }) => `Nos ${catName} : ${catUrl}`,
-  ar: ({ catName, catUrl }) => `تصنيف ${catName}: ${catUrl}`,
-  ru: ({ catName, catUrl }) => `Наши ${catName}: ${catUrl}`,
-  pt: ({ catName, catUrl }) => `Nossos ${catName}: ${catUrl}`,
-  de: ({ catName, catUrl }) => `Unsere ${catName}: ${catUrl}`,
-  it: ({ catName, catUrl }) => `I nostri ${catName}: ${catUrl}`,
-  tr: ({ catName, catUrl }) => `${catName}: ${catUrl}`,
-  id: ({ catName, catUrl }) => `${catName} kami: ${catUrl}`,
-  vi: ({ catName, catUrl }) => `Danh mục ${catName}: ${catUrl}`,
-  th: ({ catName, catUrl }) => `หมวด ${catName}: ${catUrl}`,
-  zh: ({ catName, catUrl }) => `${catName}分类：${catUrl}`,
-  default: ({ catName, catUrl }) => `Our ${catName}: ${catUrl}`,
+  en: ({ catName, catUrl }) => `Here are some of our best-selling ${catName} — real photos below for a quick look. See the full ${catName} collection here: ${catUrl}`,
+  es: ({ catName, catUrl }) => `Estos son algunos de nuestros ${catName} más vendidos — abajo tienes fotos reales. Mira la colección completa aquí: ${catUrl}`,
+  fr: ({ catName, catUrl }) => `Voici quelques-uns de nos ${catName} les plus vendus — photos réelles ci-dessous. Voir toute la collection ici : ${catUrl}`,
+  ar: ({ catName, catUrl }) => `هذه بعض موديلات ${catName} الأكثر مبيعاً — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: ${catUrl}`,
+  ru: ({ catName, catUrl }) => `Вот несколько наших самых популярных ${catName} — реальные фото ниже. Вся коллекция здесь: ${catUrl}`,
+  pt: ({ catName, catUrl }) => `Estes são alguns dos nossos ${catName} mais vendidos — fotos reais abaixo. Veja a coleção completa aqui: ${catUrl}`,
+  de: ({ catName, catUrl }) => `Das sind einige unserer Bestseller ${catName} — echte Fotos unten. Die ganze Kollektion finden Sie hier: ${catUrl}`,
+  it: ({ catName, catUrl }) => `Ecco alcuni dei nostri ${catName} più venduti — foto reali qui sotto. Vedi la collezione completa qui: ${catUrl}`,
+  tr: ({ catName, catUrl }) => `En çok satan ${catName} modellerimizden bazıları — gerçek fotoğraflar aşağıda. Tüm koleksiyonu burada görebilirsiniz: ${catUrl}`,
+  id: ({ catName, catUrl }) => `Ini beberapa ${catName} terlaris kami — foto asli di bawah. Lihat koleksi lengkapnya di sini: ${catUrl}`,
+  vi: ({ catName, catUrl }) => `Đây là một số mẫu ${catName} bán chạy của chúng tôi — ảnh thật ở bên dưới. Xem toàn bộ bộ sưu tập tại đây: ${catUrl}`,
+  th: ({ catName, catUrl }) => `นี่คือ ${catName} ขายดีบางรุ่นของเรา — มีรูปจริงด้านล่าง ดูคอลเลกชันทั้งหมดได้ที่นี่: ${catUrl}`,
+  zh: ({ catName, catUrl }) => `这是我们热销的${catName}实拍，下面有几张图可以先看看，完整${catName}系列在这里：${catUrl}`,
+  default: ({ catName, catUrl }) => `Here are some of our best-selling ${catName} — real photos below for a quick look. See the full collection here: ${catUrl}`,
 };
 function categoryLinkText(lang, links, slug) {
   const catUrl = slug ? links.category(slug) : '';
@@ -1325,19 +1325,19 @@ function catalogLinkText(lang, links, matched = [], categorySlug = '') {
   return f(vars);
 }
 const PRODUCT_LINK_T = {
-  en: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nMore styles: ${catalog}`,
-  es: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nMás estilos: ${catalog}`,
-  fr: ({ title, url, catalog }) => `${title ? `${title} : ` : ''}${url}\nPlus de modèles : ${catalog}`,
-  ar: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nالمزيد من الموديلات: ${catalog}`,
-  ru: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nБольше моделей: ${catalog}`,
-  pt: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nMais modelos: ${catalog}`,
-  de: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nMehr Modelle: ${catalog}`,
-  it: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nAltri modelli: ${catalog}`,
-  tr: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nDaha fazla model: ${catalog}`,
-  id: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nModel lainnya: ${catalog}`,
-  vi: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nThêm mẫu: ${catalog}`,
-  th: ({ title, url, catalog }) => `${title ? `${title}: ` : ''}${url}\nรุ่นเพิ่มเติม: ${catalog}`,
-  zh: ({ title, url, catalog }) => `${title ? `${title}：` : ''}${url}\n更多款式：${catalog}`,
+  en: ({ title, url, catalog }) => `${title ? `This is ${title} — see more details and photos here: ` : ''}${url}\nMore styles: ${catalog}`,
+  es: ({ title, url, catalog }) => `${title ? `Este es ${title} — mira detalles y fotos aquí: ` : ''}${url}\nMás estilos: ${catalog}`,
+  fr: ({ title, url, catalog }) => `${title ? `Voici ${title} — détails et photos ici : ` : ''}${url}\nPlus de modèles : ${catalog}`,
+  ar: ({ title, url, catalog }) => `${title ? `هذا ${title} — شاهد التفاصيل والصور هنا: ` : ''}${url}\nالمزيد من الموديلات: ${catalog}`,
+  ru: ({ title, url, catalog }) => `${title ? `Это ${title} — подробнее и фото здесь: ` : ''}${url}\nБольше моделей: ${catalog}`,
+  pt: ({ title, url, catalog }) => `${title ? `Este é ${title} — veja detalhes e fotos aqui: ` : ''}${url}\nMais modelos: ${catalog}`,
+  de: ({ title, url, catalog }) => `${title ? `Das ist ${title} — Details und Fotos hier: ` : ''}${url}\nMehr Modelle: ${catalog}`,
+  it: ({ title, url, catalog }) => `${title ? `Questo è ${title} — dettagli e foto qui: ` : ''}${url}\nAltri modelli: ${catalog}`,
+  tr: ({ title, url, catalog }) => `${title ? `Bu ${title} — detaylar ve fotoğraflar burada: ` : ''}${url}\nDaha fazla model: ${catalog}`,
+  id: ({ title, url, catalog }) => `${title ? `Ini ${title} — lihat detail dan foto di sini: ` : ''}${url}\nModel lainnya: ${catalog}`,
+  vi: ({ title, url, catalog }) => `${title ? `Đây là ${title} — xem chi tiết và ảnh tại đây: ` : ''}${url}\nThêm mẫu: ${catalog}`,
+  th: ({ title, url, catalog }) => `${title ? `นี่คือ ${title} — ดูรายละเอียดและรูปที่นี่: ` : ''}${url}\nรุ่นเพิ่มเติม: ${catalog}`,
+  zh: ({ title, url, catalog }) => `${title ? `这款是 ${title}，看详情和更多图：` : ''}${url}\n更多款式：${catalog}`,
 };
 function productLinkText(lang, matched, links) {
   const p = matched && matched[0];
@@ -1345,6 +1345,42 @@ function productLinkText(lang, matched, links) {
   const vars = { title: p.title || '', url: p.url, catalog: links.catalog };
   const f = PRODUCT_LINK_T[String(lang || 'en').toLowerCase().slice(0, 2)] || PRODUCT_LINK_T.en;
   return f(vars);
+}
+// v0.8.3：模型偶尔只吐一个光秃秃的网址（没有说明这是什么）。凡是这类"只有链接没有说明"的气泡，统一补成带口语说明的文案
+const PRODUCT_SEE_T = {
+  en: (title, url) => `This is ${title} — see more details and photos here: ${url}`,
+  es: (title, url) => `Este es ${title} — mira detalles y fotos aquí: ${url}`,
+  fr: (title, url) => `Voici ${title} — détails et photos ici : ${url}`,
+  ar: (title, url) => `هذا ${title} — شاهد التفاصيل والصور هنا: ${url}`,
+  ru: (title, url) => `Это ${title} — подробнее и фото здесь: ${url}`,
+  zh: (title, url) => `这款是 ${title}，点这里看详情和更多图：${url}`,
+  default: (title, url) => `This is ${title} — see more details and photos here: ${url}`,
+};
+export function ensureLinkHasContext(replies, { lang = 'en', links, categorySlug = '', matched = [] } = {}) {
+  const base = links && links.base;
+  if (!base || !Array.isArray(replies)) return replies;
+  const bare = (t) => {
+    const without = String(t || '').replace(/https?:\/\/\S+/gi, ' ').replace(/[\s:：\-–—,.!?，。！？•·()（）[\]【】"'“”‘’]+/g, '');
+    return without.length < 10;
+  };
+  const l = String(lang || 'en').toLowerCase().slice(0, 2);
+  const catT = (lg, slug) => {
+    const s = slug || categorySlug;
+    if (s && links.category) { const ct = categoryLinkText(lg, links, s); if (ct) return ct; }
+    return catalogLinkText(lg, links, matched, s);
+  };
+  return replies.map((r) => {
+    const t = String(r.t || '');
+    if (!hasOfficialLink(t, base, links) || !bare(t)) return r;
+    let nt = '';
+    const p0 = matched && matched[0];
+    if (links.category && categorySlug && t.includes(links.category(categorySlug))) nt = catT(lang, categorySlug);
+    else if (p0 && p0.url && t.includes(p0.url)) nt = (PRODUCT_SEE_T[l] || PRODUCT_SEE_T.en)(p0.title || 'this style', p0.url);
+    else if (links.catalog && t.includes(links.catalog) && !t.includes('/c/')) nt = catalogLinkText(lang, links, matched, categorySlug);
+    else nt = catT(lang, categorySlug);
+    if (!nt) return r;
+    return { ...r, t: nt, zh: bare(r.zh) ? (categorySlug ? categoryLinkText('zh', links, categorySlug) : catalogLinkText('zh', links, matched, categorySlug)) : (r.zh || '') };
+  });
 }
 function hasOfficialLink(text, base = 'orientcarry.com', links = null) {
   const host = String(base || '').replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
@@ -1562,7 +1598,7 @@ function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx 
     '像熟悉的业务员在 WhatsApp 上随手聊天，别让客户觉得在跟机器人说话：用客户当轮语言，短句、口语、可用缩写和语气词，不用客服腔和公文腔，不堆敬语、不复读上一条。通常一到两句，每轮最多问 1–2 个真正必要的问题，能不问就不问。不重复称呼、感谢、总结。闲聊和玩笑可简短承接，不强拉采购。',
     '先解决客户最新问题，再推进一个必要动作。已明确且未变的事实不要再问。客户改口优先于旧档案。样品、预测量、备选量不等于订单。Logo 图不是选款。文字和本轮引用冲突时先澄清。',
     '嫌贵先承接顾虑，按同材质、同 Logo、同贸易条件比较。提供有证据的选择，不贬低同行，不擅自降价。小单讨论款式组合，不承诺破例。不编工厂、客户案例、证书或检验结果。',
-    '明确索目录给真实目录链接，明确品类给分类页，指定款索图只给该款。同一链接已发过就不要每轮重复发，客户再次明确索要才重发。不带无关链接或硬问数量。不要未经客户选择就说某一款最适合，选款建议先谈用途和可核实规格。',
+    '明确索目录给真实目录链接，明确品类给分类页，指定款索图只给该款。同一链接已发过就不要每轮重复发，客户再次明确索要才重发。发链接绝不能光秃秃只丢一个网址：必须在同一段里先用一句口语说明这是什么（比如“这是我们的女包系列，下面有实拍图可以参考，完整款式都在这里：”），链接放在句子后面；系统会自动在该链接下方附上 1-2 张产品实拍图，所以不要说“图片都在链接里”这类把客户往链接推的话。不带无关链接或硬问数量。不要未经客户选择就说某一款最适合，选款建议先谈用途和可核实规格。',
     '不擅自报价格、折扣、运费、交期、库存、适配保证、定金或收款方式。客户目标价不等于卖方报价。待核实就坦诚说明，不说已经查过，不许诺具体回复时间。客户没问样品不推寄样。',
     '客户停联、预约、投诉、要真人优先处理。实质核价交人工。EXW 需款和有效数量。FOB 要装运港，CIF/CFR 要目的港。换术语不能换用港口角色。到门先问目的城市国家，核价确有需要再补邮编。多档数量分别核价。',
     '普通货价只需明确款式和有效数量，客户要求含运费才补目的地。未选品索图询价先帮选品，不要空说稍等。海外仓、当地库存、发货地无核准证据，不断言有或没有。已问过的问题换成具体可选方案，客户只比较时不催单。',
@@ -2511,6 +2547,40 @@ export async function aiRespond(jid, sendWithPacing) {
     replies = fixIdentityInReplies(replies, settings);
     replies = enforceLinkAndPromise(replies, { policy, quote, links, matched, lang, willSendCards: cardsToSend.length > 0 });
     replies = ensureProductModelHasLink(replies, { matched, links, cardsToSend, lang });
+    replies = ensureLinkHasContext(replies, { lang, links, categorySlug: policy.categorySlug || '', matched });
+  }
+  // v0.8.3 链接配图：本轮回复带官网链接（目录/分类/产品页）但还没有产品图时，自动补 1-2 张真实实拍做示意 —— 客户不会贸然点光秃秃的网址，先看到实物图和说明才愿意点
+  // 品类严格对应：分类链接只配该品类的样品图（绝不跨品类配图）；总目录/无品类时不乱配，只有已匹配产品时才配
+  if (action !== 'close' && !cardsToSend.length && !suppressSales && !quote.allProvided && preferences.images !== false) {
+    const linkBubbles = replies.filter((r) => hasOfficialLink(r.t, links.base, links));
+    if (linkBubbles.length) {
+      const linkTextAll = linkBubbles.map((r) => String(r.t || '')).join('\n');
+      const mCat = linkTextAll.match(/\/c\/([a-z0-9][a-z0-9-]*)/i);
+      const catSlug = (mCat && mCat[1]) || '';
+      const kbNow = loadKb();
+      const cat = catSlug ? (kbNow.categories || []).find((c) => c.slug === catSlug) : null;
+      const picks = [];
+      const seen = new Set();
+      const pushPick = (p) => {
+        if (!p || !p.img || !/^https?:\/\//i.test(p.img)) return;
+        const k = p.sku || p.slug || p.t || p.title || '';
+        if (!k || seen.has(k)) return;
+        if (recentImg[k] && Date.now() - recentImg[k] < 12 * 3600 * 1000) return;
+        seen.add(k);
+        picks.push(p);
+      };
+      for (const m of (matched || [])) {
+        if (catSlug && m.category && !categoryCompatibleSlug(m.category, catSlug)) continue;
+        pushPick({ sku: m.sku, title: m.title, img: m.img, url: m.url });
+      }
+      if (cat) {
+        for (const s of (cat.samples || [])) pushPick({ sku: s.sku || s.slug, title: s.t || s.title || cat.name || categoryDisplayName(catSlug), img: s.img, url: s.slug && links.product ? links.product(s.slug) : '' });
+      }
+      if (catSlug && !picks.length) {
+        // 分类明确但 matched 为空：只从该分类样品里取，绝不换品类
+      }
+      for (const p of picks.slice(0, 2)) cardsToSend.push(p);
+    }
   }
   // 最终文本兜底：① 客户数量/款式明显达标时删掉多余 MOQ 说教；② 与最近已发消息过像的复读气泡替换成换角度的新说法
   replies = filterMoqPitchReplies(replies, lang, { history, slots, settings, inboundRecent: recentInboundWindow });

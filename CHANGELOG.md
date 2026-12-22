@@ -1,3 +1,10 @@
+# v0.8.3 · 2026-12-22
+
+- 【链接必须先说清是什么】AI 回复里带官网链接时，必须先有一句口语说明“这是什么”（例如“Here are some of our best-selling backpacks — real photos below for a quick look”），链接放在说明后面，不再只丢一个光秃秃的网址；新增 `ensureLinkHasContext()` 保底：模型或模板只回了裸链接时，自动补上对应品类/产品说明后再发；系统提示词新增链接纪律：不得说“图片都在链接里”，系统会附实拍图。
+- 【链接自动配 1-2 张实拍图做示意】回复里出现明确品类链接（`/c/<slug>`）且本轮没有发产品图时，自动从该品类的样品实拍图里挑最多 2 张发过去（带标题+链接说明，12 小时内不重复发同一款）；只配链接对应的同品类图片，绝不跨品类，总目录链接不胡乱配图，避免客户不敢点链接。
+- 【复盘脚本主题桶聚合】`glm-review-v080.mjs` 对 GLM 每次措辞不同的规则做 16 个主题桶聚合，修复多遍复盘因“文本必须完全一致”导致 0 条规则入库的问题；单次调用 token 上限失败自动升到 8000 并记录 finish_reason；产出 `allRules` / `failedList`。
+- 验证：`npm run test:offline` 20 套件全部通过（业务验收 W01–W48 全 PASS、W35 改为校验同品类配图）；qa-races / qa-v0744 / qa-v0745 / qa-v080 / 静态体检全部通过；线上 16 题盲测复测。
+
 # v0.8.2 · 2026-12-22
 
 - 【10 轮审计·权限范围补齐】/api/contacts/:jid/* 写操作（media-sync / about / add / refresh / profile / event / alert-seen / status / followup / grade / refresh-name / suggest）全部加 guardContact 范围校验；/api/messages/:id/*（translate / react / star / pin / delete / forward）加 guardMessage/目标联系人的范围校验，防止业务员通过猜 ID 操作其他工作空间或其他业务员的客户与消息。

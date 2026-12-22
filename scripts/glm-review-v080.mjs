@@ -103,6 +103,7 @@ const ruleStats = new Map(); // key -> {rule, scope, count, types:Set, examples:
 const betterReplies = [];
 const perContactReviews = new Map(); // jid -> {customer, score, summary, issues:[]}
 let done = 0, failed = 0;
+const failedNames = [];
 const totalCalls = list.length * PASSES;
 let calls = 0;
 
@@ -145,6 +146,7 @@ async function worker(queue) {
         perContactReviews.set(job.jid, rev);
       } catch (e) {
         failed++;
+        failedNames.push(job.name);
         console.warn(`[glm-review] 复盘失败 ${job.name}: ${e.message}`);
       }
       if (calls % 10 === 0 || calls === totalCalls) console.log(`[glm-review] 进度 ${calls}/${totalCalls} 失败=${failed} 已提炼规则=${ruleStats.size}`);
@@ -155,13 +157,47 @@ async function worker(queue) {
 const queue = list.slice();
 await Promise.all(Array.from({ length: Math.min(CONC, Math.max(1, queue.length)) }, () => worker(queue)));
 
-// 多遍都出现的规则优先（>=2 次），单遍偶发规则不进库（除非只有 1 遍）
+// 多遍都出现的规则优先（>=2 次）；GLM 复述规则措辞差异大，因此再按主题桶聚合，每个桶选一条代表规则（不把 700+ 条原样灌进知识库）
 const minCount = PASSES >= 2 ? 2 : 1;
-const topGeneral = [...ruleStats.values()].filter((s) => s.scope === 'general' && s.count >= minCount).sort((a, b) => b.count - a.count).slice(0, 14);
-const topIndustry = [...ruleStats.values()].filter((s) => s.scope === 'industry' && s.count >= minCount).sort((a, b) => b.count - a.count).slice(0, 8);
+const BUCKETS = [
+  ['warm', /热情|口语|打招呼|开场|greeting|warm|friendly|tone|语气|太正式|机械|robot|informal|natural/i],
+  ['ask_needs', /需求|先问|问清|提问|need|requirement|ask|clarif|discover/i],
+  ['link', /目录|链接|link|catalog|重复发|网址|website|url/i],
+  ['price', /价格|报价|quote|price|砍价|议价|discount|bargain|cheap|贵/i],
+  ['delivery', /交期|货期|加急|delivery|lead.?time|rush|arriv|发货时间|ship/i],
+  ['moq', /起订|moq|minimum|数量/i],
+  ['sample', /样品|sample/i],
+  ['payment', /付款|定金|payment|deposit|T\/T|before shipment|发货前/i],
+  ['image', /图片|照片|photo|picture|image|款式|选款|style|design/i],
+  ['followup', /跟进|follow.?up|沉默|追问|催|silent/i],
+  ['verify', /核实|转人工|handoff|human|confirm|编造|fabricat|不确定|unknown/i],
+  ['length', /太长|简短|连发|多条|啰嗦|concise|short|multiple message|气泡/i],
+  ['lang', /语言|翻译|translat|language|english|英文|西语|阿语/i],
+  ['trust', /工厂|资质|认证|trust|factory|certif|地址|公司|company/i],
+  ['logistics', /运费|发货|freight|courier|DHL|港口|warehouse|发货地/i],
+  ['cta', /行动|推进|下一步|next step|close|cta|成交|推进/i],
+];
+function bucketOf(rule, scope) {
+  for (const [id, re] of BUCKETS) if (re.test(rule)) return scope + '|' + id;
+  return scope + '|raw:' + rule.toLowerCase().replace(/[\s，。；;：:,.!?！？"'“”‘’()（）\-—_/\\]+/g, '').slice(0, 40);
+}
+const bucketStats = new Map(); // 主题桶 → { rule(代表), scope, count(命中次数/规则数), severity, types, rules:Set }
+for (const s of ruleStats.values()) {
+  const bk = bucketOf(s.rule, s.scope);
+  let b = bucketStats.get(bk);
+  if (!b) { b = { bucket: bk, rule: s.rule, scope: s.scope, count: 0, severity: s.severity, types: new Map(), rules: new Set() }; bucketStats.set(bk, b); }
+  b.count += s.count;
+  b.rules.add(s.rule);
+  if (s.severity === 'high') b.severity = 'high';
+  for (const [t, n] of s.types) b.types.set(t, (b.types.get(t) || 0) + n);
+  // 代表规则：优先选更具体（更长）且高严重的
+  if ((s.severity === 'high' && b.severity !== 'high') || (s.severity === b.severity && s.rule.length > b.rule.length)) b.rule = s.rule;
+}
+const topGeneral = [...bucketStats.values()].filter((s) => s.scope === 'general' && s.count >= minCount).sort((a, b) => b.count - a.count).slice(0, 14);
+const topIndustry = [...bucketStats.values()].filter((s) => s.scope === 'industry' && s.count >= minCount).sort((a, b) => b.count - a.count).slice(0, 8);
 const toEntry = (s) => ({
   type: [...s.types.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'other',
-  severity: s.severity, excerpt: s.excerpt, why: s.why, rule: s.rule, scope: s.scope, hits: s.count,
+  severity: s.severity, excerpt: '', why: '', rule: s.rule, scope: s.scope, hits: s.count,
 });
 
 const reviewDir = path.join(ROOT, 'data', 'kb', 'reviews');
@@ -172,6 +208,8 @@ const summary = {
   avgScore: (() => { const sc = [...perContactReviews.values()].map((r) => r.score).filter((n) => typeof n === 'number'); return sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : null; })(),
   topGeneral: topGeneral.map((s) => ({ ...toEntry(s), count: s.count })),
   topIndustry: topIndustry.map((s) => ({ ...toEntry(s), count: s.count })),
+  allRules: [...ruleStats.values()].map((s) => ({ rule: s.rule, scope: s.scope, count: s.count, severity: s.severity })).slice(0, 2000),
+  failedList: failedNames,
   betterReplies: betterReplies.slice(0, 60),
 };
 try { fs.writeFileSync(summaryFile, JSON.stringify(summary, null, 2)); } catch (e) { console.warn('[glm-review] 写摘要失败:', e.message); }
@@ -179,11 +217,16 @@ console.log(`[glm-review] 完成：会话=${list.length} 调用=${calls} 失败=
 console.log(`[glm-review] 摘要文件：${summaryFile}`);
 
 if (!DRY) {
-  // 每个客户的 review 里，只保留进入最终候选的规则（避免把偶发规则也写进知识库）
-  const chosen = new Set([...topGeneral, ...topIndustry].map((s) => s.scope + '|' + s.rule.toLowerCase().replace(/[\s，。；;：:,.!?！？"'“”‘’()（）\-—_/\\]+/g, '')));
+  // 每个客户的 review 里，只保留命中入选主题桶的 issue，并统一用桶的代表规则（避免 700+ 条近似规则原样入库）
+  const chosenBuckets = new Map([...topGeneral, ...topIndustry].map((s) => [s.bucket, s]));
   const reviews = [];
   for (const r of perContactReviews.values()) {
-    const issues = (r.issues || []).filter((it) => chosen.has((it.scope === 'industry' ? 'industry' : 'general') + '|' + String(it.rule || '').toLowerCase().replace(/[\s，。；;：:,.!?！？"'“”‘’()（）\-—_/\\]+/g, '')));
+    const issues = [];
+    for (const it of (r.issues || [])) {
+      const scope = it.scope === 'industry' ? 'industry' : 'general';
+      const b = chosenBuckets.get(bucketOf(String(it.rule || ''), scope));
+      if (b) issues.push({ ...it, rule: b.rule, scope: b.scope });
+    }
     if (issues.length || r.score != null) reviews.push({ ...r, issues });
   }
   try {
