@@ -80,6 +80,7 @@ const state = {
 const STATUS_LABEL = { ai: 'AI 托管中', human: '人工 / 待跟进', closed: '已结束' };
 const STAGE_LABEL = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
 const STAGE_ORDER = ['new', 'contacted', 'quoted', 'sampling', 'won', 'lost'];
+const LOST_REASONS = ['价格太高', '交期/运费', '付款方式', '规格/质量不符', '已选别家', '暂无需求', '失联未回复', '其他'];
 const ROLE_LABEL = { wholesale: '批发/品牌/进口', retailer: '零售店', dropship: '一件代发', personal: '个人自用', unknown: '未知' };
 const TL_LABEL = { lt1m: '1 个月内', '1_3m': '1–3 个月', gt3m: '3 个月以上', unknown: '未知' };
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
@@ -436,7 +437,7 @@ function setView(v, fromPop = false) {
   if (v === 'customers') loadCustomers();
   if (v === 'docs') {
     renderDocs();
-    if(['trade','board'].includes(state.docsTab))return;
+    if(['trade','board','funnel'].includes(state.docsTab))return;
     if (state.docsTab === 'fx') {
       if (!state.fx) loadFx().catch(() => {}); else renderFx();
     } else {
@@ -1323,7 +1324,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
+    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.lost_reason || ''}|${c.profile_ts || 0}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -1572,6 +1573,7 @@ function renderInfoPanel() {
     c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
     c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
     c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at, c.ai_followup_on ?? 1, c.ai_followup_done || 0, c.ai_followup_hold || 0, c.ai_followup_hold_reason || '',
+    c.lost_reason || '', c.lost_ts || 0, c.profile_ts || 0,
     c.phone, s, (state.events || []).length, (state.events || [])[0]?.id || '', (state.events || []).map((ev) => `${ev.id}:${ev.ts}`).slice(0, 3).join(','),
     (state.starred || []).map((m) => m.id).join(','),
     (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(','), adTitle,
@@ -1609,7 +1611,8 @@ function renderInfoPanel() {
   </div>`;
 
   const infoTabHtml = `
-    <div class="info-summary"><span class="k">AI 摘要</span>${esc(c.summary || '（AI 尚未总结，交给 AI 聊几轮会自动生成）')}</div>
+    <div class="info-summary"><span class="k">AI 画像 / 跟进摘要${c.profile_ts ? ' · 更新于 ' + esc(fmtDateTime(c.profile_ts)) : ''}</span>${esc(c.summary || '（AI 尚未总结，交给 AI 聊几轮会自动生成）')}</div>
+    ${tagsOf(c).length ? `<div class="info-tags-row">${tagsOf(c).map((t) => `<button type="button" class="mini-tag info-tag-btn" data-tagfilter="${esc(t)}" title="点击按该标签筛选客户">${esc(t)}</button>`).join(' ')}</div>` : ''}
     ${c.note ? `<div class="info-summary note"><span class="k">客户备注${c.note_manual ? '（人工）' : '（AI 自动）'}</span>${esc(c.note)}</div>` : ''}
     ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
 
@@ -1633,6 +1636,7 @@ function renderInfoPanel() {
       <span class="kv"><span class="k">等级</span><span class="v" id="infoGradeText">${c.grade ? `${c.grade} 类${c.grade_manual ? '（人工锁定）' : '（AI 自动）'}` : '未评（AI 自动评级）'}</span></span>
       ${kv('分数', String(c.score ?? 0))}
       ${kv('阶段', STAGE_LABEL[stage] || stage)}
+      ${stage === 'lost' ? kv('输单原因', c.lost_reason || '未填写') : ''}
       ${kv('意向金额', Number(c.deal_value) > 0 ? '$' + Number(c.deal_value).toLocaleString('en-US') : '-')}
       ${kv('手机号', c.phone ? fmtPhone(c.phone) : '号码待同步')}
       ${kv('语言', String(c.lang || '').toUpperCase())}
@@ -1684,6 +1688,9 @@ function renderInfoPanel() {
       </label>
       <label class="pf-row col"><span>意向金额（USD）</span><input id="pfDeal" type="number" min="0" step="any" value="${Number(c.deal_value) || 0}"></label>
     </div>
+    <label class="pf-row col ${stage === 'lost' ? '' : 'hidden'}" id="pfLostRow"><span>输单原因 <span class="muted sm">阶段选「已流失」时填写，用于商机漏斗统计</span></span>
+      <select id="pfLostReason"><option value="">请选择（未填写）</option>${LOST_REASONS.map((r) => `<option value="${esc(r)}" ${c.lost_reason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+    </label>
     <label class="pf-row"><span>标签</span><input id="pfTags" maxlength="200" placeholder="多个标签用逗号分隔" value="${esc(c.tags || '')}"></label>
     <div class="pf-tag-presets">${TAGS_PRESET.map((t) => `<button type="button" class="mini-tag pf-tag-btn" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
     <label class="pf-row col"><span>客户备注 <span class="muted sm">${c.note_manual ? '人工编辑，AI 不再覆盖' : '由 AI 自动维护，手动修改后锁定'}</span></span>
@@ -1801,6 +1808,19 @@ function renderInfoPanel() {
     inp.value = list.slice(0, 16).join(',');
     state.infoDirty = true;
   }));
+  // 标签点击筛选：按标签过滤左侧客户列表
+  panel.querySelectorAll('[data-tagfilter]').forEach((b) => b.addEventListener('click', () => {
+    const tag = b.dataset.tagfilter;
+    if (state.view === 'docs' || state.view === 'kb') setView('chats');
+    const inp = $('#searchInput'); if (inp) inp.value = tag;
+    state.q = tag; loadContacts(true);
+    toast(`已按标签「${tag}」筛选客户`);
+  }));
+  // 阶段切换时显示/隐藏输单原因
+  $('#pfStage')?.addEventListener('change', (e) => {
+    $('#pfLostRow')?.classList.toggle('hidden', e.target.value !== 'lost');
+    state.infoDirty = true;
+  });
   $('#pfSave')?.addEventListener('click', async () => {
     const ft = $('#pfFollowAt')?.value ? new Date($('#pfFollowAt').value).getTime() : 0;
     const patch = {
@@ -1810,6 +1830,7 @@ function renderInfoPanel() {
       tags: $('#pfTags')?.value || '',
       note: $('#pfNote')?.value || '',
       stage: $('#pfStage')?.value || 'new',
+      lost_reason: ($('#pfStage')?.value === 'lost') ? ($('#pfLostReason')?.value || '') : '',
       deal_value: Number($('#pfDeal')?.value) || 0,
       follow_up_at: Number.isFinite(ft) ? ft : 0,
       follow_up_note: $('#pfFollowNote')?.value || '',
@@ -3766,7 +3787,7 @@ state.docs = [];
 state.docsPage=1;
 state.docsPagination={page:1,pages:1,total:0};
 let docsLoadSequence=0;
-state.docsTab = 'board';
+state.docsTab = 'quotation'; // v0.7.45：去掉销售看板入口，工作台默认打开报价单
 state.editingDocId = 0;
 state.editingDocType = '';
 state.savingDoc = false;
@@ -3880,18 +3901,69 @@ $('#salesBoard').addEventListener('click',async e=>{
  loadBoard();
 });
 
+// ---------- v0.7.45 商机漏斗 + 输单原因 ----------
+const FUNNEL_LABEL = { new: '新询盘', contacted: '已联系', quoted: '已报价', sampling: '样品中', won: '已成交', lost: '已流失' };
+let funnelRequest = 0;
+async function loadFunnel() {
+  const id = ++funnelRequest, el = $('#funnelPane');
+  if (!el) return;
+  try {
+    const d = await api('/api/funnel');
+    if (id !== funnelRequest || state.docsTab !== 'funnel') return;
+    const stages = d.stages || [];
+    const max = Math.max(1, ...stages.map((s) => s.count));
+    const money = (v) => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    const stageCards = stages.map((s) => {
+      const w = Math.max(s.count ? 6 : 0, Math.round((s.count / max) * 100));
+      return `<div class="fn-stage st-${esc(s.stage)}">
+        <span class="fn-stage-name">${esc(FUNNEL_LABEL[s.stage] || s.stage)}</span>
+        <b class="fn-stage-count">${s.count}</b>
+        <span class="fn-bar"><i style="width:${w}%"></i></span>
+        <small>意向金额 $${money(s.value)}</small>
+      </div>`;
+    }).join('');
+    const lostTotal = d.lostTotal || 0;
+    const reasonRows = (d.lostReasons || []).map((r) => {
+      const pct = lostTotal ? Math.round((r.count / lostTotal) * 100) : 0;
+      return `<div class="fn-reason"><span class="fn-reason-name">${esc(r.reason)}</span><span class="fn-reason-bar"><i style="width:${Math.max(r.count ? 6 : 0, pct)}%"></i></span><b>${r.count}</b><small>${pct}%</small></div>`;
+    }).join('') || '<p class="muted sm">还没有标记为「已流失」的客户。在右侧「客户资料卡 → 销售阶段」选「已流失」并选择输单原因即可统计。</p>';
+    const lostRows = (d.lostRows || []).map((r) => `<article class="fn-lost-row">
+      <div class="fn-lost-who"><b>${esc(r.name || r.code || '未命名客户')}</b><small>${esc([r.code, r.country, r.phone].filter(Boolean).join(' · '))}</small></div>
+      <div class="fn-lost-why"><span class="mini-tag">${esc(r.lost_reason || '未填写')}</span><small>${esc(r.summary || r.note || '—')}</small></div>
+      <div class="fn-lost-meta">${Number(r.deal_value) > 0 ? `<small>意向 $${money(r.deal_value)}</small>` : ''}<small>${r.lost_ts ? fmtDateTime(r.lost_ts) : fmtTime(r.last_ts)}</small></div>
+      <button class="btn sm" data-fn-open="${esc(r.jid)}">看对话</button>
+    </article>`).join('');
+    el.innerHTML = `<div class="fn-head"><div><h2>商机漏斗</h2><span class="muted sm">共 ${d.total || 0} 位客户 · 已流失 ${lostTotal} 位 · 更新于 ${esc(new Date(d.now || Date.now()).toLocaleTimeString())}</span></div><button class="btn sm" data-funnel-refresh>刷新</button></div>
+      <div class="fn-stages">${stageCards}</div>
+      <div class="fn-grid">
+        <div class="fn-card"><h3>输单原因分布</h3><div class="fn-reasons">${reasonRows}</div></div>
+        <div class="fn-card"><h3>最近流失客户（${lostTotal}）</h3><div class="fn-lost-list">${lostRows || '<p class="muted sm">暂无流失客户</p>'}</div></div>
+      </div>`;
+  } catch (e) {
+    if (id === funnelRequest) el.innerHTML = '<p class="muted" style="padding:20px">商机漏斗加载失败 <button class="btn sm" data-funnel-refresh>重试</button></p>';
+  }
+}
+$('#funnelPane')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.funnelRefresh !== undefined) { loadFunnel(); return; }
+  if (b.dataset.fnOpen) { setView('chats'); openChat(b.dataset.fnOpen); }
+});
+
 function renderDocs() {
   const board=state.docsTab==='board';
+  const funnel=state.docsTab==='funnel';
   $('#salesBoard').classList.toggle('hidden',!board);
   const body = $('#docsBody'); if (!body) return;
   const isFx = state.docsTab === 'fx';
   const isTrade = state.docsTab === 'trade';
   $('#tradePane').classList.toggle('hidden',!isTrade);
-  $('#docsListPane').classList.toggle('hidden', board || isTrade || isFx || !$('#docEditor').classList.contains('hidden'));
+  $('#funnelPane')?.classList.toggle('hidden',!funnel);
+  $('#docsListPane').classList.toggle('hidden', board || funnel || isTrade || isFx || !$('#docEditor').classList.contains('hidden'));
   $('#fxPane').classList.toggle('hidden', !isFx);
-  $('#btnNewDoc').classList.toggle('hidden', board || isTrade || isFx);
+  $('#btnNewDoc').classList.toggle('hidden', board || funnel || isTrade || isFx);
   document.querySelectorAll('#docsTabs .chip').forEach((b) => b.classList.toggle('active', b.dataset.dt === state.docsTab));
   if(board){loadBoard();return}
+  if(funnel){loadFunnel();return}
   if (isTrade) { window.TradeUI.show(); return; }
   if (isFx) return;
   const list = (state.docs || []).filter((d) => (d.type === 'pi' ? 'pi' : 'quotation') === state.docsTab);
@@ -3930,7 +4002,7 @@ function setDocsTab(dt) {
   state.docsTab = dt;
   closeDocEditor(true);
   renderDocs();
-  if(['board','trade'].includes(dt))return;
+  if(['board','trade','funnel'].includes(dt))return;
   if (dt === 'fx') { if (!state.fx) loadFx(); else renderFx(); }
   else loadDocs();
 }

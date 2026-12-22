@@ -1573,6 +1573,7 @@ function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx 
     '相关销售方法，仅学习方法。样例中的数字和承诺不能当政策。\n'+(playbookCtx || '先答主诉，少问，给一个有用下一步。'),
     '补充资料低于以上事实和限制\n'+safeKbNotes(settings.kb_notes,800),
     '只输出 JSON，禁止推理和 Markdown。t 是客户语言，zh 是同义中文内部预览。slots 仅填客户给过的事实。不要用客户想象的目标补成订单事实。stage 保持 '+(contact.stage || 'new')+'，不能自称已报价、已成交。只有明确要人或必须人工解决才 action=handoff。预约以后聊 wait_for_customer=true。沉默跟进无新价值时 replies=[]。next_followup_minutes 固定 0。',
+    '客户画像与跟进摘要：summary 写一句中文“客户想要什么/进展到哪/下一步做什么”（不超过 60 字，只写有依据的事实，不写“已报价/已成交/已付款”）。profile.note 写中文客户背景与要点（不超过 120 字）。profile.tags 只能从这些标签里选 1–4 个最贴合的：'+AI_TAG_WHITELIST.join('、')+'。没有就留空数组，不要造新词。',
     JSON.stringify({replies:[{t:'客户语言短回复',zh:'同义中文'}],lang:customerOutLang(contact),slots:{market:'',role:'unknown',product:'',qty_num:0,custom:null,timeline:'unknown',business:null,address:'',zip:'',notes:''},action:'continue',summary:'中文当前需求和下一步',profile:{stage:contact.stage || 'new',note:'需求与下一步',deal_value:0,tags:[]},wait_for_customer:false,next_followup_minutes:0})
   ].filter(Boolean).join('\n\n');
 }
@@ -1692,15 +1693,38 @@ function normReplies(parsed) {
   return out.map((x) => ({ t: sanitizeReply(x.t).slice(0, 800), zh: String(x.zh || '').trim().slice(0, 800) })).filter((x) => x.t);
 }
 
-function mergeTags(oldTags, newTags, grade) {
+// AI 可自动打上的画像标签白名单（人工标签不受限；交易结果类标签禁止 AI 自动添加）
+export const AI_TAG_WHITELIST = ['电商', '批发', '门店', '品牌', '定制', '价格敏感', '要目录', '要样品', '看款式', '急单', '小单试单', '高意向', '待报价', '要认证', '中间商', '个人自用', '复购'];
+function slotsAutoTags(slots = {}) {
+  const s = slots || {};
+  const out = [];
+  const market = String(s.market || '').toLowerCase();
+  const role = String(s.role || '').toLowerCase();
+  if (role === 'wholesale' || /wholesal|批发|importer|distributor/.test(market)) out.push('批发');
+  if (role === 'retailer' || /retail|store|shop|门店|实体店/.test(market)) out.push('门店');
+  if (role === 'dropship') out.push('电商');
+  if (role === 'personal' || /personal|自用/.test(market)) out.push('个人自用');
+  if (/e-?commerce|online|amazon|shopify|ebay|tiktok|电商|网店|独立站/.test(market)) out.push('电商');
+  if (/brand|oem|odm|品牌/.test(market)) out.push('品牌');
+  if (s.custom === true) out.push('定制');
+  if (s.timeline === 'lt1m') out.push('急单');
+  return out;
+}
+export function mergeTags(oldTags, newTags, grade, slots = {}) {
   const list = String(oldTags || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const add = (raw) => {
+    const t = String(raw || '').trim().slice(0, 12);
+    if (!t) return;
+    if (/(?:已成交|已付款|已报价|已发货|已收款|已寄样|已认证|confirmed|quoted|won|paid|shipped|delivered|certified)/i.test(t)) return;
+    if (!list.some((x) => x.toLowerCase() === t.toLowerCase())) list.push(t);
+  };
   for (const raw of Array.isArray(newTags) ? newTags : []) {
     const t = String(raw || '').trim().slice(0, 12);
-    if (/(?:已成交|已付款|已报价|已发货|已收款|已寄样|已认证|confirmed|quoted|won|paid|shipped|delivered|certified)/i.test(t)) continue;
-    if (t && !list.some((x) => x.toLowerCase() === t.toLowerCase())) list.push(t);
+    // AI 产出的标签只接受白名单内的画像标签，避免模型随手造词把标签栏弄乱
+    if (AI_TAG_WHITELIST.includes(t)) add(t);
   }
-  if (grade === 'A' && !list.includes('高意向')) list.push('高意向');
-  if (grade === 'A' && !list.includes('待报价') && !list.includes('已报价') && !list.includes('已成交')) list.push('待报价');
+  for (const t of slotsAutoTags(slots)) add(t);
+  if (grade === 'A') { add('高意向'); add('待报价'); }
   return list.slice(0, 16).join(',');
 }
 
@@ -1722,8 +1746,9 @@ function applyAiProfile(jid, contact, parsed, lead) {
   // 中文备注：人工没改过才由 AI 自动维护
   const note = String(prof.note || '').trim().slice(0, 500);
   if (note && !contact.note_manual && note !== (contact.note || '')) patch.note = note;
-  // 标签（追加去重）
-  const tags = mergeTags(contact.tags, prof.tags, lead.grade);
+  // 标签（追加去重；AI 只允许白名单画像标签 + 槽位自动派生标签）
+  const nextSlots = { ...(contact.slots || {}), ...((parsed && typeof parsed.slots === 'object' && parsed.slots) || {}) };
+  const tags = mergeTags(contact.tags, prof.tags, lead.grade, nextSlots);
   if (tags !== (contact.tags || '')) patch.tags = tags;
   return patch;
 }
@@ -2707,6 +2732,7 @@ export async function aiRespond(jid, sendWithPacing) {
     ...patch,
     slots, grade, score,
     summary: cleanSummary.slice(0, 300),
+    profile_ts: now,
     lang, status, needs_human: needsHuman || (cAfter.needs_human ? 1 : 0),
     bot_turns: (cFresh.bot_turns || 0) + 1,
     last_ts: now,

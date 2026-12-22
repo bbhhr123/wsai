@@ -158,7 +158,12 @@ const NEW_CONTACT_COLS = [
   ['ai_followup_hold_reason', "TEXT DEFAULT ''"], // future_appointment | customer_stop | human_takeover
   ['note_manual', 'INTEGER DEFAULT 0'],  // 备注是否被人工改过（1=人工锁定，AI 不覆盖）
   ['grade_manual', 'INTEGER DEFAULT 0'], // 客户等级是否人工设置（1=人工锁定，AI 自动评级不覆盖）
+  ['lost_reason', "TEXT DEFAULT ''"],    // 输单原因（stage=lost 时填写，固定选项）
+  ['lost_ts', 'INTEGER DEFAULT 0'],      // 标记流失时间（ms）
+  ['profile_ts', 'INTEGER DEFAULT 0'],   // AI 最近一次更新画像/标签/摘要的时间（ms）
 ];
+// 输单原因固定选项（前后端与接口校验共用）
+export const LOST_REASONS = ['价格太高', '交期/运费', '付款方式', '规格/质量不符', '已选别家', '暂无需求', '失联未回复', '其他'];
 for (const [col, def] of NEW_CONTACT_COLS) {
   if (!contactCols.has(col)) {
     try { db.exec(`ALTER TABLE contacts ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] 迁移列失败', col, e.message); }
@@ -747,7 +752,7 @@ export function salesBoard({filter='all',page=1,q=''}={}){
 /** 单个会话的轻量版本号（联系人字段 + 消息数/最后时间/译文长度/回应/星标/置顶/删除 + 事件数） */
 export function threadVersion(jid) {
   try {
-    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,grade_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread FROM contacts WHERE jid = ?`).get(jid);
+    const c = db.prepare(`SELECT code,name,first_name,last_name,saved,wa_saved,wa_confirmed,auto_translate,stage,deal_value,note,note_manual,grade_manual,tags,follow_up_at,follow_up_note,country,country_code,tz,summary,score,grade,status,needs_human,lang,last_ts,bot_turns,ai_followups,ai_next_followup_at,source_ad,slots,phone,unread,lost_reason,lost_ts,profile_ts FROM contacts WHERE jid = ?`).get(jid);
     const m = db.prepare(`SELECT COUNT(*) n, COALESCE(MAX(ts),0) mt, COALESCE(SUM(length(COALESCE(translated,''))),0) tl,
       COALESCE(SUM(length(COALESCE(media,''))),0) ml,
       COALESCE(SUM(length(COALESCE(meta,''))),0) ml2,
@@ -782,6 +787,23 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   const lim = Math.max(1, Math.min(2000, Number(limit) || 500));
   const sql = `${contactWithAlert} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;
   return db.prepare(sql).all(...args).map((r) => ({ ...r, slots: safeParse(r.slots, {}) }));
+}
+
+/** 商机漏斗 + 输单原因统计（阶段分布、各阶段意向金额、流失原因分布、最近流失客户） */
+export function funnelStats() {
+  const stages = ['new', 'contacted', 'quoted', 'sampling', 'won', 'lost'];
+  const rows = db.prepare("SELECT COALESCE(NULLIF(stage,''),'new') AS stage, COUNT(*) AS n, COALESCE(SUM(deal_value),0) AS v FROM contacts GROUP BY 1").all();
+  const map = Object.fromEntries(rows.map((r) => [r.stage, r]));
+  const funnel = stages.map((s) => ({ stage: s, count: Number(map[s]?.n || 0), value: Math.round(Number(map[s]?.v || 0) * 100) / 100 }));
+  const totalContacts = db.prepare('SELECT COUNT(*) AS n FROM contacts').get().n || 0;
+  const lostTotal = funnel.find((x) => x.stage === 'lost')?.count || 0;
+  let lostReasons = [];
+  let lostRows = [];
+  try {
+    lostReasons = db.prepare("SELECT COALESCE(NULLIF(lost_reason,''),'未填写') AS reason, COUNT(*) AS n FROM contacts WHERE stage='lost' GROUP BY 1 ORDER BY n DESC, reason").all().map((r) => ({ reason: r.reason, count: r.n }));
+    lostRows = db.prepare("SELECT jid,code,name,phone,country,lost_reason,deal_value,last_ts,lost_ts,summary,note FROM contacts WHERE stage='lost' ORDER BY COALESCE(NULLIF(lost_ts,0),last_ts,0) DESC LIMIT 60").all();
+  } catch {}
+  return { stages: funnel, total: totalContacts, lostTotal, lostReasons, lostRows, reasons: LOST_REASONS, now: Date.now() };
 }
 
 export function contactStats() {

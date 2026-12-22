@@ -476,6 +476,19 @@ app.post('/api/contacts/:jid/profile', async (c) => {
       events.push(['stage', `阶段改为：${STAGE_LABELS[old.stage || 'new'] || '新询盘'} → ${STAGE_LABELS[body.stage]}`]);
     }
   }
+  // 输单原因：仅接受固定选项；阶段进入 lost 记录时间，离开 lost 清空原因与时间
+  const nextStage = patch.stage || old.stage || 'new';
+  if (typeof body.lost_reason === 'string') {
+    const rawReason = body.lost_reason.trim();
+    const lr = db.LOST_REASONS.includes(rawReason) ? rawReason : '';
+    if (lr !== (old.lost_reason || '')) { patch.lost_reason = lr; events.push(['stage', lr ? `输单原因：${lr}` : '清空输单原因']); }
+  }
+  if (nextStage === 'lost') {
+    if ((old.stage || 'new') !== 'lost' || !old.lost_ts) patch.lost_ts = old.lost_ts || Date.now();
+  } else if (old.stage === 'lost' || old.lost_ts) {
+    patch.lost_ts = 0;
+    if (patch.lost_reason === undefined) patch.lost_reason = '';
+  }
   if (body.deal_value !== undefined) {
     const dv = Math.max(0, Math.min(1e8, Number(body.deal_value) || 0));
     if (dv !== Number(old.deal_value || 0)) { patch.deal_value = Math.round(dv * 100) / 100; events.push(['note', `意向金额：$${patch.deal_value}`]); }
@@ -1021,6 +1034,7 @@ app.get('/api/fx', async (c) => {
 
 registerTrade(app, db);
 app.get('/api/sales-board',c=>{c.header('Cache-Control','private, no-store');return c.json(db.salesBoard(c.req.query()))});
+app.get('/api/funnel',c=>{c.header('Cache-Control','private, no-store');return c.json(db.funnelStats())});
 app.get('/api/sales-board/check',c=>{
   c.header('Cache-Control','private, no-store');
   return c.json({eligible:db.canDraftQuote(c.req.query('jid'))});

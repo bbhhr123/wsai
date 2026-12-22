@@ -1739,3 +1739,40 @@ input, textarea, select { box-sizing: border-box; }
  #appView .add-contact-actions{width:auto}
  #appView .add-contact-actions .btn.sm{padding:6px;font-size:12px}
 }
+
+/* v0.7.45 商机漏斗 + AI 画像标签 */
+.info-tags-row { width: 100%; display: flex; flex-wrap: wrap; gap: 4px; margin: -2px 0 4px; }
+.info-tag-btn { cursor: pointer; font-family: inherit; background: rgba(139, 92, 246, .14); }
+.info-tag-btn:hover { background: rgba(139, 92, 246, .3); }
+.funnel-pane { padding: 18px 22px 40px; overflow: auto; flex: 1; min-height: 0; }
+.fn-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.fn-head h2 { margin: 0 0 2px; font-size: 20px; }
+.fn-stages { display: grid; grid-template-columns: repeat(6, minmax(110px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.fn-stage { display: flex; flex-direction: column; gap: 5px; padding: 12px 12px 10px; border-radius: 12px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1); border-top: 3px solid rgba(99, 102, 241, .6); }
+.fn-stage.st-new { border-top-color: #3b82f6; }
+.fn-stage.st-contacted { border-top-color: #8b5cf6; }
+.fn-stage.st-quoted { border-top-color: #f59e0b; }
+.fn-stage.st-sampling { border-top-color: #0ea5e9; }
+.fn-stage.st-won { border-top-color: #25d366; }
+.fn-stage.st-lost { border-top-color: #ef4444; }
+.fn-stage-name { font-size: 13px; opacity: .85; }
+.fn-stage-count { font-size: 26px; line-height: 1.1; }
+.fn-stage small { font-size: 12px; opacity: .7; }
+.fn-bar { display: block; height: 6px; border-radius: 6px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.fn-bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #6366f1, #22d3ee); }
+.fn-grid { display: grid; grid-template-columns: minmax(260px, 380px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.fn-card { background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .09); border-radius: 14px; padding: 14px 16px; }
+.fn-card h3 { margin: 0 0 10px; font-size: 15px; }
+.fn-reasons { display: flex; flex-direction: column; gap: 8px; }
+.fn-reason { display: grid; grid-template-columns: 108px 1fr 34px 40px; align-items: center; gap: 8px; font-size: 13px; }
+.fn-reason-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fn-reason-bar { height: 8px; border-radius: 6px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.fn-reason-bar i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #f97316, #ef4444); }
+.fn-reason small { opacity: .65; text-align: right; }
+.fn-lost-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
+.fn-lost-row { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .07); }
+.fn-lost-who, .fn-lost-why, .fn-lost-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fn-lost-who small, .fn-lost-why small, .fn-lost-meta small { opacity: .7; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fn-lost-meta { align-items: flex-end; text-align: right; }
+@media (max-width: 1100px) { .fn-stages { grid-template-columns: repeat(3, minmax(100px, 1fr)); } .fn-grid { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .fn-stages { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .fn-lost-row { grid-template-columns: 1fr; } .fn-lost-meta { align-items: flex-start; text-align: left; } .funnel-pane { padding: 12px; } }

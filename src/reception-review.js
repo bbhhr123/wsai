@@ -8,6 +8,12 @@ import { UNVERIFIED_INSTRUCTION_RE } from './reception-policy.js';
 // 与 reception-manage 启用校验同口径的经营承诺拦截，防止复盘规则把未核准承诺带进接待。
 const PROMISE_RE = /(?:免费样品|免费运费|不能承认.*AI|别说.*AI|假装真人|冒充真人|100%保证|保准|保证交期|我们是工厂|每色.{0,8}\d|定染.{0,8}\d|(?:USD|CNY|EUR|RMB|\$|¥)\s*\d|定金\s*\d|\d+\s*%\s*(?:off|折扣|定金)|\bnet\s*\d+)/i;
 
+/** 复盘/方法论补充规则安全过滤：含未核准承诺或诱导冒充的规则一律不注入接待上下文 */
+export function isSafeRuleLine(rule = '') {
+  const t = String(rule || '');
+  return !!t && !UNVERIFIED_INSTRUCTION_RE.test(t) && !PROMISE_RE.test(t);
+}
+
 /**
  * 返回与当前问题相关、且不含未核准承诺的复盘规则片段（最多 maxRules 条，总长 ≤ budget）。
  * 复用 kb.js 已验证的相关性打分（selectReviewRules），不改变既有方法卡召回。
@@ -25,7 +31,7 @@ export function reviewRulesContext(text = '', stage = '', { maxRules = 2, budget
   for (const ln of lines) {
     const rule = String(ln).replace(/^-\s*[^：:]*[：:]\s*/, '').trim();
     if (!rule || seen.has(rule.toLowerCase())) continue;
-    if (UNVERIFIED_INSTRUCTION_RE.test(rule) || PROMISE_RE.test(rule)) continue;
+    if (!isSafeRuleLine(ln)) continue;
     seen.add(rule.toLowerCase());
     out.push(ln);
     if (out.length >= maxRules) break;

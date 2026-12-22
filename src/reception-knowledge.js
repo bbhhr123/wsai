@@ -3,7 +3,61 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {ROOT} from './config.js';
 import {readReceptionMethods} from './reception-manage.js';
-import {reviewRulesContext} from './reception-review.js';
+import {reviewRulesContext, isSafeRuleLine} from './reception-review.js';
+import {loadSalesPlaybook, loadIndustryPlaybook} from './kb.js';
+import {scoreRuleCards} from './rulecards.js';
+
+// v0.7.45：把此前未接入的 56 条技能方法论（skill_methodology_v9）与行业术语/对话技巧按相关性低优先级接入同一条接待链路
+const NOTE_STOP = new Set(['the', 'and', 'for', 'you', 'your', 'with', 'this', 'that', 'are', 'can', 'what', 'how', 'have', 'has', 'was', 'were', 'not', 'but', 'from', 'they', 'them', 'our', 'its', 'please', 'need', 'want', 'price', 'good', 'very', 'will', 'would', 'could', 'should', 'about', 'there', 'here', 'when', 'which', 'who', 'why', 'all', 'any', 'one', 'two']);
+function noteTokens(value) {
+  const low = String(value || '').toLowerCase();
+  const set = new Set();
+  for (const w of low.match(/[a-z0-9]{3,}/g) || []) if (!NOTE_STOP.has(w)) set.add(w);
+  for (const seg of low.match(/[\u4e00-\u9fff]+/g) || []) for (let i = 0; i < seg.length - 1; i++) set.add(seg.slice(i, i + 2));
+  return set;
+}
+function topMatchedNotes(items, text, { limit = 2, budget = 260, minScore = 2 } = {}) {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  const q = noteTokens(t);
+  if (!q.size) return '';
+  const scored = [];
+  for (const raw of items || []) {
+    const s = typeof raw === 'string' ? raw : String(raw?.text || raw?.tip || raw?.rule || '').trim();
+    if (!s) continue;
+    const toks = noteTokens(s);
+    let sc = 0;
+    for (const w of q) if (toks.has(w)) sc += w.length >= 4 ? 2 : 1;
+    if (sc >= minScore) scored.push({ s, sc });
+  }
+  scored.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  let used = 0;
+  for (const { s } of scored) {
+    if (out.length >= limit) break;
+    const line = '- ' + s.slice(0, 220);
+    if (used + line.length + 1 > budget) continue;
+    if (!isSafeRuleLine(line)) continue;
+    out.push(line);
+    used += line.length + 1;
+  }
+  return out.join('\n');
+}
+function extraMethodologyContext(t, slots, stage, limit = 1) {
+  try {
+    const pb = loadSalesPlaybook();
+    const r = scoreRuleCards(pb, t, slots || {}, stage || '');
+    const lines = (r.lines || []).map(String).filter(isSafeRuleLine).slice(0, limit);
+    return lines.map((l) => String(l).replace(/^-\s*/, '').slice(0, 180)).join('；');
+  } catch { return ''; }
+}
+function industryNotesContext(t, limit = 1) {
+  try {
+    const ind = loadIndustryPlaybook();
+    const pool = [...(ind.product_card_policy || []), ...(ind.dialogue_tips || []), ...(ind.glossary || [])];
+    return topMatchedNotes(pool, t, { limit }).replace(/^-\s*/gm, '').replace(/\n+/g, '；').slice(0, 240);
+  } catch { return ''; }
+}
 let cache={stamp:0,data:{}};
 export function productEvidence(sku,slug){
  const file=process.env.WSAI_RECEPTION_FILE||path.join(ROOT,'data/kb/reception.json');
@@ -42,7 +96,16 @@ export function curatedSalesContext(text='',slots={},stage=''){
  // 批次1：旧库复盘规则按相关性低优先级接入，与方法卡共用同一条生效链路。
  const review=reviewRulesContext(t,stage);
  if(!methods&&!review)return '';
- return [methods,review?'复盘补充规则（优先级低于核准事实与政策，仅借鉴沟通方法，样例数字不能当政策）：\n'+review:''].filter(Boolean).join('\n');
+ const base=[methods,review?'复盘补充规则（优先级低于核准事实与政策，仅借鉴沟通方法，样例数字不能当政策）：\n'+review:''].filter(Boolean).join('\n');
+ // v0.7.45：技能方法论 56 条（规则卡评分）+ 行业库术语/对话技巧/产品卡片纪律 低优先级补充。
+ // 严格沿用原有 3 行预算：只有基础方法/复盘未占满 3 行时，才用剩余 1 行补充，绝不挤占方法卡与复盘规则。
+ const baseLines=base.split('\n').filter(Boolean).length;
+ if(baseLines>=3)return base;
+ const extra=[];
+ const skill=extraMethodologyContext(t,slots,stage,1); if(skill)extra.push(skill);
+ const notes=industryNotesContext(t,1); if(notes)extra.push(notes);
+ if(!extra.length)return base;
+ return base+'\n补充参考（低优先级，仅借鉴沟通方法与行业表达，样例数字不能当政策）：'+extra.join('；');
 }
 export function verifiedFaq(text='',all=false){
  const t=String(text),out=[];
