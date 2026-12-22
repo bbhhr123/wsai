@@ -21,7 +21,7 @@ const state = {
   infoRenderSig: '',
   events: [],
   view: 'chats',
-  kb: { data: null, lib: 'general', sectionId: '', search: '', catQ: '', editing: null, busy: false, notesLoaded: false, loadSeq: 0 },
+  kb: { data: null, lib: 'reception', sectionId: '', search: '', catQ: '', editing: null, busy: false, notesLoaded: false, loadSeq: 0 },
   customers: [],
   custFilter: 'all',
   custQ: '',
@@ -452,6 +452,8 @@ $('#tabKb').addEventListener('click', () => setView('kb'));
 $('#btnKbBack').addEventListener('click', () => setView('chats'));
 
 // ---------- 知识库管理选项卡（分类展示 + 增删改 + 补充资料与提示词） ----------
+function loadReceptionKnowledge(){return window.ReceptionKnowledge.show()}
+window.ReceptionKnowledge.init({api,toast});
 function kbCurrentLib() {
   const d = state.kb.data;
   if (!d) return null;
@@ -525,6 +527,10 @@ function renderKbItems() {
 }
 function renderKbView() {
   const lib = state.kb.lib;
+  const receptionMode=lib==='reception';
+  $('#kbReceptionPane').classList.toggle('hidden',!receptionMode);
+  $('#kbMain').classList.toggle('hidden',receptionMode);
+  if(receptionMode){kbLibButtons();loadReceptionKnowledge();return}
   const notesMode = lib === 'notes';
   kbLibButtons();
   $('#kbCats').classList.toggle('hidden', notesMode);
@@ -3318,8 +3324,8 @@ async function refreshKbStats() {
         gbText = ` · 知识库已备份 ${gb.lastSuccessAt || gb.lastAttemptAt || ''}（${gb.lastCommit}）` + (synced ? ` · GitHub 已同步 ${gb.lastGithubSyncAt || ''}` : ' · 等待推送 GitHub');
       } else gbText = ' · GitHub 备份等待首次同步';
     }
-    const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · FAQ ${k.faq || 0} 条 · 通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}${gbText}`;
-    const shortText = `通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）${gbText}`;
+    const fullText = `官网产品库 ${k.total || 0} 款 · ${k.categories || 0} 个品类 · 历史 FAQ ${k.faq || 0} 条 · 历史通用销售手册 ${pb.loaded ? pb.sections + ' 章节' : '未加载'} · 通用复盘规则 ${pb.reviewRules || 0} 条${indText} · 知识库最后更新时间：${pu}（北京时间） · 补充资料 ${k.kbNotesLen || 0} 字${d ? ' · 产品目录更新于 ' + d : ''}${gbText}`;
+    const shortText = `历史通用销售库 ${pb.version || '-'} · 行业库 ${ind.name || '箱包'}${ind.version ? '（' + ind.version + '）' : ''} · 通用规则 ${pb.reviewRules || 0} 条 / 行业规则 ${ind.reviewRules || 0} 条 · 更新 ${showU || '未记录'}（北京时间）${gbText}`;
     kbEl.innerHTML = `<span class="kb-stat-full">${esc(fullText)}</span><span class="kb-stat-short">${esc(shortText)}</span>`;
   } catch { kbEl.textContent = '知识库状态读取失败'; }
 }
@@ -3740,6 +3746,9 @@ async function copyPlainText(text) {
   return ok;
 }
 state.docs = [];
+state.docsPage=1;
+state.docsPagination={page:1,pages:1,total:0};
+let docsLoadSequence=0;
 state.docsTab = 'quotation';
 state.editingDocId = 0;
 state.editingDocType = '';
@@ -3759,9 +3768,17 @@ function fillCurSelects() {
 }
 
 async function loadDocs(skipCustomers = false) {
+  const sequence=++docsLoadSequence;
   try {
-    const d = await api('/api/docs'); state.docs = d.docs || [];
-    if (!skipCustomers || !state.docCustomers.length) state.docCustomers = (await api('/api/contacts?limit=2000')).contacts || [];
+    const params=new URLSearchParams({page:String(state.docsPage),type:state.docsTab==='pi'?'pi':'quotation',q:$('#docSearch').value.trim(),status:$('#docStatusFilter').value});
+    const d = await api('/api/docs?'+params);
+    if(sequence!==docsLoadSequence)return;
+    state.docs = d.docs || [];state.docsPagination=d.pagination||{page:1,pages:1,total:state.docs.length};state.docsPage=state.docsPagination.page;
+    if (!skipCustomers || !state.docCustomers.length){
+      const contacts=await api('/api/contacts?limit=2000');
+      if(sequence!==docsLoadSequence)return;
+      state.docCustomers=contacts.contacts||[];
+    }
     renderDocs(); fillDocCustomerSelect();
     // 从右侧客户栏跳转：直接为该客户新建报价单/PI，或打开已有单证编辑
     if (state.pendingDocCustomer) {
@@ -3773,7 +3790,7 @@ async function loadDocs(skipCustomers = false) {
       const id = state.pendingDocEdit; state.pendingDocEdit = 0;
       editDoc(id);
     }
-  } catch {}
+  } catch(e) {if(sequence===docsLoadSequence)toast(e.message||'单证加载失败')}
 }
 
 function fillDocCustomerSelect() {
@@ -3786,19 +3803,27 @@ function fillDocCustomerSelect() {
   sel.value = cur || '';
 }
 
+window.TradeUI.init({api,toast,chat:jid=>{setView('chats');openChat(jid)}});
 function renderDocs() {
   const body = $('#docsBody'); if (!body) return;
   const isFx = state.docsTab === 'fx';
-  $('#docsListPane').classList.toggle('hidden', isFx || !$('#docEditor').classList.contains('hidden'));
+  const isTrade = state.docsTab === 'trade';
+  $('#tradePane').classList.toggle('hidden',!isTrade);
+  $('#docsListPane').classList.toggle('hidden', isTrade || isFx || !$('#docEditor').classList.contains('hidden'));
   $('#fxPane').classList.toggle('hidden', !isFx);
-  $('#btnNewDoc').classList.toggle('hidden', isFx);
+  $('#btnNewDoc').classList.toggle('hidden', isTrade || isFx);
   document.querySelectorAll('#docsTabs .chip').forEach((b) => b.classList.toggle('active', b.dataset.dt === state.docsTab));
+  if (isTrade) { window.TradeUI.show(); return; }
   if (isFx) return;
   const list = (state.docs || []).filter((d) => (d.type === 'pi' ? 'pi' : 'quotation') === state.docsTab);
   const typeLabel = state.docsTab === 'pi' ? '形式发票 PI' : '报价单';
   $('#btnNewDoc').textContent = `+ 新建${typeLabel}`;
+  const pg=state.docsPagination;
+  $('#docPageInfo').textContent='共 '+pg.total+' 张 · 第 '+pg.page+' / '+pg.pages+' 页';
+  $('#docPagePrev').disabled=pg.page<=1;
+  $('#docPageNext').disabled=pg.page>=pg.pages;
   if (!list.length) {
-    body.innerHTML = `<tr><td colspan="9" class="muted" style="text-align:center;padding:30px">还没有${typeLabel}，点右上角「+ 新建」开始</td></tr>`;
+    body.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center;padding:30px">没有匹配的单证，可以调整搜索或新建单证</td></tr>';
     return;
   }
   body.innerHTML = list.map((d) => `<tr data-id="${d.id}">
@@ -3811,6 +3836,7 @@ function renderDocs() {
     <td><select class="doc-status-sel" data-id="${d.id}">${Object.entries(DOC_STATUS).map(([k, v]) => `<option value="${k}" ${d.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
     <td>${fmtDateTime(d.updated_ts)}</td>
     <td class="doc-ops">
+      ${d.type === 'quotation' && d.status !== 'draft' ? '<button class="btn sm" data-dact="convert" data-id="'+d.id+'">转 PI</button>' : ''}
       <button class="btn sm" data-dact="edit" data-id="${d.id}">编辑</button>
       <button class="btn sm" data-dact="print" data-id="${d.id}">打印</button>
       <button class="btn sm" data-dact="copy" data-id="${d.id}" title="复制排版好的文字报价，直接粘贴到 WhatsApp">复制文字</button>
@@ -3820,6 +3846,7 @@ function renderDocs() {
 }
 
 function setDocsTab(dt) {
+  state.docsPage=1;
   state.docsTab = dt;
   closeDocEditor(true);
   renderDocs();
@@ -3832,10 +3859,17 @@ $('#docsTabs').addEventListener('click', (e) => {
   setDocsTab(b.dataset.dt);
 });
 
+$('#docFilters').addEventListener('submit',e=>{e.preventDefault();state.docsPage=1;loadDocs(true)});
+$('#docStatusFilter').addEventListener('change',()=>{state.docsPage=1;loadDocs(true)});
+$('#docPagePrev').addEventListener('click',()=>{if(state.docsPage>1){state.docsPage--;loadDocs(true)}});
+$('#docPageNext').addEventListener('click',()=>{if(state.docsPage<state.docsPagination.pages){state.docsPage++;loadDocs(true)}});
 $('#docsBody').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-dact]'); if (!b) return;
   const id = Number(b.dataset.id);
   if (b.dataset.dact === 'edit') editDoc(id);
+  else if (b.dataset.dact === 'convert') {
+    try { await window.TradeUI.convert(id); setDocsTab('pi'); } catch(e) { toast(e.message); }
+  }
   else if (b.dataset.dact === 'print') window.open(`/api/docs/${id}/print`, '_blank');
   else if (b.dataset.dact === 'copy') {
     try {
@@ -3992,8 +4026,8 @@ function addDocItemRow(it = {}) {
   const tr = document.createElement('tr');
   const pCny = it.price_cny !== undefined && it.price_cny !== null ? Number(it.price_cny) : (Number(it.price) || 0);
   tr.innerHTML = `
-    <td><input class="di-desc" maxlength="200" placeholder="如：Custom Laptop Bag" value="${esc(it.desc || '')}"></td>
-    <td><input class="di-spec" maxlength="200" placeholder="材质 / 尺寸 / 颜色" value="${esc(it.spec || '')}"></td>
+    <td><textarea class="di-desc" rows="2" maxlength="200" aria-label="商品名称" placeholder="如：Custom Laptop Bag">${esc(it.desc || '')}</textarea></td>
+    <td><textarea class="di-spec" rows="2" maxlength="200" aria-label="商品规格" placeholder="材质 / 尺寸 / 颜色">${esc(it.spec || '')}</textarea></td>
     <td><input class="di-qty" type="number" min="0" step="any" value="${it.qty ?? 0}"></td>
     <td><input class="di-unit" maxlength="20" value="${esc(it.unit || 'pcs')}"></td>
     <td><input class="di-price" type="number" min="0" step="any" title="人民币出厂单价，系统按汇率折算成所选报价币种" placeholder="¥ 人民币" value="${pCny}"></td>
@@ -4001,6 +4035,10 @@ function addDocItemRow(it = {}) {
     <td><button class="btn sm di-del" title="删除该行">✕</button></td>`;
   tr.querySelector('.di-del').addEventListener('click', () => { tr.remove(); if (!tb.children.length) addDocItemRow({ unit: 'pcs' }); recalcDocTotals(); });
   tb.appendChild(tr);
+  for (const field of tr.querySelectorAll('textarea')) {
+    const fit=()=>{field.style.height='auto';field.style.height=Math.max(64,field.scrollHeight+3)+'px'};
+    field.addEventListener('input',fit);requestAnimationFrame(fit);
+  }
   recalcDocTotals();
 }
 

@@ -457,6 +457,14 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
 }
 
 export function updateContact(jid, fields) {
+  // 普通状态切换、异步旧任务和合并操作不能撤销明确退订。
+  if ('ai_followup_hold' in fields || 'ai_followup_hold_reason' in fields || fields.status === 'ai' || fields.ai_next_followup_at) {
+    const prev = getContact(jid);
+    if (prev?.ai_followup_hold_reason === 'customer_stop') {
+      fields = { ...fields, status: 'human', ai_next_followup_at: 0, ai_followup_hold: 1,
+        ai_followup_hold_ts: prev.ai_followup_hold_ts, ai_followup_hold_reason: 'customer_stop' };
+    }
+  }
   const keys = Object.keys(fields).filter((k) => k !== 'jid' && k !== 'slots');
   const sets = keys.map((k) => `${k} = ?`);
   const vals = keys.map((k) => fields[k]);
@@ -577,10 +585,12 @@ export function mergeContactJid(fromJid, toJid) {
           ai_followup_hold_ts: Math.max(Number(a.ai_followup_hold_ts) || 0, Number(b.ai_followup_hold_ts) || 0),
           ai_followup_hold_reason: (() => {
             const ra = String(a.ai_followup_hold_reason || ''), rb = String(b.ai_followup_hold_reason || '');
+            if ([ra, rb].includes('customer_stop')) return 'customer_stop';
             const strong = [ra, rb].find((r) => r && r !== 'human_takeover');
             return strong || ra || rb || '';
           })(),
         };
+        if (merged.ai_followup_hold_reason === 'customer_stop') Object.assign(merged, { status: 'human', ai_followup_hold: 1, ai_next_followup_at: 0 });
         const cols = Object.keys(merged);
         db.prepare(`UPDATE contacts SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE jid = ?`).run(...cols.map((k) => merged[k]), toJid);
         db.prepare('DELETE FROM contacts WHERE jid = ?').run(fromJid);
@@ -1137,7 +1147,7 @@ function nextDocNo(type) {
   const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
   const ym = `${d.getFullYear()}${pad(d.getMonth() + 1)}`;
   const prefix = `${type === 'pi' ? 'PI' : 'Q'}-${ym}-`;
-  const row = db.prepare('SELECT doc_no FROM docs WHERE doc_no LIKE ? ORDER BY doc_no DESC LIMIT 1').get(prefix + '%');
+  const row = db.prepare('SELECT doc_no FROM docs WHERE doc_no LIKE ? ORDER BY CAST(substr(doc_no, ?) AS INTEGER) DESC LIMIT 1').get(prefix + '%',prefix.length+1);
   let seq = 1;
   if (row) { const m = String(row.doc_no).slice(prefix.length).match(/^(\d+)/); if (m) seq = Number(m[1]) + 1; }
   return prefix + String(seq).padStart(3, '0');
@@ -1145,6 +1155,26 @@ function nextDocNo(type) {
 
 export function listDocs() {
   return db.prepare('SELECT id, type, doc_no, customer_jid, customer_name, customer_company, customer_country, currency, base_currency, fx_rate, incoterm, total, status, created_ts, updated_ts FROM docs ORDER BY updated_ts DESC LIMIT 500').all();
+}
+export function listDocsPage({q='',type='',status='',page=1,pageSize=50}={}) {
+  page=Number(page);pageSize=Number(pageSize);
+  if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>100)throw Error('分页参数无效');
+  if(type&&!['quotation','pi'].includes(type))throw Error('单证类型无效');
+  if(status&&!['draft','sent','confirmed'].includes(status))throw Error('单证状态无效');
+  q=String(q).trim();if(q.length>120)throw Error('搜索内容最多 120 个字符');
+  const where=[],args=[];
+  if(type){where.push('type=?');args.push(type)}
+  if(status){where.push('status=?');args.push(status)}
+  if(q){
+    const pattern='%'+q.replace(/[\\%_]/g,'\\$&')+'%';
+    where.push("(doc_no LIKE ? ESCAPE '\\' OR customer_name LIKE ? ESCAPE '\\' OR customer_company LIKE ? ESCAPE '\\' OR customer_country LIKE ? ESCAPE '\\' OR customer_email LIKE ? ESCAPE '\\' OR customer_phone LIKE ? ESCAPE '\\')");
+    args.push(...Array(6).fill(pattern));
+  }
+  const filter=where.length?' WHERE '+where.join(' AND '):'';
+  const total=db.prepare('SELECT count(*) n FROM docs'+filter).get(...args).n;
+  const pages=Math.max(1,Math.ceil(total/pageSize));page=Math.min(page,pages);
+  const docs=db.prepare('SELECT id,type,doc_no,customer_jid,customer_name,customer_company,customer_country,currency,base_currency,fx_rate,incoterm,total,status,created_ts,updated_ts FROM docs'+filter+' ORDER BY updated_ts DESC,id DESC LIMIT ? OFFSET ?').all(...args,pageSize,(page-1)*pageSize);
+  return {docs,pagination:{page,pageSize,total,pages}};
 }
 export function listDocsByCustomer(jid, limit = 50) {
   try {
@@ -1180,6 +1210,7 @@ export function getDoc(id) {
 export function saveDoc(input = {}) {
   const id = Number(input.id) || 0;
   const old = id ? getDoc(id) : null;
+  if (id && !old) throw new Error('单据不存在，请刷新后重试');
   const type = input.type === 'pi' ? 'pi' : 'quotation';
   const currency = String(input.currency || 'USD').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || 'USD';
   const baseCurrency = input.base_currency === 'CNY' ? 'CNY' : '';

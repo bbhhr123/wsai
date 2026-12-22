@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
+import { registerTrade } from './trade-routes.js';
+import {cards,verifiedFaq} from './reception-knowledge.js';
+import {receptionManage,updateReceptionMethod} from './reception-manage.js';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
@@ -510,8 +513,8 @@ app.post('/api/contacts/:jid/status', async (c) => {
     patch.bot_turns = 0; patch.needs_human = 0;
     patch.ai_next_followup_at = 0; // 不清零 ai_followups / ai_followup_done：达到上限后永久不再自动沉默跟进
     // 交还 AI 只解除「人工接管」暂停；客户明确约定未来再聊的暂停仍然保留，不安排沉默跟进。
-    // 客户明确停联（customer_stop）后，人工把状态改回 AI 视为人工判断恢复，解除停联锁。
-    const keepHold = !!(curContact.ai_followup_hold && curContact.ai_followup_hold_reason && curContact.ai_followup_hold_reason !== 'human_takeover' && curContact.ai_followup_hold_reason !== 'customer_stop');
+    if (curContact.ai_followup_hold_reason === 'customer_stop') return c.json({ error: '客户已明确停联，不能直接恢复 AI 托管。' }, 409);
+    const keepHold = !!(curContact.ai_followup_hold && curContact.ai_followup_hold_reason && curContact.ai_followup_hold_reason !== 'human_takeover');
     patch.ai_followup_hold = keepHold ? 1 : 0;
     patch.ai_followup_hold_ts = keepHold ? (Number(curContact.ai_followup_hold_ts) || 0) : 0;
     patch.ai_followup_hold_reason = keepHold ? String(curContact.ai_followup_hold_reason || '') : '';
@@ -704,6 +707,12 @@ app.get('/api/kb/stats', (c) => {
 app.get('/api/kb/manage', (c) => {
   try { const kbBackup = getKbBackupStatus(); return c.json({ ...getKbManageData(), kbBackup, giteeBackup: kbBackup }); }
   catch (e) { return c.json({ error: e.message || '知识库读取失败' }, 500); }
+});
+
+app.get('/api/kb/reception',c=>{try{return c.json(receptionManage(cards,verifiedFaq('MOQ sample price deliver payment logo factory catalog',true)))}catch{return c.json({error:'接待知识读取失败，请检查知识文件'},500)}});
+app.post('/api/kb/reception',async c=>{
+ try{const body=await c.req.json();const r=updateReceptionMethod(body,cards);scheduleKbBackup('kb-edit');return c.json(r)}
+ catch(e){return c.json({error:e.message||'保存失败'},400)}
 });
 
 // 知识库分类/整库导出下载（原始条目结构，带中文文件名）
@@ -997,7 +1006,11 @@ app.get('/api/fx', async (c) => {
   return c.json(fx);
 });
 
-app.get('/api/docs', (c) => c.json({ docs: db.listDocs() }));
+registerTrade(app, db);
+app.get('/api/docs', (c) => {
+  try{return c.json(db.listDocsPage(c.req.query()))}
+  catch(e){return c.json({error:e.message},400)}
+});
 
 app.get('/api/docs/:id', (c) => {
   const doc = db.getDoc(c.req.param('id'));
@@ -1054,13 +1067,15 @@ app.get('/api/docs/:id/text', async (c) => {
 app.post('/api/docs/:id/status', async (c) => {
   let body = {};
   try { body = await c.req.json(); } catch {}
-  const doc = db.setDocStatus(c.req.param('id'), body.status);
+  let doc;
+  try { doc = db.setDocStatus(c.req.param('id'), body.status); }
+  catch { return c.json({error:'此单据已产生后续业务，请保留原始状态'},409); }
   if (!doc) return c.json({ error: '状态或单证不合法' }, 400);
   return c.json({ ok: true, doc });
 });
 
 app.delete('/api/docs/:id', (c) => {
-  return db.deleteDoc(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '单证不存在' }, 404);
+  try { return db.deleteDoc(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '单证不存在' }, 404); } catch { return c.json({error:'此单据已被引用，不能删除'},409); }
 });
 
 app.get('/api/docs/:id/print', async (c) => {
@@ -1164,6 +1179,9 @@ app.use('/*', async (c, next) => {
 app.use('/*', serveStatic({ root: './public' }));
 app.get('/', serveStatic({ path: './public/index.html' }));
 
+const localQa = process.env.WSAI_UI_FIXTURE==='1' && config.host==='127.0.0.1' && path.basename(path.dirname(config.dbFile)).startsWith('wsai-ui-');
+if (process.env.WSAI_UI_FIXTURE==='1' && !localQa) throw Error('仅允许使用隔离的本机验收数据库');
+if(!localQa){
 try { const n = db.migrateDocCountries(); if (n > 0) console.log(`[db] 已把 ${n} 张历史单证的中文国家名改为英文`); } catch {}
 startWa();
 try { sanitizeStoredKeys(); } catch (e) { console.warn('[models] 自愈清理失败:', e.message); }
@@ -1207,6 +1225,7 @@ async function aiFollowupTick() {
 setTimeout(() => { aiFollowupTick(); }, 90 * 1000).unref();
 setInterval(() => { aiFollowupTick(); }, 60 * 1000).unref();
 
+}
 serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
   console.log(`[wsai] 服务已启动 http://${config.host}:${info.port}`);
 });

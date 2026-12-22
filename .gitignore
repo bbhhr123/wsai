@@ -11,3 +11,5 @@ data/backups/
 Thumbs.db
 .kb-backups/
 kb-backup-repo/
+data/kb/reception-methods.json
+data/kb/reception-methods.json.*.tmp

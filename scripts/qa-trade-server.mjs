@@ -1,0 +1,22 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {serve} from '@hono/node-server';
+import {Hono} from 'hono';
+import {registerTrade} from '../src/trade-routes.js';
+const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'wsai-ui-'));
+process.env.DATA_DIR=tmp;
+const db=await import('../src/db.js');
+const app=new Hono();
+const svc=registerTrade(app,db);
+const pi=db.saveDoc({type:'pi',status:'confirmed',customer_name:'Synthetic Buyer',currency:'USD',items:[{desc:'Canvas backpack',qty:300,price:10}],freight:50});
+for(const name of ['Synthetic Manila','Synthetic Madrid'])db.saveDoc({type:'pi',status:'confirmed',customer_name:name,currency:'USD',items:[{desc:'Bag',qty:30,price:9}]});
+const o=svc.create({pi_id:pi.id,owner:'测试业务员',due_date:'2027-01-14'});
+svc.task({title:'核对客户确认的包装图',due_date:'2026-12-20',order_id:o.id});
+svc.supplier({name:'样例供应商'});
+app.get('/api/docs',c=>c.json({docs:db.listDocs()}));
+for(const f of ['style.css','trade.css','trade.js'])app.get('/'+f,c=>c.body(fs.readFileSync('public/'+f),200,{'Content-Type':f.endsWith('css')?'text/css':'application/javascript'}));
+app.get('/',c=>c.html('<!doctype html><html lang="zh"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/trade.css"><body><main style="height:100dvh;display:flex;flex-direction:column"><section id="tradePane" class="trade-pane"></section></main><script src="/trade.js"></script><script>TradeUI.init({api:async (p,o={})=>{let r=await fetch(p,{method:o.method,body:o.body?JSON.stringify(o.body):undefined,headers:{"Content-Type":"application/json"}}),j=await r.json();if(!r.ok)throw Error(j.error);return j},toast:console.log,chat:()=>{}});TradeUI.show()</script></body></html>'));
+const server=serve({fetch:app.fetch,port:4487,hostname:'127.0.0.1'},()=>console.log('QA UI ready'));
+function stop(){server.close();db.db.close();if(path.dirname(tmp)===os.tmpdir()&&path.basename(tmp).startsWith('wsai-ui-'))fs.rmSync(tmp,{recursive:true,force:true});process.exit(0)}
+process.on('SIGINT',stop);process.on('SIGTERM',stop);setTimeout(stop,600000).unref();

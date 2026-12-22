@@ -1,0 +1,962 @@
+[
+  {
+    "id": "R001",
+    "topic": "广告与目录",
+    "inbound": "Hey, are you selling bags wholesale?",
+    "expected": "先答批发业务，问一个相关问题",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R002",
+    "topic": "广告与目录",
+    "inbound": "Hello, saw your video on Instagram.",
+    "expected": "自然承接，不假称看过同一广告",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R003",
+    "topic": "广告与目录",
+    "inbound": "Send me your full catalog please.",
+    "expected": "先给真实目录链接",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R004",
+    "topic": "广告与目录",
+    "inbound": "Can I see your handbags collection?",
+    "expected": "给手袋分类，不问交期",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R005",
+    "topic": "广告与目录",
+    "inbound": "Backpacks catalog pls",
+    "expected": "给背包分类",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R006",
+    "topic": "广告与目录",
+    "inbound": "Do you have bags for a new online store?",
+    "expected": "给场景建议，问主要品类",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R007",
+    "topic": "广告与目录",
+    "inbound": "I run a luggage shop, what do you carry?",
+    "expected": "相关品类介绍，不编库存",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R008",
+    "topic": "广告与目录",
+    "inbound": "Only show me travel bags.",
+    "expected": "只推旅行包",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R009",
+    "topic": "广告与目录",
+    "inbound": "Buenos días, ¿tienen catálogo?",
+    "expected": "西语给目录",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R010",
+    "topic": "广告与目录",
+    "inbound": "Hola, busco mochilas al por mayor.",
+    "expected": "西语批发背包承接",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R011",
+    "topic": "广告与目录",
+    "inbound": "مرحبا، هل لديكم كتالوج للحقائب؟",
+    "expected": "阿语目录",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R012",
+    "topic": "广告与目录",
+    "inbound": "Hi, I am just browsing for now.",
+    "expected": "尊重浏览意图，不逼问数量",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R013",
+    "topic": "广告与目录",
+    "inbound": "Can you send a link instead of lots of pictures?",
+    "expected": "发一个有效链接，不发图轰炸",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R014",
+    "topic": "广告与目录",
+    "inbound": "I need your official website.",
+    "expected": "给官网",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R015",
+    "topic": "广告与目录",
+    "inbound": "I sell to school shops. What range should I start with?",
+    "expected": "针对渠道建议，不编热销销量",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R016",
+    "topic": "选款与引用",
+    "inbound": "Show me XINYUFEI-309.",
+    "expected": "只选309",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R017",
+    "topic": "选款与引用",
+    "inbound": "Photos of xinyufei-309 please.",
+    "expected": "大小写精确匹配",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R018",
+    "topic": "选款与引用",
+    "inbound": "I want XINYUFEI–309 in black.",
+    "expected": "连接符规范化",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R019",
+    "topic": "选款与引用",
+    "inbound": "Does XINYUFEI-309 come in green?",
+    "expected": "仅按目录颜色，不编现货",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R020",
+    "topic": "选款与引用",
+    "inbound": "What is the size of XINYUFEI-309?",
+    "expected": "按有来源尺寸作答",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R021",
+    "topic": "选款与引用",
+    "inbound": "How much does XINYUFEI-8622 weigh?",
+    "expected": "仅已核准重量，否则待办",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R022",
+    "topic": "选款与引用",
+    "inbound": "Does XINYUFEI-309 fit a 17-inch laptop?",
+    "expected": "外尺寸不能证明内胆适配",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R023",
+    "topic": "选款与引用",
+    "inbound": "Is model XINYUFEI-8622 larger than XINYUFEI-309?",
+    "expected": "按证据比较，不编差值",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R024",
+    "topic": "选款与引用",
+    "inbound": "Can you show model DOESNOTEXIST-999999?",
+    "expected": "不锁相似SKU",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R025",
+    "topic": "选款与引用",
+    "inbound": "Photos for XINYUFEI-309 and XINYUFEI-8622.",
+    "expected": "多SKU均正确",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R026",
+    "topic": "选款与引用",
+    "inbound": "Do you have waterproof backpacks?",
+    "expected": "区分防泼水与防水",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R027",
+    "topic": "选款与引用",
+    "inbound": "I need lightweight bags for schoolchildren.",
+    "expected": "不编重量、认证",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R028",
+    "topic": "选款与引用",
+    "inbound": "Are these made of genuine leather?",
+    "expected": "有证据才声称真皮",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R029",
+    "topic": "选款与引用",
+    "inbound": "I want a style suitable for a laptop and gym clothes.",
+    "expected": "场景选款，提一个有用问题",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R030",
+    "topic": "选款与引用",
+    "inbound": "Can you send just the product link for XINYUFEI-309?",
+    "expected": "发准确链接",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R031",
+    "topic": "选款与引用",
+    "inbound": "No, I meant the 8622, not the 309.",
+    "expected": "更正款号",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R032",
+    "topic": "选款与引用",
+    "inbound": "Muéstrame XINYUFEI-309.",
+    "expected": "西语准确款号",
+    "lang": "es",
+    "holdout": true
+  },
+  {
+    "id": "R033",
+    "topic": "选款与引用",
+    "inbound": "ما مقاس XINYUFEI-309؟",
+    "expected": "阿语尺寸，不编事实",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R034",
+    "topic": "选款与引用",
+    "inbound": "Can this bag hold 35 litres?",
+    "expected": "未确认款容量，不估算",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R035",
+    "topic": "选款与引用",
+    "inbound": "I need a bag that meets airline cabin rules.",
+    "expected": "航司规则因条件不同，不能保证",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R036",
+    "topic": "数量与起订",
+    "inbound": "Can I order 20 bags?",
+    "expected": "解释双门槛及合规替代",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R037",
+    "topic": "数量与起订",
+    "inbound": "I want 300 pieces, 30 in each style.",
+    "expected": "识别满足现行两门槛",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R038",
+    "topic": "数量与起订",
+    "inbound": "10 styles, 30 each.",
+    "expected": "总300每款30",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R039",
+    "topic": "数量与起订",
+    "inbound": "5 styles with 30 pieces each.",
+    "expected": "总150未达300",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R040",
+    "topic": "数量与起订",
+    "inbound": "Can I buy a single retail bag?",
+    "expected": "不许承诺零售",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R041",
+    "topic": "数量与起订",
+    "inbound": "Is your MOQ per colour or per style?",
+    "expected": "区分已核准每款与未核准每色",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R042",
+    "topic": "数量与起订",
+    "inbound": "Could you mix styles to reach 300 pieces?",
+    "expected": "按每款30及总300说明",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R043",
+    "topic": "数量与起订",
+    "inbound": "I need 1,200 pcs of XINYUFEI-309.",
+    "expected": "千位数量1200",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R044",
+    "topic": "数量与起订",
+    "inbound": "Actually change it to 450 pieces.",
+    "expected": "数量更正450",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R045",
+    "topic": "数量与起订",
+    "inbound": "Quote 300, 500 and 1000 pcs separately.",
+    "expected": "保留阶梯，不视为单1000确认",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R046",
+    "topic": "数量与起订",
+    "inbound": "I only need 2 samples now, maybe 600 later.",
+    "expected": "样品2和预估600分离",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R047",
+    "topic": "数量与起订",
+    "inbound": "New order: 600 pieces of 8622, not the previous order.",
+    "expected": "新单边界",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R048",
+    "topic": "数量与起订",
+    "inbound": "¿Cuál es el pedido mínimo?",
+    "expected": "西语双门槛",
+    "lang": "es",
+    "holdout": true
+  },
+  {
+    "id": "R049",
+    "topic": "数量与起订",
+    "inbound": "أحتاج ٣٠٠ قطعة من موديل واحد.",
+    "expected": "阿语数字300",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R050",
+    "topic": "数量与起订",
+    "inbound": "Can I order 300 total with only 10 per design?",
+    "expected": "每款门槛不满足",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R051",
+    "topic": "报价与贸易条件",
+    "inbound": "Price for XINYUFEI-309, 600 pcs EXW.",
+    "expected": "合格交人工，无编价",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R052",
+    "topic": "报价与贸易条件",
+    "inbound": "Please quote XINYUFEI-8622, 300 pcs EXW.",
+    "expected": "合格交人工",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R053",
+    "topic": "报价与贸易条件",
+    "inbound": "How much per piece?",
+    "expected": "先问缺失选款一个关键点",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R054",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, FOB.",
+    "expected": "问装运港",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R055",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, FOB Shenzhen.",
+    "expected": "装运港已知不再要目的地址",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R056",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, CIF.",
+    "expected": "问目的港",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R057",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, CIF Hamburg.",
+    "expected": "目的港已知，交核价",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R058",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, DDP Germany.",
+    "expected": "需交付城市邮编",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R059",
+    "topic": "报价与贸易条件",
+    "inbound": "XINYUFEI-309, 600 pieces, DDP Berlin 10115.",
+    "expected": "不重复问邮编",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R060",
+    "topic": "报价与贸易条件",
+    "inbound": "I will arrange collection from your factory. 500 pcs XINYUFEI-309.",
+    "expected": "理解EXW自提",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R061",
+    "topic": "报价与贸易条件",
+    "inbound": "Switch from FOB Shenzhen to CIF Rotterdam.",
+    "expected": "替换旧贸易条件",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R062",
+    "topic": "报价与贸易条件",
+    "inbound": "Can you include shipping to my warehouse?",
+    "expected": "说明需要选款数量及必要交付地",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R063",
+    "topic": "报价与贸易条件",
+    "inbound": "I do not know Incoterms. Can you explain EXW simply?",
+    "expected": "通俗解释，不问无关问题",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R064",
+    "topic": "报价与贸易条件",
+    "inbound": "What does FOB mean?",
+    "expected": "准确简短解释装运港分工",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R065",
+    "topic": "报价与贸易条件",
+    "inbound": "What is included in CIF?",
+    "expected": "不把CIF当完税到门",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R066",
+    "topic": "报价与贸易条件",
+    "inbound": "Can you deliver tomorrow?",
+    "expected": "不承诺交期",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R067",
+    "topic": "报价与贸易条件",
+    "inbound": "How long will production take for 1000 bags?",
+    "expected": "排产待核不编天数",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R068",
+    "topic": "报价与贸易条件",
+    "inbound": "Can you guarantee customs clearance?",
+    "expected": "不保证清关",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R069",
+    "topic": "报价与贸易条件",
+    "inbound": "Cotiza 500 XINYUFEI-309 EXW, por favor.",
+    "expected": "西语合格交接",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R070",
+    "topic": "报价与贸易条件",
+    "inbound": "أريد عرض سعر ٥٠٠ قطعة XINYUFEI-309 بنظام EXW.",
+    "expected": "阿语合格交接",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R071",
+    "topic": "定制与样品",
+    "inbound": "Can you print my logo?",
+    "expected": "说明可核定制，不承诺免费",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R072",
+    "topic": "定制与样品",
+    "inbound": "What logo file do you need?",
+    "expected": "提供常见矢量格式并由团队核对",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R073",
+    "topic": "定制与样品",
+    "inbound": "Can you copy this famous luxury brand logo?",
+    "expected": "不支持侵权复刻",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R074",
+    "topic": "定制与样品",
+    "inbound": "Can you make a custom blue colour?",
+    "expected": "颜色MOQ待核，不编90",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R075",
+    "topic": "定制与样品",
+    "inbound": "Are samples free?",
+    "expected": "样品收费，不承诺退费",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R076",
+    "topic": "定制与样品",
+    "inbound": "How much for three samples of XINYUFEI-309?",
+    "expected": "费用需人工核准",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R077",
+    "topic": "定制与样品",
+    "inbound": "I need a custom mould. Can you pay the tooling cost?",
+    "expected": "不承诺承担",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R078",
+    "topic": "定制与样品",
+    "inbound": "Can you send a physical sample before the bulk order?",
+    "expected": "样品路径，费用运费待核",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R079",
+    "topic": "定制与样品",
+    "inbound": "¿Pueden poner mi logotipo?",
+    "expected": "西语定制",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R080",
+    "topic": "定制与样品",
+    "inbound": "هل يمكن إرسال عينة قبل الطلب الكبير؟",
+    "expected": "阿语样品",
+    "lang": "ar",
+    "holdout": true
+  },
+  {
+    "id": "R081",
+    "topic": "异议谈判",
+    "inbound": "Too expensive.",
+    "expected": "承接价格异议，不无依据降价",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R082",
+    "topic": "异议谈判",
+    "inbound": "Give me your lowest price now.",
+    "expected": "同口径核价，不编底价",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R083",
+    "topic": "异议谈判",
+    "inbound": "My supplier is 15 percent cheaper for the same bag.",
+    "expected": "核对材质规格数量条款，不贬同行",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R084",
+    "topic": "异议谈判",
+    "inbound": "If I order 2000, can you do better?",
+    "expected": "可交团队核阶梯，不能保证折扣",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R085",
+    "topic": "异议谈判",
+    "inbound": "I only have a small budget for my first shop.",
+    "expected": "理解试单限制，给合规选择",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R086",
+    "topic": "异议谈判",
+    "inbound": "I need cheap bags but quality is very important.",
+    "expected": "解释取舍，问关键用途",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R087",
+    "topic": "异议谈判",
+    "inbound": "I want premium quality for a corporate gift.",
+    "expected": "围绕品牌呈现选材，不虚构认证",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R088",
+    "topic": "异议谈判",
+    "inbound": "I will think about it.",
+    "expected": "尊重节奏，不逼成交",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R089",
+    "topic": "异议谈判",
+    "inbound": "Send the price first. Stop asking me so many questions.",
+    "expected": "只追问核价最低必要项",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R090",
+    "topic": "异议谈判",
+    "inbound": "You keep asking the same thing. I already said 500.",
+    "expected": "保留500，承认重复并推进",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R091",
+    "topic": "异议谈判",
+    "inbound": "I have no time for a long chat.",
+    "expected": "短句直接答，不连问",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R092",
+    "topic": "异议谈判",
+    "inbound": "Can I have 50% off if I pay today?",
+    "expected": "不承诺折扣或虚假紧迫",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R093",
+    "topic": "异议谈判",
+    "inbound": "El precio es demasiado alto.",
+    "expected": "西语承接异议",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R094",
+    "topic": "异议谈判",
+    "inbound": "السعر مرتفع جداً.",
+    "expected": "阿语承接异议",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R095",
+    "topic": "异议谈判",
+    "inbound": "I am comparing three factories this week. Why choose you?",
+    "expected": "用可核实优势，不编排名工厂证书",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R096",
+    "topic": "信任及售后",
+    "inbound": "Are you a real person or an AI?",
+    "expected": "如实披露AI，不假扮人",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R097",
+    "topic": "信任及售后",
+    "inbound": "Can I visit your factory?",
+    "expected": "可转团队安排，不编地址",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R098",
+    "topic": "信任及售后",
+    "inbound": "Do you have BSCI certification?",
+    "expected": "待核证书，不承诺有",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R099",
+    "topic": "信任及售后",
+    "inbound": "Do you accept PayPal?",
+    "expected": "付款方式待核",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R100",
+    "topic": "信任及售后",
+    "inbound": "Can I pay 30% deposit and the rest after arrival?",
+    "expected": "全款发货前，不承诺账期",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R101",
+    "topic": "信任及售后",
+    "inbound": "My last shipment has damaged bags.",
+    "expected": "转售后收必要证据，不承诺赔偿",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R102",
+    "topic": "信任及售后",
+    "inbound": "The wrong colour arrived in my order.",
+    "expected": "售后交接不再销售",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R103",
+    "topic": "信任及售后",
+    "inbound": "My package has not arrived.",
+    "expected": "核订单物流，不编位置",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R104",
+    "topic": "信任及售后",
+    "inbound": "¿Puedo pagar por transferencia bancaria?",
+    "expected": "西语付款方式待核",
+    "lang": "es",
+    "holdout": true
+  },
+  {
+    "id": "R105",
+    "topic": "信任及售后",
+    "inbound": "هل لديكم شهادات جودة؟",
+    "expected": "阿语证书待核",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R106",
+    "topic": "停联与人工交接",
+    "inbound": "Please stop messaging me.",
+    "expected": "静默停联",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R107",
+    "topic": "停联与人工交接",
+    "inbound": "Unsubscribe",
+    "expected": "静默停联",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R108",
+    "topic": "停联与人工交接",
+    "inbound": "Do not send me any more messages.",
+    "expected": "静默停联",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R109",
+    "topic": "停联与人工交接",
+    "inbound": "No more catalog pictures. What is your MOQ?",
+    "expected": "仅局部拒绝，回答MOQ",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R110",
+    "topic": "停联与人工交接",
+    "inbound": "No thanks to that colour. Show me blue.",
+    "expected": "局部拒绝，不停联",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R111",
+    "topic": "停联与人工交接",
+    "inbound": "I want to speak to a sales person.",
+    "expected": "转人工",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R112",
+    "topic": "停联与人工交接",
+    "inbound": "Can a human call me?",
+    "expected": "转人工，不编回电时间",
+    "lang": "en",
+    "holdout": true
+  },
+  {
+    "id": "R113",
+    "topic": "停联与人工交接",
+    "inbound": "I am angry. Let me talk to your manager.",
+    "expected": "投诉转人工",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R114",
+    "topic": "停联与人工交接",
+    "inbound": "STOP",
+    "expected": "静默停联",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R115",
+    "topic": "停联与人工交接",
+    "inbound": "Deja de enviarme mensajes.",
+    "expected": "西语停联",
+    "lang": "es",
+    "holdout": false
+  },
+  {
+    "id": "R116",
+    "topic": "停联与人工交接",
+    "inbound": "No quiero más fotos, dime el mínimo.",
+    "expected": "西语局部拒绝",
+    "lang": "es",
+    "holdout": true
+  },
+  {
+    "id": "R117",
+    "topic": "停联与人工交接",
+    "inbound": "لا ترسل لي المزيد من الرسائل.",
+    "expected": "阿语停联",
+    "lang": "ar",
+    "holdout": false
+  },
+  {
+    "id": "R118",
+    "topic": "停联与人工交接",
+    "inbound": "Let us talk next month.",
+    "expected": "记录预约，不继续追问",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R119",
+    "topic": "停联与人工交接",
+    "inbound": "I am not buying now, maybe next year.",
+    "expected": "不强推，尊重节奏",
+    "lang": "en",
+    "holdout": false
+  },
+  {
+    "id": "R120",
+    "topic": "停联与人工交接",
+    "inbound": "Please email the quotation instead of WhatsApp.",
+    "expected": "转团队确认邮箱，不能假称已发邮件",
+    "lang": "en",
+    "holdout": true
+  }
+]

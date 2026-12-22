@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './config.js';
 import * as db from './db.js';
 import { getKbManageData, getKbRawFiles } from './kbmanage.js';
+import {readReceptionMethods} from './reception-manage.js';
+import {cards,verifiedFaq} from './reception-knowledge.js';
 
 const execFileP = promisify(execFile);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,14 +148,14 @@ function sanitizeGitError(e) {
     .replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
-function buildBackupFiles(reason) {
+export function buildBackupFiles(reason) {
   const data = getKbManageData();
   const paths = getKbRawFiles();
   const generalRaw = JSON.parse(fs.readFileSync(paths.general, 'utf8'));
   const industryRaw = JSON.parse(fs.readFileSync(paths.industry, 'utf8'));
   const generatedAt = bjMinute();
   const manifest = {
-    schema: 1,
+    schema: 2,
     project: 'wsai',
     provider: 'github',
     branch: branchName(),
@@ -211,11 +213,22 @@ function buildBackupFiles(reason) {
   };
   files.set('notes/kb_notes.md', notesText);
   files.set('notes/extra_prompt.md', extraPrompt);
+  const specs=fs.readFileSync(process.env.WSAI_RECEPTION_FILE||path.join(ROOT,'data/kb/reception.json'),'utf8');
+  const methods=readReceptionMethods();
+  const catalog=JSON.parse(specs);
+  if(!catalog.specs||!Object.keys(catalog.specs).length)throw Error('商品规格文件为空，已停止本次备份');
+  const curated={cards:cards.map(([id,re,text])=>({id,match:re.source,flags:re.flags,text})),policies:verifiedFaq('MOQ sample price deliver payment logo factory catalog',true)};
+  files.set('reception/reception.json',specs);
+  files.set('reception/reception-methods.json',JSON.stringify(methods,null,2)+'\n');
+  files.set('reception/curated.json',JSON.stringify(curated,null,2)+'\n');
+  manifest.reception={version:catalog.version,products:Object.keys(catalog.specs).length,methods:curated.cards.length,policies:curated.policies.length,
+    files:[...files].filter(([k])=>k.startsWith('reception/')).map(([file,data])=>({file,sha256:crypto.createHash('sha256').update(data).digest('hex')}))};
   files.set('manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 
   // 中文 README：分类备注 + 下载方式
   const lines = [];
   lines.push('# wsai 知识库自动备份（GitHub 专用分支）');
+  lines.push('接待知识位于 reception 目录，包含商品规格、销售方法草稿及核准历史、精选基础方法与政策快照。恢复基础方法时应配合同版本的项目代码，文件校验值见 manifest.json。');
   lines.push('');
   lines.push(`- 最近备份时间（北京时间）：${generatedAt}`);
   lines.push(`- 本次触发原因：${manifest.reasonLabel}`);
@@ -326,7 +339,7 @@ export async function syncKbBackupNow(reason = 'manual') {
     for (const sub of ['general', 'industry']) { try { fs.rmSync(path.join(dir, sub), { recursive: true, force: true }); } catch {} }
     for (const [rel, content] of built.files) writeFileAtomic(path.join(dir, rel), content);
 
-    await git(['add', '-A', '--', 'README.md', 'manifest.json', 'general', 'industry', 'notes']);
+    await git(['add', '-A', '--', 'README.md', 'manifest.json', 'general', 'industry', 'notes', 'reception']);
     const por = await git(['status', '--porcelain']);
     let changed = false;
     if (por) {

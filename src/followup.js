@@ -18,10 +18,12 @@ function normText(text) {
 }
 
 const STOP_PATTERNS = [
+  /^(?:please\s+)?(?:stop(?:\s+sending)?|opt\s*out|unsubscribe)(?:\s+please)?[\s.!?,。！]*$/im,
+  /(?:no\s+(?:me\s+)?(?:contactes?|escribas?|env[ií]es?\s+(?:más\s+)?mensajes)|deja\s+de\s+(?:escribirme|enviarme\s+mensajes)|لا\s+(?:ترسل\s+لي\s+(?:المزيد\s+من\s+)?(?:الرسائل|رسائل)|تتواصل\s+معي))/i,
   // 只拦截“停止联系/拒聊”的全局表达；"no need for samples"、"don't send a catalog" 属于局部拒绝，不能判停联（v0.7.40）
-  /\b(?:stop\s+(?:messaging|sending|texting|contacting|following(?:\s+up)?|whatsapp(?:ing)?)|don'?t\s+(?:message|text|contact|disturb)\s+me|do\s+not\s+(?:message|text|contact|disturb)\s+me|don'?t\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:messages?|texts?|follow[-\s]?ups?|whatsapps?)|don'?t\s+send\s+(?:me\s+)?anything|not\s+interested|no\s+longer\s+interested|remove\s+me|leave\s+me\s+alone|unsubscribe|no\s+more\s+(?:messages|follow[-\s]?ups?)|no\s+need\s+(?:to\s+(?:message|text|contact|send)|for\s+(?:any\s+)?(?:more\s+)?(?:messages|follow[-\s]?ups?)|anymore))\b/i,
+  /\b(?:stop\s+(?:messaging|sending\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:messages?|texts?|anything|whatsapps?)|texting|contacting|following(?:\s+up)?|whatsapp(?:ing)?)|don'?t\s+(?:message|text|contact|disturb)\s+me|do\s+not\s+(?:message|text|contact|disturb)\s+me|(?:don'?t|do\s+not)\s+send\s+(?:me\s+)?(?:any\s+)?(?:more\s+)?(?:messages?|texts?|follow[-\s]?ups?|whatsapps?)|(?:don'?t|do\s+not)\s+send\s+(?:me\s+)?anything|not\s+interested|no\s+longer\s+interested|remove\s+me|leave\s+me\s+alone|unsubscribe|no\s+more\s+(?:messages|follow[-\s]?ups?)|no\s+need\s+(?:to\s+(?:message|text|contact|send)|for\s+(?:any\s+)?(?:more\s+)?(?:messages|follow[-\s]?ups?)|anymore))\b/i,
   /\b(?:interest\s+nahi|nahi\s+chahiye|mat\s+bhejo|bhejna\s+band|band\s+karo|baat\s+nahi\s+karni|message\s+mat\s+karo|pareshan\s+mat\s+karo)\b/i,
-  /(?:不要发|别发了|别再发|不要再发|不需要了|没兴趣|不感兴趣|停止联系|别再联系|拉黑|删除我)/,
+  /(?:(?:不要发|别再发|不要再发)(?!送?(?:目录|图|样品|报价))|别发了|不需要了|没兴趣|不感兴趣|停止联系|别再联系|拉黑|删除我)/,
   /(?:لا\s+تراسلني|غير\s+مهتم)/i,
   /(?:не\s+пишите|не\s+интересно)/i,
 ];
@@ -58,7 +60,10 @@ const APPOINTMENT_PATTERNS = [
 export function detectStopContact(text) {
   const s = normText(text);
   if (!s) return false;
-  return STOP_PATTERNS.some((re) => re.test(s));
+  // Remove only explicit product-scoped refusals. A separate request to stop contact still wins.
+  const globalText = s.replace(/\b(?:not\s+interested|no\s+longer\s+interested)\s+in\s+(?:(?:this|that|these|those|the|your|any|more)\s+)?(?:colou?rs?|samples?|catalog(?:ue)?s?|photos?|pictures?|styles?|models?|designs?)\b/gi, '')
+    .replace(/(?:对|對)(?:这个|这款|那个|颜色|样品|目录|款式|图片)[^。！？!?;；]{0,10}(?:没兴趣|不感兴趣)/g, '');
+  return STOP_PATTERNS.some((re) => re.test(globalText));
 }
 
 /** 返回是否约定“以后/明天/看完再聊”等未来回复（高精度；不把“明天发货吗”当约定） */

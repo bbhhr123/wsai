@@ -8,6 +8,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,8 +32,10 @@ await check('前端引用条支持图片缩略图、打开原图和跳转原消�
   const html = read('public/index.html');
   const app = read('public/app.js');
   const css = read('public/style.css');
-  assert.match(html, /\/app\.js\?v=43/);
-  assert.match(html, /\/style\.css\?v=43/);
+  for(const asset of ['app.js','style.css','trade.js','trade.css','reception.js']){
+    const stamp=crypto.createHash('sha256').update(read('public/'+asset).replaceAll('\r\n','\n')).digest('hex').slice(0,16);
+    assert.ok(html.includes('/'+asset+'?v='+stamp+'"'),asset+' content version mismatch');
+  }
   for (const token of [
     'function quoteHtmlOf',
     'quote-thumb',

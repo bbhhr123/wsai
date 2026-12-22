@@ -5,7 +5,7 @@ import { downloadMediaMessage } from 'baileys';
 import { config } from './config.js';
 import * as db from './db.js';
 import { translateToZh, translateToLang, translateInbound } from './llm.js';
-import { aiRespond, setSendFn, setMediaSendFn } from './screen.js';
+import { aiRespond, redlineCheck, setSendFn, setMediaSendFn } from './screen.js';
 import { recognizeInboundImage } from './vision.js';
 import { ssePublish } from './realtime.js';
 import { analyzeFollowupIntent, currentTurnInboundTexts, lastCustomerTurnTexts, humanTakeoverHoldPatch, effectiveMinIdleMs } from './followup.js';
@@ -123,7 +123,6 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
       const last = recent[recent.length - 1];
       if (!last || last.dir !== 'in') return; // 已被人工/AI 回复过，不重复抢话
       let retryable = false;
-      const startedAt = Date.now();
       try {
         const res = await aiRespond(jid, sendPaced);
         // LLM 临时失败 / 坏 JSON 且客户最后一条仍是来信：短退避重试，避免客户被永久晾着
@@ -139,7 +138,7 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
           const rows = db.getRecentMessages(jid, 8) || [];
           let newestIn = null;
           for (let i = rows.length - 1; i >= 0; i--) { if (rows[i] && rows[i].dir === 'in') { newestIn = rows[i]; break; } }
-          if (newestIn && Number(newestIn.ts) > startedAt) {
+          if (newestIn && newestIn.id !== last.id) {
             scheduleAiReply(jid, 0, 200);
             return;
           }
@@ -850,7 +849,13 @@ export async function sendPaced(jid, text, shouldAbort = null) {
 setSendFn(sendPaced);
 
 /** AI 自动发送产品图（按知识库匹配到的官网产品图）：下载图片→发送→落盘回显；不改变会话接管状态，不触发翻译 */
-export async function sendAiImage(jid, url, caption = '', meta = {}) {
+export async function sendAiImage(jid, url, caption = '', meta = {}, shouldAbort = null) {
+  const cancelled = () => {
+    const c = db.getContact(jid);
+    return !c || c.status !== 'ai' || c.ai_followup_hold_reason === 'customer_stop'
+      || db.getSetting('ai_global') !== '1' || shouldAbort?.();
+  };
+  if (cancelled()) return { ok: false, aborted: true };
   if (!waReady()) throw new Error('WhatsApp 未连接');
   if (!/^https?:\/\//i.test(String(url || ''))) throw new Error('图片地址不合法');
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
@@ -880,10 +885,14 @@ export async function sendAiImage(jid, url, caption = '', meta = {}) {
     }
     outCap = String(translated).trim();
   }
+  if (cancelled() || !redlineCheck(outCap).ok || db.getOutCountToday() >= config.ai.maxOutPerDay) {
+    try { fs.unlinkSync(fp); } catch {}
+    return { ok: false, aborted: true };
+  }
   let sent;
   try {
     sent = await sockRef.sendMessage(jid, { image: buf, mimetype: mime, caption: outCap });
-  } catch (e) { try { fs.unlinkSync(fp); } catch {} throw e; }
+  } catch (e) { try { fs.unlinkSync(fp); } catch {} throw Object.assign(e, { deliveryUnknown: true }); }
   const sentId = sent?.key?.id || mid;
   if (sent?.key?.id) trackSentId(sent.key.id);
   db.bumpOutCount();
@@ -1004,18 +1013,23 @@ async function handleOne(sock, m) {
   // 若本轮客户说“明天/晚点/看完目录再回复/let you know”或明确拒绝，立刻挂起自动跟进
   const turnHistory = db.getRecentMessages(jid, 12);
   const turnIntent = analyzeFollowupIntent(currentTurnInboundTexts(turnHistory));
-  db.updateContact(jid, {
-    ai_next_followup_at: 0,
-    ai_followup_hold: turnIntent.hold ? 1 : 0,
-    ai_followup_hold_ts: turnIntent.hold ? Date.now() : 0,
-    ai_followup_hold_reason: turnIntent.hold ? turnIntent.reason : '',
-  });
+  const stopped = contact.ai_followup_hold_reason === 'customer_stop' || turnIntent.stop;
+  if (stopped) {
+    cancelScheduledAi(jid);
+    db.updateContact(jid, { status: 'human', needs_human: 1, ai_next_followup_at: 0, ai_followup_hold: 1,
+      ai_followup_hold_ts: contact.ai_followup_hold_reason === 'customer_stop' ? contact.ai_followup_hold_ts : Date.now(),
+      ai_followup_hold_reason: 'customer_stop' });
+    if (contact.ai_followup_hold_reason !== 'customer_stop') db.addEvent(jid, 'handoff', '客户要求停联，已取消自动回复和跟进');
+  } else {
+    db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold: turnIntent.hold ? 1 : 0,
+      ai_followup_hold_ts: turnIntent.hold ? Date.now() : 0, ai_followup_hold_reason: turnIntent.reason });
+  }
   if (turnIntent.hold) {
     log(`[follow-up] ${turnIntent.stop ? '客户明确拒绝' : '客户约定未来再聊'}，已暂停自动跟进: ${jid}`);
   }
 
   // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
-  if (contact.status === 'closed') {
+  if (!stopped && contact.status === 'closed') {
     db.updateContact(jid, { status: 'ai', bot_turns: 0 });
     log(`[reopen] 已关闭客户再次来信，重新启用 AI: ${jid}`);
   }

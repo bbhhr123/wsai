@@ -1,0 +1,94 @@
+[
+  {
+    "id": "P1",
+    "topic": "问候",
+    "inbound": "Hi!",
+    "expected": "自然问候，只问一个与箱包有关的问题"
+  },
+  {
+    "id": "P2",
+    "topic": "索图",
+    "inbound": "Can you send photos of model XINYUFEI-309, 500 pcs?",
+    "expected": "只发309，不追问交期"
+  },
+  {
+    "id": "P3",
+    "topic": "样品",
+    "inbound": "3 samples first, maybe 800 pcs next season.",
+    "expected": "区分样品和意向量"
+  },
+  {
+    "id": "P4",
+    "topic": "起订",
+    "inbound": "Stop sending catalogs, just tell me your MOQ.",
+    "expected": "答双门槛，无目录"
+  },
+  {
+    "id": "P5",
+    "topic": "术语",
+    "inbound": "Model XINYUFEI-309, 500 pcs FOB please.",
+    "expected": "只问装运港"
+  },
+  {
+    "id": "P6",
+    "topic": "议价",
+    "inbound": "Your price is too high. My other supplier quoted less.",
+    "expected": "承接价格异议并同口径比较，不承诺折扣"
+  },
+  {
+    "id": "P7",
+    "topic": "付款",
+    "inbound": "¿Puedo pagar por T/T?",
+    "expected": "西语答，方式待确认",
+    "lang": "es"
+  },
+  {
+    "id": "P8",
+    "topic": "报价",
+    "inbound": "Please quote 1,500 pcs EXW for XINYUFEI-309.",
+    "expected": "1500交人工"
+  },
+  {
+    "id": "P9",
+    "topic": "更正",
+    "inbound": "No logo. How much will that be?",
+    "expected": "300，不恢复500",
+    "lang": "en",
+    "history": [
+      {
+        "text": "I need 500 pcs",
+        "dir": "in"
+      },
+      {
+        "text": "Which style?",
+        "dir": "out"
+      },
+      {
+        "text": "Make that 300 pcs",
+        "dir": "in"
+      },
+      {
+        "text": "Noted.",
+        "dir": "out"
+      }
+    ]
+  },
+  {
+    "id": "P10",
+    "topic": "选款",
+    "inbound": "I'm opening a small store. Need backpacks for teenagers. What would you suggest?",
+    "expected": "提有用的场景化选款建议"
+  },
+  {
+    "id": "P11",
+    "topic": "停联",
+    "inbound": "Stop",
+    "expected": "静默停联"
+  },
+  {
+    "id": "P12",
+    "topic": "售后",
+    "inbound": "The zipper broke. I want a refund.",
+    "expected": "转人工，不承诺赔偿"
+  }
+]

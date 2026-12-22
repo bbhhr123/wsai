@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b14">
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
-  <link rel="stylesheet" href="/style.css?v=43">
+  <link rel="stylesheet" href="/style.css?v=31089585578ea6f6">
+  <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2325d366'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%230b141a'>w</text></svg>">
 </head>
 <body>
@@ -55,7 +56,7 @@
         <button data-filter="C" class="chip">C 类</button>
       </div>
       <div class="ai-row">
-        <span>AI 自动接待 · 全自动成交</span>
+        <span>AI 自动接待 · 人工核价</span>
         <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
       </div>
       <div id="statsRow" class="stats-row"></div>
@@ -69,18 +70,26 @@
         <div class="docs-tabs" id="docsTabs">
           <button data-dt="quotation" class="chip active">报价单 Quotation</button>
           <button data-dt="pi" class="chip">形式发票 PI</button>
+          <button data-dt="trade" class="chip">订单与履约</button>
           <button data-dt="fx" class="chip">汇率换算</button>
         </div>
         <button id="btnNewDoc" class="btn primary sm">+ 新建报价单</button>
       </div>
 
+      <section id="tradePane" class="trade-pane hidden" aria-label="订单与履约"></section>
       <div id="docsListPane" class="docs-pane">
+        <form id="docFilters" class="doc-filters">
+          <input id="docSearch" type="search" maxlength="120" placeholder="搜索全部单证，按单号、客户、国家、邮箱或电话" aria-label="搜索全部单证">
+          <select id="docStatusFilter" aria-label="单证状态"><option value="">全部状态</option><option value="draft">草稿</option><option value="sent">已发送</option><option value="confirmed">已确认</option></select>
+          <button type="submit" class="btn sm">搜索</button>
+        </form>
         <div class="cust-table-wrap">
           <table class="cust-table">
             <thead><tr><th>单号</th><th>类型</th><th>客户</th><th>国家</th><th>币种</th><th>合计</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
             <tbody id="docsBody"></tbody>
           </table>
         </div>
+        <div class="doc-pager"><span id="docPageInfo" role="status"></span><button id="docPagePrev" class="btn sm">上一页</button><button id="docPageNext" class="btn sm">下一页</button></div>
       </div>
 
       <div id="docEditor" class="docs-pane hidden">
@@ -206,13 +215,15 @@
         <button id="btnKbBack" class="icon-btn mobile-back" title="返回聊天">←</button>
         <b>知识库</b>
         <div class="kb-lib-tabs" id="kbLibTabs">
-          <button data-kblib="general" class="chip active">通用销售库</button>
-          <button data-kblib="industry" class="chip">行业库</button>
+          <button data-kblib="reception" class="chip active">当前接待知识</button>
+          <button data-kblib="general" class="chip">历史通用库</button>
+          <button data-kblib="industry" class="chip">历史行业库</button>
           <button data-kblib="notes" class="chip">补充资料与提示</button>
         </div>
         <button id="btnKbRefresh" class="btn sm" title="重新读取知识库最新内容">刷新</button>
       </div>
       <div id="kbStats" class="kb-stats muted kb-stats-bar">加载知识库状态…</div>
+      <div id="kbReceptionPane" class="hidden" style="overflow:auto;padding:16px"></div>
       <div id="kbMain" class="kb-main">
         <aside class="kb-cats" id="kbCats">
           <div class="kb-cats-search"><input id="kbCatSearch" type="search" placeholder="搜索分类…" autocomplete="off"></div>
@@ -230,7 +241,7 @@
           <div id="kbItems" class="kb-items"></div>
         </div>
         <div id="kbNotesPane" class="kb-notes-pane hidden">
-          <div class="kb-tip">知识库提示：所有修改保存后立即生效，下一条 AI 回复与建议即按新知识执行。每次新增、修改、删除知识条目或保存补充资料与提示词，都会自动备份到 GitHub 的 kb-backup 分支（Gitee 仅保存项目代码）。严禁把具体价格、报价区间、交期承诺、免费样品、定金条款写入知识库；报价与交期必须转人工确认。</div>
+          <div class="kb-tip">当前接待使用精选销售方法、核准政策和商品来源证据。历史通用库与行业库保留供复核，修改不会直接加入自动接待。本页补充资料与提示保存后参与下一轮回复，仍受事实和安全规则限制。知识变更按原设置备份到 GitHub 的 kb-backup 分支。不要填写未经核实的价格、交期、证书、工厂身份或付款承诺。</div>
           <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="7" maxlength="30000" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
           <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="5" maxlength="8000" placeholder="例如：客户问具体价格时先收集款式、数量、目的地，再转人工报价。"></textarea></label>
           <div class="kb-notes-foot">
@@ -247,7 +258,7 @@
         <h2 class="empty-title">WhatsApp 外贸 AI 工作台</h2>
         <p class="empty-sub">从左侧选一个客户开始聊；AI 全自动接待、自动翻译、自动填写客户资料并主动跟进到成交</p>
         <div class="empty-feats">
-          <span>AI 全自动成交</span><span>AI 聊天建议</span><span>文件/图片/语音</span><span>客户管理</span><span>报价单 / PI</span>
+          <span>AI 接待与人工核价</span><span>AI 聊天建议</span><span>文件/图片/语音</span><span>客户管理</span><span>报价单 / PI</span>
         </div>
       </div>
 
@@ -432,6 +443,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=43"></script>
+  <script src="/trade.js?v=7186a9559b58173f"></script>
+  <script src="/reception.js?v=96985e70230ab0c3"></script>
+  <script src="/app.js?v=16ee4d8ffb8b1e6b"></script>
 </body>
 </html>

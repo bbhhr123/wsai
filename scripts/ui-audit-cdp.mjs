@@ -11,9 +11,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const target = await (await fetch(`${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-let seq = 0; const pending = new Map();
+let seq = 0; const pending = new Map(), errors=[];
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
+  if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.text);
   if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
 };
 const send = (method, params = {}) => new Promise((res, rej) => { const id = ++seq; pending.set(id, { res, rej }); ws.send(JSON.stringify({ id, method, params })); });
@@ -42,6 +43,8 @@ await send('Runtime.enable');
 const auditExpr = `(() => {
   const out = { title: document.title, viewport: [innerWidth, innerHeight], docScrollWidth: document.documentElement.scrollWidth, docScrollHeight: document.documentElement.scrollHeight, offscreen: [], clippedX: [], clippedY: [], overlap: [] };
   const vis = (el) => {
+    // Chromium keeps layout rectangles for form controls inside collapsed details.
+    if (el.closest('details:not([open])') && !el.closest('summary')) return false;
     const cs = getComputedStyle(el); const r = el.getBoundingClientRect();
     return r.width > 1 && r.height > 1 && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) > 0.01;
   };
@@ -90,15 +93,26 @@ const auditExpr = `(() => {
     if (el.disabled) return false;
     return true;
   });
-  for (let i = 0; i < ctrls.length; i++) for (let j = i + 1; j < ctrls.length; j++) {
-    const a = ctrls[i], b = ctrls[j];
+  const boxes=ctrls.map(el=>({el,rect:el.getBoundingClientRect(),overlay:inOverlay(el)})).sort((a,b)=>a.rect.left-b.rect.left);
+  const clipCache=new WeakMap();
+  const clipAncestor = el => {
+    if(clipCache.has(el))return clipCache.get(el);
+    let p=el.parentElement,found=null;
+    while(p&&p!==document.body){
+      const cs=getComputedStyle(p);
+      if(/auto|scroll|hidden/.test(cs.overflowX+' '+cs.overflowY)&&(p.scrollWidth>p.clientWidth+1||p.scrollHeight>p.clientHeight+1)&&p!==document.querySelector('#appView')){found=p;break}
+      p=p.parentElement;
+    }
+    clipCache.set(el,found);return found;
+  };
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a=boxes[i].el,b=boxes[j].el,ra=boxes[i].rect,rb=boxes[j].rect;
+    if(rb.left>=ra.right-2)break;
     if (a.contains(b) || b.contains(a)) continue;
-    if (inOverlay(a) !== inOverlay(b)) continue;
+    if (boxes[i].overlay !== boxes[j].overlay) continue;
     // 被 overflow 裁切/滚动容器遮住的不算覆盖（比如滚动到上方的消息操作按钮）
-    const clipAncestor = (el) => { let p = el.parentElement; while (p && p !== document.body) { const cs = getComputedStyle(p); const scrollX = (cs.overflowX === 'auto' || cs.overflowX === 'scroll' || cs.overflowX === 'hidden') && p.scrollWidth > p.clientWidth + 1; const scrollY = (cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'hidden') && p.scrollHeight > p.clientHeight + 1; if ((scrollX || scrollY) && p !== document.querySelector('#appView')) return p; p = p.parentElement; } return null; };
     const ca = clipAncestor(a), cb = clipAncestor(b);
     if (ca !== cb) continue;
-    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
     const iw = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
     const ih = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
     if (iw > 2 && ih > 2) {
@@ -186,7 +200,13 @@ async function runScenarios(tag, width, height, mobile) {
   await record('customers', '11-customers');
   // 知识库管理：通用库 / 行业库 / 补充资料与提示词 / 编辑弹窗
   await ev(`document.querySelector('#tabKb')?.click()`);
-  await waitFor(`!document.querySelector('#kbView').classList.contains('hidden') && document.querySelectorAll('#kbItems .kb-item').length > 0`, 10000);
+  await ev(`document.querySelector('#kbLibTabs [data-kblib="reception"]').click()`);
+  if(!await waitFor(`document.querySelector('#kbReceptionPane [data-method]')?.offsetWidth>0 && document.querySelectorAll('#kbReceptionPane [data-method]').length===13`,6000))throw Error('Reception page not visible');
+  await record('kb-reception','11a-kb-reception');
+  await ev(`(()=>{const m=document.querySelector('[data-method="price"]');m.open=true;m.scrollIntoView()})()`);
+  await record('kb-method','11a-kb-method');
+  await ev(`document.querySelector('#kbLibTabs [data-kblib="general"]').click()`);
+  if(!await waitFor(`document.querySelector('#kbItems .kb-item')?.offsetWidth>0`,6000))throw Error('General knowledge not visible');
   await sleep(500);
   await record('kb-general', '11b-kb-general');
   await ev(`document.querySelector('#kbLibTabs [data-kblib="industry"]')?.click()`);
@@ -241,5 +261,7 @@ for (const r of reports) {
     console.log(`${name}: ${issues.length ? issues.join(' ; ') : 'ok'}`);
   }
 }
+fs.writeFileSync(path.join(OUT,'errors.json'),JSON.stringify(errors));
+if(errors.length)process.exitCode=1;
 ws.close();
 await fetch(`${CDP}/json/close/${target.id}`).catch(() => {});
