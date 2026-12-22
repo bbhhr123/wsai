@@ -54,7 +54,7 @@ try{
  for(const [name,inbound,prior]of [['partial','No need for samples. I want the catalog.',false],['first-catalog','Please send your catalog.',false],['second-catalog','Just send the full catalogue please.',true]]){
   reset();if(prior){add('in','Catalog please',Date.now()-3000);add('out','Which kind of bags?',Date.now()-2000)}
   add('in',inbound);await sc.aiRespond(jid,save);
-  check(name,sent.length===1&&sent[0].includes('https://orientcarry.com/en/products')&&!sent[0].includes('?')&&db.getContact(jid).status==='ai',sent);
+  check(name,sent.length===2&&/catalog|catálogo/i.test(sent[0])&&sent[1]==='https://orientcarry.com/en/products'&&!sent.join(' ').includes('?')&&db.getContact(jid).status==='ai',sent);
  }
  reset();add('in','What is the size and weight of XINYUFEI-8622?');await sc.aiRespond(jid,save);
  check('size-weight',/28×36×12/.test(sent.join(''))&&/0.23/.test(sent.join('')),sent);

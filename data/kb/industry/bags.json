@@ -1,85 +1,105 @@
 {
- "industry": "bags",
- "name": "箱包",
- "version": "2026-12-21-v4",
- "updatedAt": "2026-12-22T14:12:19.603Z",
- "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
- "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
- "glossary": [
-  "PU leather = PU人造革（常见中低端包袋面料，需确认厚度、手感、是否涂层）；PVC = 聚氯乙烯革（偏挺括耐磨、气味与环保要求需确认）；genuine leather = 真皮（需区分头层牛皮 full-grain/top-grain 与二层皮 split leather，价格差异大，客户说 leather 时先确认要真皮还是 PU）。",
-  "Oxford 1680D / 600D = 牛津布克重规格（数字越大越厚实耐磨，1680D 多用于工具包/电脑包/行李箱；600D 常见背包/通勤包）；polyester = 涤纶；nylon = 尼龙（更轻、耐磨、成本略高）；canvas = 帆布（棉质手感，注意缩水与克重）。",
-  "waterproof = 防水（客户说 waterproof 时要确认是面料防水涂层/防泼水 water-repellent，还是整包防水结构+防水拉链；不要笼统承诺完全防水，按工艺确认）；coated fabric = 涂层布；ripstop = 防撕裂格纹布。",
-  "lining = 里布（常见 210D polyester，可问客户是否要求加厚、品牌印花或特定颜色）；interlining = 衬布/内衬；padding = 填充棉/珍珠棉（电脑包、相机包缓冲用）；mesh = 网布（背垫、侧袋）。",
-  "hardware = 五金（拉链 zipper、拉头 puller、D扣 D-ring、狗扣 swivel snap hook、日字扣 adjuster buckle、钉扣 rivet、磁扣 magnetic snap）；需确认颜色（枪色/金色/银色/黑色）、电镀工艺与是否要求品牌拉链如 YKK。",
-  "webbing = 织带（肩带/提手常用）；shoulder strap = 肩带（可调 adjustable、加宽加厚 padded）；top handle = 手提柄；trolley handle = 拉杆；spinner wheels = 360度万向轮；telescopic handle = 伸缩拉杆。",
-  "tote bag = 托特包；handbag = 女包/手提包；shoulder bag = 单肩包；crossbody bag = 斜挎包；clutch = 手拿包；backpack = 双肩包；messenger bag = 邮差包；laptop bag = 电脑包；duffel bag = 旅行袋/健身包；waist bag = 腰包；drawstring bag = 束口袋；cosmetic bag = 化妆包；cooler bag = 保温包。",
-  "structured bag = 定型包（有底板/侧板，挺括）；soft bag = 软包；unstructured = 无定型；hobo = 月牙包/流浪包；satchel = 剑桥包/书包；bucket bag = 水桶包；mini bag = 小包；overnight bag = 短途旅行包。",
-  "dimensions = 尺寸（长×宽×高 cm，需确认长宽高顺序）；capacity = 容量（L 升）；weight = 净重（kg）；load capacity = 承重；drop length = 肩带垂直高度；pocket = 口袋（main compartment 主仓、laptop compartment 电脑隔层、front pocket 前袋、side mesh pocket 侧网袋、hidden pocket 隐藏袋、trolley sleeve 行李箱拉杆带）。",
-  "logo 工艺：screen printing 丝印、heat transfer 热转印、embroidery 刺绣、metal plate 金属牌、rubber patch 胶章、woven label 织标、debossed/embossed 压印、sublimation 数码升华；客户要做 logo 时需确认 logo 文件/位置/尺寸/颜色/工艺与数量。",
-  "OEM = 按客户设计代工；ODM = 工厂现有设计微调贴牌；private label = 贴牌；custom color = 定制颜色（尽量要 Pantone 色号）；tooling/mold fee = 开模/版费（如有需说明以业务员确认为准，AI 不报金额）。",
-  "sample = 样品/打样；sample charge = 样品费；sample lead time = 打样时间；pre-production sample = 产前样；golden sample = 确认样。客户提 sample 时不谈 MOQ，只说明样品费与运费需业务员确认，不承诺免费样品或具体金额。",
-  "MOQ = 最小起订量（每款每色每单口径需区分）；mixed color = 混色；mixed style = 混款；trial order = 试单；repeat order = 返单。客户数量达标后不再说教 MOQ；未达标时先给混款/试单等替代方案。",
-  "packing = 包装：individual polybag 独立胶袋、non-woven bag 无纺布袋、hangtag 吊牌、barcode sticker 条码贴、master carton 外箱、pcs/carton 每箱数量、carton size 箱规、gross weight 毛重、net weight 净重、CBM 体积。不要编造箱规与重量，以业务员/报价单确认。",
-  "inspection = 验货：pre-shipment inspection 出货前验货、AQL 2.5 抽检标准、QC report 质检报告、material test report 材料检测报告；客户问验货时说明可按确认样与验货标准安排，细节由业务员确认。",
-  "trade terms = 贸易术语：EXW 工厂交货、FOB 装运港船上交货、CIF 成本加保险费运费、CFR 成本加运费、DAP 目的地交货、DDP 完税后交货；客户问报价时确认数量、贸易术语与目的港后转人工报价，AI 不报数字。"
- ],
- "dialogue_tips": [
-  "客户说“good quality / high quality”很笼统时：不要只说 of course good quality；先问用途/使用场景 + 材质偏好（PU 还是牛津布/真皮）+ 目标数量，再推荐对应材质与工艺。",
-  "客户说 waterproof：先确认是日常防泼水还是户外防雨，需要什么面料涂层/防水拉链/压胶；没有确认工艺前不说“100% waterproof”。",
-  "客户说 leather：先确认 PU leather 还是 genuine leather（头层/二层），说明两者质感、耐用度与预算差异，避免报错材质。",
-  "客户已给品类+数量后问 cheapest/lowest/budget 或说 show me / Ok show me：从匹配产品里选 1~2 款真实款式，由系统发真实产品图卡片（图+名称+产品页链接），不要只说 these two styles 或只发一个产品标题气泡。",
-  "客户说 picture / photo / image / Pitcher（拼写误差）并问价：先发 1~2 张真实产品卡片或产品图，再确认数量/贸易术语/目的港；绝不空口说 Here's the photo 却没图。",
-  "客户只说 catalog / best sellers / clear photos，未给品类数量预算：先用口语化问题问清想看的品类/用途和大概数量，再按需求给最相关分类链接（客户二次坚持仍没品类再给总目录），不自动乱推某一款。",
-  "客户要做 logo/OEM：先问 logo 文件/文字、位置、尺寸、颜色、工艺（丝印/热转印/刺绣/金属牌/织标/压印）与数量，再说明可做并请业务员确认打样与费用。",
-  "客户问样品：只说明样品费与运费需业务员确认后安排，不承诺免费样品/具体金额；绝不提 MOQ；只有客户明确问起订量才说明 MOQ。",
-  "客户问 MOQ：一次说清每款 vs 每单口径；客户数量未达标先给混款/混色/试单方案，客户已达标不再重复说教。",
-  "客户问包装/装箱/运费：问清目的地与贸易术语，包装可按客户要求确认独立胶袋/吊牌/条码/外箱，箱规与运费以业务员核算为准，不编造数字。",
-  "客户发来参考图：先识别包型（tote/backpack/handbag/crossbody 等）、材质、尺寸、五金与 logo 工艺，复述确认 2~3 个关键点，再问数量与目的市场。",
-  "客户要多个品类或每个品类 Top 推荐：先确认优先级，每轮最多发 2 张真实匹配产品卡片，其余用分类链接补充；逐项核对客户点名的品类别漏，做不到就说明并给目录。",
-  "客户压价：用材质、里布、五金、做工、包装、起订量/交期等价值点解释差异，先问目标价与数量，不贬低同行，不承诺折扣，价格由业务员确认。",
-  "客户已读不回/跟进：换一个有价值的新角度（新款/新材质/新包装/热卖色），不要只发 any update / still interested。",
-  "首轮接待（Hello / Can I get more info）：口语化 1~2 句自然承接，直接问 1~2 个最关键需求（哪类包/用途 + 大概数量或定制 logo），给一两个方向让客户好回答；不要只回 How can I help you、只介绍公司或直接甩目录。"
- ],
- "product_card_policy": [
-  "客户已给品类+数量后问 cheapest / lowest / budget / affordable / best value，或说 show me / Ok show me / 看看 接受上一轮款式推荐时：必须真实推荐 1~2 款 Matched products 里的产品，由系统发真实产品图卡片（标题+产品页链接+图片），不能只回一句 \"these two styles:\" 或只发一个产品标题气泡。",
-  "客户明确说 picture / photo / image（含 Pitcher 拼写）并要价格，且已知品类+数量时：先发 1~2 张真实产品卡片或产品图，再按报价纪律确认数量/贸易术语/目的港；不能只回 \"Here's the style with photo 👇\" 却无图。",
-  "只要回复里出现 Here you go / Here are our collections / these two styles / Here's the style with photo / 发你链接 等承诺，就必须实际带真实官网链接或产品卡片；发产品卡片时 replies 只写 1 句简短介绍，绝不单独列产品标题或 /p/ 链接，避免错位气泡。",
-  "泛泛要 catalog / catalogue / best sellers / clear photos（未锁款、未给品类/数量预算）时：先用口语化问题问清想看的品类/用途和大概数量，再给最相关分类链接并请客户选 2~3 款；客户二次坚持仍没品类可给目录，不自动发随机产品卡片。",
-  "产品卡片只能从 Matched products 里选有真实图片和官网产品页的款；图片下载或发送失败时，系统会用文字补发“产品名+真实产品页链接”兜底，模型不得编造款名、价格或链接。"
- ],
- "review_rules": [
-  {
-   "id": "rv_v080_industry_1",
-   "ts": 1797948739599,
-   "createdAt": "2026-12-22 22:12",
-   "source": "v080_core_rules",
-   "reviewer": "MainAgent",
-   "scope": "industry",
-   "industry": "bags",
-   "rule": "箱包客户发图片或型号来问时，先确认看到了具体款式，再用一句口语回应并围绕用途（通勤/学生/旅行）或数量给一个具体下一步。"
-  },
-  {
-   "id": "rv_v080_industry_2",
-   "ts": 1797948739599,
-   "createdAt": "2026-12-22 22:12",
-   "source": "v080_core_rules",
-   "reviewer": "MainAgent",
-   "scope": "industry",
-   "industry": "bags",
-   "rule": "箱包推荐先问清用途和目标客群，再给 1–2 款有依据的款式方向，不堆一堆款式让客户自己挑。"
-  },
-  {
-   "id": "rv_v080_industry_3",
-   "ts": 1797948739599,
-   "createdAt": "2026-12-22 22:12",
-   "source": "v080_core_rules",
-   "reviewer": "MainAgent",
-   "scope": "industry",
-   "industry": "bags",
-   "rule": "箱包 MOQ/定制问题先问清是现货款还是定制款，再说明每款与每单起订量口径，不混着说。"
-  }
- ],
- "sources": [
-  "箱包外贸行业常用术语/材质/工艺/沟通经验归纳（内部知识库）"
- ]
+  "industry": "bags",
+  "name": "箱包",
+  "version": "2026-12-23-v5",
+  "updatedAt": "2026-12-22T18:05:27.954Z",
+  "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
+  "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
+  "glossary": [
+    "PU leather = PU人造革（常见中低端包袋面料，需确认厚度、手感、是否涂层）；PVC = 聚氯乙烯革（偏挺括耐磨、气味与环保要求需确认）；genuine leather = 真皮（需区分头层牛皮 full-grain/top-grain 与二层皮 split leather，价格差异大，客户说 leather 时先确认要真皮还是 PU）。",
+    "Oxford 1680D / 600D = 牛津布克重规格（数字越大越厚实耐磨，1680D 多用于工具包/电脑包/行李箱；600D 常见背包/通勤包）；polyester = 涤纶；nylon = 尼龙（更轻、耐磨、成本略高）；canvas = 帆布（棉质手感，注意缩水与克重）。",
+    "waterproof = 防水（客户说 waterproof 时要确认是面料防水涂层/防泼水 water-repellent，还是整包防水结构+防水拉链；不要笼统承诺完全防水，按工艺确认）；coated fabric = 涂层布；ripstop = 防撕裂格纹布。",
+    "lining = 里布（常见 210D polyester，可问客户是否要求加厚、品牌印花或特定颜色）；interlining = 衬布/内衬；padding = 填充棉/珍珠棉（电脑包、相机包缓冲用）；mesh = 网布（背垫、侧袋）。",
+    "hardware = 五金（拉链 zipper、拉头 puller、D扣 D-ring、狗扣 swivel snap hook、日字扣 adjuster buckle、钉扣 rivet、磁扣 magnetic snap）；需确认颜色（枪色/金色/银色/黑色）、电镀工艺与是否要求品牌拉链如 YKK。",
+    "webbing = 织带（肩带/提手常用）；shoulder strap = 肩带（可调 adjustable、加宽加厚 padded）；top handle = 手提柄；trolley handle = 拉杆；spinner wheels = 360度万向轮；telescopic handle = 伸缩拉杆。",
+    "tote bag = 托特包；handbag = 女包/手提包；shoulder bag = 单肩包；crossbody bag = 斜挎包；clutch = 手拿包；backpack = 双肩包；messenger bag = 邮差包；laptop bag = 电脑包；duffel bag = 旅行袋/健身包；waist bag = 腰包；drawstring bag = 束口袋；cosmetic bag = 化妆包；cooler bag = 保温包。",
+    "structured bag = 定型包（有底板/侧板，挺括）；soft bag = 软包；unstructured = 无定型；hobo = 月牙包/流浪包；satchel = 剑桥包/书包；bucket bag = 水桶包；mini bag = 小包；overnight bag = 短途旅行包。",
+    "dimensions = 尺寸（长×宽×高 cm，需确认长宽高顺序）；capacity = 容量（L 升）；weight = 净重（kg）；load capacity = 承重；drop length = 肩带垂直高度；pocket = 口袋（main compartment 主仓、laptop compartment 电脑隔层、front pocket 前袋、side mesh pocket 侧网袋、hidden pocket 隐藏袋、trolley sleeve 行李箱拉杆带）。",
+    "logo 工艺：screen printing 丝印、heat transfer 热转印、embroidery 刺绣、metal plate 金属牌、rubber patch 胶章、woven label 织标、debossed/embossed 压印、sublimation 数码升华；客户要做 logo 时需确认 logo 文件/位置/尺寸/颜色/工艺与数量。",
+    "OEM = 按客户设计代工；ODM = 工厂现有设计微调贴牌；private label = 贴牌；custom color = 定制颜色（尽量要 Pantone 色号）；tooling/mold fee = 开模/版费（如有需说明以业务员确认为准，AI 不报金额）。",
+    "sample = 样品/打样；sample charge = 样品费；sample lead time = 打样时间；pre-production sample = 产前样；golden sample = 确认样。客户提 sample 时不谈 MOQ，只说明样品费与运费需业务员确认，不承诺免费样品或具体金额。",
+    "MOQ = 最小起订量（每款每色每单口径需区分）；mixed color = 混色；mixed style = 混款；trial order = 试单；repeat order = 返单。客户数量达标后不再说教 MOQ；未达标时先给混款/试单等替代方案。",
+    "packing = 包装：individual polybag 独立胶袋、non-woven bag 无纺布袋、hangtag 吊牌、barcode sticker 条码贴、master carton 外箱、pcs/carton 每箱数量、carton size 箱规、gross weight 毛重、net weight 净重、CBM 体积。不要编造箱规与重量，以业务员/报价单确认。",
+    "inspection = 验货：pre-shipment inspection 出货前验货、AQL 2.5 抽检标准、QC report 质检报告、material test report 材料检测报告；客户问验货时说明可按确认样与验货标准安排，细节由业务员确认。",
+    "trade terms = 贸易术语：EXW 工厂交货、FOB 装运港船上交货、CIF 成本加保险费运费、CFR 成本加运费、DAP 目的地交货、DDP 完税后交货；客户问报价时确认数量、贸易术语与目的港后转人工报价，AI 不报数字。"
+  ],
+  "dialogue_tips": [
+    "客户说“good quality / high quality”很笼统时：不要只说 of course good quality；先问用途/使用场景 + 材质偏好（PU 还是牛津布/真皮）+ 目标数量，再推荐对应材质与工艺。",
+    "客户说 waterproof：先确认是日常防泼水还是户外防雨，需要什么面料涂层/防水拉链/压胶；没有确认工艺前不说“100% waterproof”。",
+    "客户说 leather：先确认 PU leather 还是 genuine leather（头层/二层），说明两者质感、耐用度与预算差异，避免报错材质。",
+    "客户已给品类+数量后问 cheapest/lowest/budget 或说 show me / Ok show me：从匹配产品里选 1~2 款真实款式，由系统发真实产品图卡片（图+名称+产品页链接），不要只说 these two styles 或只发一个产品标题气泡。",
+    "客户说 picture / photo / image / Pitcher（拼写误差）并问价：先发 1~2 张真实产品卡片或产品图，再确认数量/贸易术语/目的港；绝不空口说 Here's the photo 却没图。",
+    "客户只说 catalog / best sellers / clear photos，未给品类数量预算：先用口语化问题问清想看的品类/用途和大概数量，再按需求给最相关分类链接（客户二次坚持仍没品类再给总目录），不自动乱推某一款。",
+    "客户要做 logo/OEM：先问 logo 文件/文字、位置、尺寸、颜色、工艺（丝印/热转印/刺绣/金属牌/织标/压印）与数量，再说明可做并请业务员确认打样与费用。",
+    "客户问样品：只说明样品费与运费需业务员确认后安排，不承诺免费样品/具体金额；绝不提 MOQ；只有客户明确问起订量才说明 MOQ。",
+    "客户问 MOQ：一次说清每款 vs 每单口径；客户数量未达标先给混款/混色/试单方案，客户已达标不再重复说教。",
+    "客户问包装/装箱/运费：问清目的地与贸易术语，包装可按客户要求确认独立胶袋/吊牌/条码/外箱，箱规与运费以业务员核算为准，不编造数字。",
+    "客户发来参考图：先识别包型（tote/backpack/handbag/crossbody 等）、材质、尺寸、五金与 logo 工艺，复述确认 2~3 个关键点，再问数量与目的市场。",
+    "客户要多个品类或每个品类 Top 推荐：先确认优先级，每轮最多发 2 张真实匹配产品卡片，其余用分类链接补充；逐项核对客户点名的品类别漏，做不到就说明并给目录。",
+    "客户压价：用材质、里布、五金、做工、包装、起订量/交期等价值点解释差异，先问目标价与数量，不贬低同行，不承诺折扣，价格由业务员确认。",
+    "客户已读不回/跟进：换一个有价值的新角度（新款/新材质/新包装/热卖色），不要只发 any update / still interested。",
+    "首轮接待（Hello / Can I get more info）：口语化 1~2 句自然承接，直接问 1~2 个最关键需求（哪类包/用途 + 大概数量或定制 logo），给一两个方向让客户好回答；不要只回 How can I help you、只介绍公司或直接甩目录。"
+  ],
+  "product_card_policy": [
+    "客户已给品类+数量后问 cheapest / lowest / budget / affordable / best value，或说 show me / Ok show me / 看看 接受上一轮款式推荐时：必须真实推荐 1~2 款 Matched products 里的产品，由系统发真实产品图卡片（标题+产品页链接+图片），不能只回一句 \"these two styles:\" 或只发一个产品标题气泡。",
+    "客户明确说 picture / photo / image（含 Pitcher 拼写）并要价格，且已知品类+数量时：先发 1~2 张真实产品卡片或产品图，再按报价纪律确认数量/贸易术语/目的港；不能只回 \"Here's the style with photo 👇\" 却无图。",
+    "只要回复里出现 Here you go / Here are our collections / these two styles / Here's the style with photo / 发你链接 等承诺，就必须实际带真实官网链接或产品卡片；发产品卡片时 replies 只写 1 句简短介绍，绝不单独列产品标题或 /p/ 链接，避免错位气泡。",
+    "泛泛要 catalog / catalogue / best sellers / clear photos（未锁款、未给品类/数量预算）时：先用口语化问题问清想看的品类/用途和大概数量，再给最相关分类链接并请客户选 2~3 款；客户二次坚持仍没品类可给目录，不自动发随机产品卡片。",
+    "产品卡片只能从 Matched products 里选有真实图片和官网产品页的款；图片下载或发送失败时，系统会用文字补发“产品名+真实产品页链接”兜底，模型不得编造款名、价格或链接。"
+  ],
+  "review_rules": [
+    {
+      "id": "rv_v080_industry_1",
+      "ts": 1797948739599,
+      "createdAt": "2026-12-22 22:12",
+      "source": "v080_core_rules",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "rule": "箱包客户发图片或型号来问时，先确认看到了具体款式，再用一句口语回应并围绕用途（通勤/学生/旅行）或数量给一个具体下一步。"
+    },
+    {
+      "id": "rv_v080_industry_2",
+      "ts": 1797948739599,
+      "createdAt": "2026-12-22 22:12",
+      "source": "v080_core_rules",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "rule": "箱包推荐先问清用途和目标客群，再给 1–2 款有依据的款式方向，不堆一堆款式让客户自己挑。"
+    },
+    {
+      "id": "rv_v080_industry_3",
+      "ts": 1797948739599,
+      "createdAt": "2026-12-22 22:12",
+      "source": "v080_core_rules",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "rule": "箱包 MOQ/定制问题先问清是现货款还是定制款，再说明每款与每单起订量口径，不混着说。"
+    },
+    {
+      "id": "rv_v0810_industry_4",
+      "ts": 1797962727954,
+      "createdAt": "2026-12-23 02:05:27",
+      "source": "v0810_20-21_good_chats",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "rule": "箱包接待像熟手业务员：先热情接住客户问的包型/用途，给出 1–2 个具体方向或数量参考，再问一个容易回答的问题；不堆一堆款式、不冷淡背条款。"
+    },
+    {
+      "id": "rv_v0810_industry_5",
+      "ts": 1797962727954,
+      "createdAt": "2026-12-23 02:05:27",
+      "source": "v0810_20-21_good_chats",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "rule": "发给客户女包/背包等分类链接前，第一条先说明这是哪类包、大约多少款、下面有实拍图；第二条单独发 /c/<分类> 链接，再用 1–2 张同品类实拍图帮客户确认。"
+    }
+  ],
+  "sources": [
+    "箱包外贸行业常用术语/材质/工艺/沟通经验归纳（内部知识库）"
+  ]
 }
