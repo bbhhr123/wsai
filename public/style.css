@@ -475,6 +475,10 @@ input, textarea, select { font: inherit; color: inherit; }
 .doc-items .di-price { min-width: 112px; }
 .doc-items .di-qty { min-width: 104px; padding-inline: 7px; font-variant-numeric: tabular-nums; }
 #kbReceptionPane { flex: 1; min-height: 0; overflow-wrap: anywhere; }
+#kbReceptionPane h2 { margin: 0 0 8px; font-size: 17px; }
+#kbReceptionPane h3 { margin: 16px 0 6px; font-size: 14px; }
+#kbReceptionPane section { margin: 10px 0; padding: 8px 12px 4px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .02); }
+#kbReceptionPane section h3 { margin-top: 4px; }
 #kbReceptionPane .kb-item { margin: 8px 0; }
 #kbReceptionPane summary { cursor: pointer; padding: 6px; font-weight: 600; }
 #kbReceptionPane label { display: grid; gap: 6px; margin: 10px 0; }

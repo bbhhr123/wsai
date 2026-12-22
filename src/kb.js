@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
-import { scoreRuleCards } from './rulecards.js';
 import { curatedSalesContext, productEvidence, verifiedFaq } from './reception-knowledge.js';
 const KB_FILE = process.env.WSAI_KB_FILE || path.join(ROOT, 'data', 'kb', 'kb.json');
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');

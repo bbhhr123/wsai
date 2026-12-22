@@ -32,6 +32,11 @@ import { sseSubscribe, ssePublish, sseClientCount } from './realtime.js';
 import { getAvatar, cleanupAvatars } from './avatar.js';
 import { humanTakeoverHoldPatch, FOLLOWUP_LIMITS } from './followup.js';
 
+// 进程级兜底：未捕获的 Promise 拒绝只记录日志，不让整个 WhatsApp 接待服务退出（未捕获同步异常仍交给 PM2 重启）
+process.on('unhandledRejection', (reason) => {
+  try { console.error('[process] unhandledRejection:', reason?.stack || reason); } catch {}
+});
+
 // 单证输出前准备：把用户填写的中文商品名/公司名/备注/国家等翻成英文（带缓存），并兜底清洗残留中文
 async function englishDocContext(doc) {
   let company = {};

@@ -7,7 +7,7 @@ import { config } from './config.js';
 import * as db from './db.js';
 import { chat, extractJson, translateToLang } from './llm.js';
 import { settingSpec } from './models.js';
-import { buildKbContext, categoryDigest, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign, buildSalesPlaybookContext, getProductBySlug, findProductBySkuExact, extractExplicitSkus } from './kb.js';
+import { buildKbContext, loadKb, findMatchingProducts, siteLinks, wantsCatalogOrDesign, buildSalesPlaybookContext, getProductBySlug, findProductBySkuExact, extractExplicitSkus } from './kb.js';
 import { recordReceptionTask, hasReceptionTasks } from './reception-tasks.js';
 import {priceComparison,advanceSale,buyerSignals,guideReply,pictureLink,withdraw} from './sales-guide.js';
 import { directAnswer, UNVERIFIED_INSTRUCTION_RE } from './reception-policy.js';
@@ -1015,6 +1015,15 @@ export function buildConversationStateCard({ history = [], slots = {}, quote = n
     lines.push(`- 人工最后回复：${txt || '（人工已回复）'}${humanPending ? '（人工回复后客户尚未再发新消息 → 禁止自动跟进/抢话；仅接待客户新消息）' : ''}`);
     if (humanPending) lines.push('- 人工已接手且客户未回：AI 不得另起话题、不得编造爆款、不得自动跟进；保持人工主线。');
   }
+  // 已发过的官网链接：防止模型每轮重复贴同一目录/分类链接（客户明确再次索要才重发）
+  const sentLinks = [];
+  for (let i = hist.length - 1; i >= 0 && sentLinks.length < 3; i--) {
+    const m = hist[i];
+    if (!m || m.dir !== 'out') continue;
+    const mm = String(m.text || '').match(/https?:\/\/(?:www\.)?orientcarry\.com\/[a-z]{2,5}\/(?:c|p\/|products|custom)/gi);
+    if (mm) for (const u of mm) if (!sentLinks.includes(u)) sentLinks.push(u);
+  }
+  if (sentLinks.length) lines.push(`- 此前已发给客户的官网链接：${sentLinks.slice(0, 4).join(' | ')}。客户本轮没再明确索要目录/图片时，不要重复粘贴同一链接，也不要自动追加 Full catalog/Custom design 之类的链接；继续聊款式、用途、数量。`);
   return lines.join('\n');
 }
 
@@ -1552,7 +1561,7 @@ function buildSystemPrompt(settings, contact, kbCtx, policy = null, playbookCtx 
     '像熟悉的业务员在 WhatsApp 上随手聊天，别让客户觉得在跟机器人说话：用客户当轮语言，短句、口语、可用缩写和语气词，不用客服腔和公文腔，不堆敬语、不复读上一条。通常一到两句，每轮最多问 1–2 个真正必要的问题，能不问就不问。不重复称呼、感谢、总结。闲聊和玩笑可简短承接，不强拉采购。',
     '先解决客户最新问题，再推进一个必要动作。已明确且未变的事实不要再问。客户改口优先于旧档案。样品、预测量、备选量不等于订单。Logo 图不是选款。文字和本轮引用冲突时先澄清。',
     '嫌贵先承接顾虑，按同材质、同 Logo、同贸易条件比较。提供有证据的选择，不贬低同行，不擅自降价。小单讨论款式组合，不承诺破例。不编工厂、客户案例、证书或检验结果。',
-    '明确索目录给真实目录链接，明确品类给分类页，指定款索图只给该款。不带无关链接或硬问数量。不要未经客户选择就说某一款最适合，选款建议先谈用途和可核实规格。',
+    '明确索目录给真实目录链接，明确品类给分类页，指定款索图只给该款。同一链接已发过就不要每轮重复发，客户再次明确索要才重发。不带无关链接或硬问数量。不要未经客户选择就说某一款最适合，选款建议先谈用途和可核实规格。',
     '不擅自报价格、折扣、运费、交期、库存、适配保证、定金或收款方式。客户目标价不等于卖方报价。待核实就坦诚说明，不说已经查过，不许诺具体回复时间。客户没问样品不推寄样。',
     '客户停联、预约、投诉、要真人优先处理。实质核价交人工。EXW 需款和有效数量。FOB 要装运港，CIF/CFR 要目的港。换术语不能换用港口角色。到门先问目的城市国家，核价确有需要再补邮编。多档数量分别核价。',
     '普通货价只需明确款式和有效数量，客户要求含运费才补目的地。未选品索图询价先帮选品，不要空说稍等。海外仓、当地库存、发货地无核准证据，不断言有或没有。已问过的问题换成具体可选方案，客户只比较时不催单。',
@@ -1764,8 +1773,12 @@ export function latestIntentText(history) {
 
 // ---------- 销售纪律：先诊断需求，再决定是否给链接/产品图 ----------
 // 客户“明确索要资料/目录/设计/图片/官网”的意图（比 wantsCatalogOrDesign 更严格，避免提到 custom/design 就被当成要资料）
-const INFO_ASK_RE = /\b(?:catalog(?:ue)?|brochure|directory|website|web\s?site|photos?|pictures?|images?|pics?|portfolio|designs?|oem|odm|tasveer|tasweer|tasvir)\b|cat[aá]logo|p[aá]gina web|site web|fotos?|figuras?|صور|фото|كتالوج|каталог|сайт|目录|画册|网站|官网|设计|图片|照片|产品图|款式|dise[nñ]o|dessin|تصميم|дизайн/i;
+const INFO_ASK_RE = /\b(?:catalog(?:ue)?|brochure|directory|website|web\s?site|photos?|pictures?|images?|pics?|portfolio|tasveer|tasweer|tasvir)\b|cat[aá]logo|p[aá]gina web|site web|fotos?|figuras?|صور|фото|كتالوج|каталог|сайт|目录|画册|网站|官网|图片|照片|产品图|款式图/i;
+// 弱信息名词（款式/设计/OEM）：日常聊款也会出现（“这种款式”“还没选好款式”“做这款设计”），必须配明确请求动词才算索要资料
+const INFO_WEAK_RE = /\b(?:designs?|oem|odm)\b|设计|款式|样式|dise[nñ]o|dessin|تصميم|дизайн/i;
 const SHOW_ASK_RE = /\b(?:send|show|share|give|need|want|see|looking for|look for|recommend|have|can i|can you|please)\b|enviar|enviarme|manda|mostrar|ver|busco|necesito|tienen|puedes|envoyer|montrer|besoin|cherche|avez|pourriez|أرسل|أريد|أبحث|عندك|покаж|пришлите|нужн|ищу|есть ли|发|看|要|需要|推荐|能否|可以/i;
+// 弱名词专用：去掉 have/please 等日常词，避免 “I don't have any style to choose / 这种款式” 被误判成索要目录
+const SHOW_ASK_STRICT_RE = /\b(?:send|show|share|give|need|want|see|recommend|looking for|look for|can i|can you|could you|would you)\b|发|看|要|需要|推荐|能否|可以|给|enviar|enviarme|manda|mostrar|ver|busco|necesito|tienen|puedes|envoyer|montrer|besoin|cherche|avez|pourriez|أرسل|أريد|أبحث|عندك|покаж|пришлите|нужн|ищу|есть ли/i;
 // 客户用“Please Share / send it / 发我 / 链接发一下”等短句催发上一条承诺的资料时，同样算明确索要资料
 const SHARE_ASK_WORD_RE = /\b(?:share|send|show|link|links|collection|collections|go\s+ahead|ok(?:ay)?|sure|please)\b|发|分享|链接|发我|发一下|发过来|请发|发来|发下|enviar|env[ií]ame|manda|compartir|partager|envoyer|montrer|أرسل|شارك|пришл|скинь|покаж|gönder|paylaş|kirim|bagikan|gửi|chia\s+sẻ|ส่ง|แชร์/i;
 const SHARE_NOUN_RE = /\b(?:catalog(?:ue)?|links?|collections?|styles?|designs?|models?|products?|photos?|pictures?|images?|website|page|brochure)\b|链接|目录|系列|款式|设计|图片|产品|网站|cat[aá]logo|enlace|sitio|lien|site|كتالوج|каталог|ссылки|ссылка|katalog|sản\s+phẩm|mẫu|แบบ|สินค้า/i;
@@ -1782,6 +1795,7 @@ function explicitInfoAsk(text) {
   const p = positive || '';
   if (!p) return false;
   if (INFO_ASK_RE.test(p) && (SHOW_ASK_RE.test(p) || p.length <= 28)) return true;
+  if (INFO_WEAK_RE.test(p) && SHOW_ASK_STRICT_RE.test(p)) return true;
   // 罗马乌尔都/印地语常见短句：Pars ke pic / pic bhejo / catalog bhej do / tasveer dikhao
   return ROMAN_INFO_ASK_RE.test(p) && ROMAN_SEND_ASK_RE.test(p);
 }
@@ -1870,7 +1884,12 @@ export function communicationPreferences(history,stored={}) {
   return pref;
 }
 export function buildSalesPolicy(history, slots, matched, intentText) {
-  const asked = explicitInfoAsk(intentText) || isShareFollowupAsk(intentText, history);
+  // 本轮明确索要（explicit）与“跟着上一条承诺短句催发”（followup）分开判断：
+  // 若我方最近两条出站消息里已经发过官网链接，客户本轮又没有重新明确索要，就不再自动补链接（避免“聊两句就发一次目录”）
+  const explicitAsk = explicitInfoAsk(intentText);
+  const recentOut = (history || []).filter((m) => m && m.dir === 'out' && String(m.text || '').trim()).slice(-2);
+  const linkAlreadySent = recentOut.some((m) => /https?:\/\/(?:www\.)?orientcarry\.com\//i.test(String(m.text || '')));
+  const asked = explicitAsk || (!linkAlreadySent && isShareFollowupAsk(intentText, history));
   const askCount = infoAskCount(history);
   const s = slots || {};
   const text = String(intentText || '');

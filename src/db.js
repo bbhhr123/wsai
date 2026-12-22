@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import Database from 'better-sqlite3';
 import { config, ensureDirs } from './config.js';
-import { geoFromPhone, regionName, countryToEnglish } from './geo.js';
+import { geoFromPhone, countryToEnglish } from './geo.js';
 import { FOLLOWUP_LIMITS } from './followup.js';
 
 ensureDirs();
@@ -472,7 +472,18 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
   return { contact: getContact(jid), isNew: false };
 }
 
+let _contactCols = null;
+function contactColumns() {
+  if (!_contactCols) {
+    try { _contactCols = new Set(db.prepare('PRAGMA table_info(contacts)').all().map((c) => c.name)); }
+    catch { _contactCols = new Set(); }
+  }
+  return _contactCols;
+}
 export function updateContact(jid, fields) {
+  // 纵深防护：字段名必须真实存在于 contacts 表（防止将来调用方把外部对象的 key 直接传入拼进 SQL）
+  const cols = contactColumns();
+  fields = Object.fromEntries(Object.entries(fields || {}).filter(([k]) => k === 'slots' || cols.has(k)));
   // 普通状态切换、异步旧任务和合并操作不能撤销明确退订。
   if ('ai_followup_hold' in fields || 'ai_followup_hold_reason' in fields || fields.status === 'ai' || fields.ai_next_followup_at) {
     const prev = getContact(jid);
