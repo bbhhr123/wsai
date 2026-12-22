@@ -21,7 +21,7 @@ export function openAuthorization({file,runId,suite,model,buildSha256}){
  if(grant.approvedBy!=='user'||!String(grant.approvalReference||'').trim())throw Error('缺少用户授权依据');
  if(grant.runId!==runId||grant.model!==model||grant.suiteSha256!==suiteDigest(suite))throw Error('授权与本批次、模型或题集不一致');
  if(!buildSha256||grant.buildSha256!==buildSha256)throw Error('授权与当前代码及知识版本不一致');
- if(!Number.isSafeInteger(grant.maxRequests)||grant.maxRequests<1||grant.maxRequests>240)throw Error('授权调用次数不正确');
+ if(!Number.isSafeInteger(grant.maxRequests)||grant.maxRequests<1||grant.maxRequests>180)throw Error('授权调用次数不正确');
  const expiry=Date.parse(grant.expiresAt);
  if(!Number.isFinite(expiry)||expiry<=Date.now())throw Error('本批次授权已过期');
  if(grant.startedAt||grant.usedRequests)throw Error('本批次已使用，禁止重复运行');
@@ -49,4 +49,12 @@ export function openAuthorization({file,runId,suite,model,buildSha256}){
    grant.usedRequests++;persist();
   }
  };
+}
+
+export function remainingRequests(budget) {
+ if(!Array.isArray(budget?.calls)||budget.calls.length<272||
+    suiteDigest(budget.calls.slice(0,272))!=='e5db5f0cd7226efa40aa577c29ec042a124969f68b2c0ee3fbd4653c10b74a79'||
+    budget.limit!==50||!Number.isFinite(budget.spentUpper)||budget.spentUpper<1.6163449)
+  throw Error('历史评测账本与本次授权不匹配');
+ return Math.max(0,272+180-budget.calls.length);
 }

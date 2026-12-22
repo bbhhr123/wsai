@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS reception_alerts (
+ task_id INTEGER PRIMARY KEY, customer_jid TEXT NOT NULL, kind TEXT NOT NULL,
+ clicks INTEGER NOT NULL DEFAULT 0 CHECK(clicks BETWEEN 0 AND 2)
+);
+CREATE INDEX IF NOT EXISTS reception_alert_contact ON reception_alerts(customer_jid,kind,task_id);
 CREATE TABLE IF NOT EXISTS customer_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   jid TEXT NOT NULL,
@@ -309,8 +314,16 @@ export function geoFieldsFromPhone(phone) {
   return { country: g.name, country_code: g.code, tz: g.tz };
 }
 
+const contactWithAlert=`SELECT c.*,a.task_id AS alert_id,a.kind AS alert_kind,a.clicks AS alert_clicks
+ FROM contacts c LEFT JOIN reception_alerts a ON a.task_id=(
+ SELECT task_id FROM reception_alerts WHERE customer_jid=c.jid
+ ORDER BY (kind='quote') DESC, (kind<>'verification') DESC, task_id DESC LIMIT 1)`;
+export function acknowledgeAlert(jid,taskId,expected){
+ if(!Number.isSafeInteger(taskId)||![0,1].includes(expected))return false;
+ return db.prepare('UPDATE reception_alerts SET clicks=clicks+1 WHERE customer_jid=? AND task_id=? AND clicks=?').run(jid,taskId,expected).changes===1;
+}
 export function getContact(jid) {
-  const row = db.prepare('SELECT * FROM contacts WHERE jid = ?').get(jid);
+  const row = db.prepare(contactWithAlert+' WHERE c.jid = ?').get(jid);
   if (!row) return null;
   return { ...row, slots: safeParse(row.slots, {}) };
 }
@@ -598,7 +611,16 @@ export function mergeContactJid(fromJid, toJid) {
       db.prepare('UPDATE OR IGNORE messages SET jid = ? WHERE jid = ?').run(toJid, fromJid);
       db.prepare('DELETE FROM messages WHERE jid = ?').run(fromJid);
       db.prepare('UPDATE customer_events SET jid = ? WHERE jid = ?').run(toJid, fromJid);
-      db.prepare("UPDATE docs SET customer_jid = ? WHERE customer_jid = ?").run(toJid, fromJid);
+      db.prepare('UPDATE reception_alerts SET customer_jid=? WHERE customer_jid=?').run(toJid,fromJid);
+      const exists=t=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t);
+      if(exists('trade_tasks'))db.prepare('UPDATE trade_tasks SET customer_jid=? WHERE customer_jid=?').run(toJid,fromJid);
+      if(exists('trade_orders')){
+        db.prepare('UPDATE trade_orders SET customer_jid=? WHERE customer_jid=?').run(toJid,fromJid);
+        // Immutable issued documents retain the original customer reference.
+        db.prepare('UPDATE docs SET customer_jid=? WHERE customer_jid=? AND id NOT IN (SELECT pi_id FROM trade_orders UNION SELECT quotation_id FROM trade_conversions)').run(toJid,fromJid);
+      }else db.prepare("UPDATE docs SET customer_jid = ? WHERE customer_jid = ?").run(toJid, fromJid);
+      const alert=getContact(toJid);
+      if(alert.alert_kind&&alert.alert_kind!=='verification')updateContact(toJid,{status:'human',ai_followup_on:0,ai_next_followup_at:0,needs_human:1,ai_followup_hold:1,ai_followup_hold_reason:'human_takeover'});
     })();
     return true;
   } catch (e) { console.warn('[db] mergeContactJid:', e.message); return false; }
@@ -643,7 +665,8 @@ export function contactsVersion() {
       COALESCE(SUM(COALESCE(unicode(substr(grade,1,1)),0)+COALESCE(unicode(substr(status,1,1)),0)*3+COALESCE(unicode(substr(stage,1,1)),0)*5),0) q,
       COALESCE(SUM(length(COALESCE(name,''))+length(COALESCE(first_name,''))+length(COALESCE(last_name,''))+length(COALESCE(summary,''))+length(COALESCE(note,''))+length(COALESCE(tags,''))+length(COALESCE(grade,''))+length(COALESCE(status,''))+length(COALESCE(stage,''))+length(COALESCE(source_ad,''))+length(COALESCE(country,''))+length(COALESCE(country_code,''))+length(COALESCE(tz,''))+length(COALESCE(phone,''))+length(COALESCE(lang,''))+length(COALESCE(code,''))+length(COALESCE(follow_up_note,''))+length(COALESCE(slots,''))),0) l
       FROM contacts`).get();
-    return `${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}:${r.q}`;
+    const alerts=db.prepare('SELECT COUNT(*) n, SUM(task_id*3+clicks) v FROM reception_alerts').get();
+    return `${alerts.n}:${alerts.v}:${r.c}:${r.m}:${r.u}:${r.n}:${r.v}:${r.l}:${r.q}`;
   } catch { return String(Date.now()); }
 }
 
@@ -668,7 +691,8 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
   let where = [];
   const args = [];
   const now = Date.now();
-  if (filter === 'todo') where.push('needs_human = 1');
+  if (filter === 'quote') where.push("a.kind='quote' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
+  else if (filter === 'todo') where.push('(needs_human = 1 OR a.task_id IS NOT NULL)');
   else if (filter === 'A' || filter === 'B' || filter === 'C') { where.push('grade = ?'); args.push(filter); }
   else if (filter === 'human') where.push("status = 'human'");
   else if (filter === 'ai') where.push("status = 'ai'");
@@ -682,7 +706,7 @@ export function listContacts({ filter = 'all', q = '', limit = 500 } = {}) {
     args.push(like, like, like, like, like, like, like, like, like);
   }
   const lim = Math.max(1, Math.min(2000, Number(limit) || 500));
-  const sql = `SELECT * FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;
+  const sql = `${contactWithAlert} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY last_ts DESC LIMIT ${lim}`;
   return db.prepare(sql).all(...args).map((r) => ({ ...r, slots: safeParse(r.slots, {}) }));
 }
 
@@ -697,6 +721,7 @@ export function contactStats() {
     const st = r.stage || 'new';
     if (st in out) out[st] += r.n;
   }
+  out.pendingQuotes=db.prepare("SELECT COUNT(DISTINCT a.customer_jid) n FROM reception_alerts a JOIN contacts c ON c.jid=a.customer_jid WHERE a.kind='quote' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'").get().n;
   try { out.followup = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE follow_up_at > 0 AND follow_up_at <= ?').get(Date.now()).n || 0; } catch {}
   try { out.saved = db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE wa_confirmed = 1').get().n || 0; } catch {}
   return out;

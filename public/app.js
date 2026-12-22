@@ -942,6 +942,8 @@ async function loadWa() {
 let statsSig = '';
 function renderStats() {
   const s = state.stats || {};
+  const chip=$('#chips [data-filter="quote"]');
+  if(chip)chip.textContent='待报价'+(s.pendingQuotes?' '+s.pendingQuotes:'');
   const txt = `客户 ${s.total || 0}　A ${s.A || 0}　B ${s.B || 0}　C ${s.C || 0}　待跟进 ${s.followup || 0}`;
   if (txt === statsSig) return;
   statsSig = txt;
@@ -957,7 +959,7 @@ function syncActiveContact() {
 
 const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没变的卡片直接复用 HTML，减少列表重绘开销
 function contactCardSig(c, active, due) {
-  return [active ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+  return [active ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
 }
 function renderContacts() {
   renderStats();
@@ -968,7 +970,7 @@ function renderContacts() {
     return;
   }
   // 列表签名：数据没变化绝不重建 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
-  const csig = state.contacts.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~')).join('|');
+  const csig = state.contacts.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~')).join('|');
   if (csig === state.contactsSig) { syncActiveContact(); return; }
   state.contactsSig = csig;
   list.innerHTML = state.contacts.map((c) => {
@@ -980,7 +982,11 @@ function renderContacts() {
     const badge = c.grade ? `<span class="badge ${c.grade}">${c.grade}</span>` : '';
     const tags = [];
     if (due) tags.push('<span class="tag due">⏰待跟进</span>');
-    if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
+    const alertKind=c.ai_followup_hold_reason==='customer_stop'?'stop':c.alert_kind;
+    const quoteAlert=alertKind==='quote'&&Number(c.alert_clicks)<2;
+    const alertText=({stop:'已停联',quote:'待报价',human:'请接手',payment:'核对付款',manager:'找负责人',callback:'请回电',aftercare:'售后',email:'邮件报价',verification:'待核实',release:'待回复'})[alertKind];
+    if(alertText)tags.push('<span class="tag reception-tag '+(alertKind==='quote'?'price-task':'')+'" title="'+(quoteAlert?'再点击客户卡片 '+(2-Number(c.alert_clicks))+' 次停止闪烁，待办仍保留':'请在外贸业务中处理待办')+'">'+alertText+'</span>');
+    else if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
     if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
     if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
     if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
@@ -1003,7 +1009,7 @@ function renderContacts() {
     else if (aliasId) snippetHtml = `<span>${esc(aliasId)}</span>`;
     const stage = `<span class="stage-tag st-${c.stage || 'new'}">${esc(STAGE_LABEL[c.stage || 'new'] || '新询盘')}</span>`;
     const snippetTitle = c.note ? `备注：${c.note}` : (c.summary ? `✦ ${c.summary}` : (c.follow_up_at ? `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}` : aliasId));
-    const html = `<div class="contact-item${active}" data-jid="${esc(c.jid)}">
+    const html = `<div class="contact-item${active}${quoteAlert?' quote-waiting':''}" data-seen="${Number(c.alert_clicks||0)}" data-jid="${esc(c.jid)}">
       ${avatarHtml(c, 'clickable')}
       <div class="ci-main">
         <div class="ci-top">
@@ -1031,7 +1037,16 @@ $('#contactList').addEventListener('click', (e) => {
   const item = e.target.closest('.contact-item');
   if (!item) return;
   if (e.target.closest('.avatar')) { openProfileModal(item.dataset.jid); return; } // 点头像：看资料 / 添加为客户
-  openChat(item.dataset.jid);
+  const jid=item.dataset.jid;
+  openChat(jid);
+  const c=state.contacts.find(x=>x.jid===jid);
+  if(!item.classList.contains('quote-waiting')||!c?.alert_id||e.detail>1)return;
+  const taskId=c.alert_id,clicks=c.alert_clicks;
+  api('/api/contacts/'+encodeURIComponent(jid)+'/alert-seen',{method:'POST',body:{taskId,clicks}}).then(({contact})=>{
+    const now=state.contacts.find(x=>x.jid===jid);
+    if(now?.alert_id===taskId&&contact?.alert_id===taskId&&now.alert_clicks<contact.alert_clicks)mergeSseContact(contact);
+    else loadContacts(true);
+  }).catch(()=>toast('报价提醒未同步，请稍后重试'));
 });
 
 $('#chips').addEventListener('click', (e) => {
@@ -1536,7 +1551,7 @@ function followupInfoText(c) {
   if (Number(c.ai_followup_done || 0) === 1) return s + ' · 已达上限（永久停止）';
   if (Number(c.ai_followup_on ?? 1) === 0) return s + ' · 单客开关已关闭';
   if (c.ai_followup_hold) {
-    const reason = { future_appointment: '客户约定以后再聊', customer_stop: '客户明确拒绝', human_takeover: '人工接管中' }[c.ai_followup_hold_reason] || '等待中';
+    const reason = { future_appointment: '客户约定以后再聊', customer_stop: '客户明确拒绝', human_takeover: '人工接管中', no_new_value:'无新增信息，等客户来信', unsafe_followup:'内容待人工复核' }[c.ai_followup_hold_reason] || '等待中';
     return `${s} · 已暂停（${reason}）`;
   }
   if (c.ai_next_followup_at) s += ' · 下次 ' + fmtTime(c.ai_next_followup_at);
@@ -3519,9 +3534,9 @@ function showHandoffNotify(h) {
   if (state.shownHandoffs.size > 300) state.shownHandoffs.delete(state.shownHandoffs.keys().next().value);
   const c = state.contacts.find((x) => x.jid === h.jid) || state.customers.find((x) => x.jid === h.jid);
   const name = h.name || (c && c.name) || h.phone || '客户';
-  const isQuote = h.quoteReady === true || /报价信息已齐|报价信息齐全/.test(String(h.content || '')) || (!h.content && h.quoteReady !== false);
+  const isQuote = h.quoteReady === true || /报价信息已齐|报价信息齐全/.test(String(h.content || ''));
   const title = isQuote ? `🔥 报价信息齐全 · 请人工接手：${name}` : `👤 客户需要人工接管：${name}`;
-  const body = h.content || (isQuote ? '客户款式+数量+地址+邮编已齐全，AI 已停止托管，等待你制作报价单' : 'AI 已停止托管，等待你人工接手跟进');
+  const body = h.content || (isQuote ? '报价所需信息已齐全，AI 已停止托管，等待你制作报价单' : 'AI 已停止托管，等待你人工接手跟进');
   let shown = false;
   if ('Notification' in window && Notification.permission === 'granted') {
     try {

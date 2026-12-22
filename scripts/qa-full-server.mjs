@@ -12,6 +12,12 @@ if(fs.existsSync(path.join(root,'.env')))throw Error('Run in isolated QA checkou
 await import('./seed-ui-fixture.mjs');
 const db=await import('../src/db.js');
 db.setSetting('ai_global','0');
+if(process.env.QA_ALERT==='1'){
+ const {recordReceptionTask}=await import('../src/reception-tasks.js');
+ const jid='9900'+'11112222'+'@s.whatsapp.net';
+ db.touchContact(jid,'Demo Buyer','');db.updateContact(jid,{status:'human',last_ts:Date.now()+300000,ai_followup_on:0,ai_followup_hold:1,ai_followup_hold_reason:'human_takeover',summary:'XINYUFEI-309 · 600 pcs · EXW'});
+ recordReceptionTask(db,{jid,messageId:'qa-test',kind:'quote',title:'制作报价 · XINYUFEI-309 · 600 件 · EXW',note:'Synthetic only'});
+}
 if(process.env.QA_DOC_ARCHIVE==='1'){
  db.db.transaction(()=>{for(let n=0;n<1005;n++)db.saveDoc({type:'quotation',status:n%2?'sent':'draft',customer_name:'Archive Candidate '+n,customer_company:'Archive_'+n,customer_country:'Canada',customer_email:'qa'+n+'@example.invalid',items:[{desc:'Synthetic bag',qty:300,price:3}]})})();
 }

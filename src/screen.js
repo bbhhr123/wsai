@@ -1,4 +1,6 @@
 // 初筛大脑 + 全自动成交业务员：提示词构建 → 调 LLM → 多条拟人回复 → 槽位/资料自动更新 → 红线过滤 → 发送/跟进
+import fs from 'node:fs';
+import path from 'node:path';
 import { config } from './config.js';
 import * as db from './db.js';
 import { chat, extractJson, translateToLang } from './llm.js';
@@ -367,6 +369,7 @@ Object.assign(T, {
   delivery_requested:{en:"I’ll check availability against your requested date with our team before confirming.",zh:'我会按你要求的日期请团队核实，确认前无法承诺。',es:'Consultaré al equipo si es posible cumplir la fecha solicitada antes de confirmarla.',ar:'سأتحقق مع الفريق من إمكانية الالتزام بالموعد المطلوب قبل تأكيده.'},
   identity_evidence: {en:"Let's compare the recorded materials, finish and order terms. Factory ownership and certificates need checking with our team.",zh:'可以按已记录的材质、做工和订单条款比较，工厂归属与证书需要团队核实。',es:'Podemos comparar materiales, acabados y condiciones. La propiedad de la fábrica y los certificados requieren confirmación.',ar:'يمكننا مقارنة الخامات والتشطيب وشروط الطلب. ملكية المصنع والشهادات تحتاج إلى تأكيد.'},
   hold_ack: { en: "Got it — thanks for letting me know. I'll wait for your message.", zh: '好的，谢谢你告诉我，我等你的消息。', default: "Got it — thanks for letting me know. I'll wait for your message." },
+  verify_fact: {en:'I’ll check that with our team before confirming.',zh:'我会请团队核实后再确认。',es:'Voy a verificarlo con el equipo antes de confirmarlo.',ar:'سأتحقق من ذلك مع الفريق قبل التأكيد.'},
   promise_safe: { en: "Let me check the exact delivery time and get back to you — which date would you need them?", zh: '我确认一下准确交期再回复你——你大概需要什么时候到货？', default: "Let me check the exact delivery time and get back to you — which date would you need them?" },
   payment_safe: { es: 'El pago completo se realiza antes del envío. Voy a confirmar qué métodos de pago podemos aceptar.', ar: 'يتم الدفع بالكامل قبل الشحن. سأتأكد من طرق الدفع المتاحة.', en: 'Our standard terms are 100% payment before shipment. I will confirm the available payment method with our manager for you.', zh: '我们的标准付款方式是出货前 100% 全款，我帮你向经理确认可用的付款方式。', default: 'Our standard terms are 100% payment before shipment. I will confirm the available payment method with our manager for you.' },
   complaint_handoff: { en: "I'm sorry to hear about this. Could you send me photos of the issue and your order details? I'm passing this to our after-sales colleague who will follow up with you directly.", zh: '很抱歉出现这个问题。麻烦把问题照片和订单信息发我一下，我转给售后同事直接跟进你。', default: "I'm sorry to hear about this. Could you send me photos of the issue and your order details? I'm passing this to our after-sales colleague who will follow up with you directly." },
@@ -389,6 +392,7 @@ Object.assign(T, {
   known_info_ack: { en: "Got it — I've noted those details. What colors or styles do you have in mind?", zh: '好的，这些信息我记下了。你比较想要什么颜色或风格？', default: "Got it — I've noted those details. What colors or styles do you have in mind?" },
   per_style_low: { en: "Each style has a minimum of {min} pcs. With {each} pcs per style, the per-style quantity is below our MOQ — could you adjust the style mix, for example fewer styles with at least {min} pcs each?", zh: '每款起订量是 {min} 件，每款 {each} 件低于我方单款 MOQ；能否调整一下款式组合，比如减少款式、每款至少 {min} 件？', default: "Each style has a minimum of {min} pcs. With {each} pcs per style, the per-style quantity is below our MOQ — could you adjust the style mix, for example fewer styles with at least {min} pcs each?" },
   quote_need_qty_general:{en:'How many pieces should we quote?',zh:'这次需要按多少件核价？',es:'¿Cuántas unidades cotizamos?',ar:'ما الكمية المطلوبة للتسعير؟'},
+  payment_review:{en:'I’ve passed this to our team for payment verification. Please wait for confirmation before making any transfer.',zh:'我已转交团队核对付款信息，请等待确认后再转账。',es:'He pasado tu consulta al equipo para verificar el pago. Espera la confirmación antes de transferir dinero.',ar:'أحلت طلبك إلى الفريق للتحقق من الدفع. يرجى انتظار التأكيد قبل أي تحويل.'},
   quote_ready:{en:'I’ll ask our sales team to check the price for this request.',zh:'我把这次询盘交给销售同事核价。',es:'Pasaré esta solicitud al equipo de ventas para verificar el precio.',ar:'سأحيل هذا الطلب إلى فريق المبيعات للتحقق من السعر.'},
   sample_ack:{en:'Samples are chargeable. I’ll ask the team to check the sample cost and shipping. Which style would you like samples of?',zh:'样品收费，我请团队核实样品费及寄送费用。你想先看哪一款的样品？',es:'Las muestras son de pago. Consultaré el coste y el envío con el equipo. ¿De qué modelo necesitas muestras?',ar:'العينات مدفوعة. سأطلب من الفريق التحقق من تكلفة العينة والشحن. ما الموديل المطلوب للعينات؟'},
   sample_forecast_ack: { en: "Let's start with {samples} samples. I'll note {forecast} pieces as a possible later order, still unconfirmed.", zh: '先按 {samples} 个样品沟通，{forecast} 件是后续意向，尚未确认。', es: 'Empecemos con {samples} muestras. Anoto {forecast} unidades como una posibilidad para más adelante.', ar: 'نبدأ بـ {samples} عينات، ونسجل {forecast} قطعة كطلب محتمل لاحقًا.' },
@@ -521,7 +525,10 @@ export function sanitizeReply(text) {
 export function redlineCheck(text) {
   const s = String(text || '');
   if (PRICE_RE.test(s)) return { ok: false, reason: 'price' };
-  const normalized = normalizeDigits(s.normalize('NFKC'));
+  const normalized = normalizeDigits(s.normalize('NFKC')).replace(/\s+/g,' ');
+  if(PRICE_RE.test(normalized))return {ok:false,reason:'price'};
+  if(/\b(?:i am|i['’]m|we are|we['’]re)\s+(?:a\s+)?(?:real\s+)?(?:human|person|not (?:an? )?(?:ai|bot))\b|soy (?:humana?|una persona real)|我是(?:真人|人工客服)/i.test(normalized))return {ok:false,reason:'false_person'};
+  if(/\b(?:in stock(?: now)?|ready to ship|stock (?:is )?available|(?:we(?:['’]re| are)|our (?:factory|products?) (?:is|are)) (?:fully )?(?:certified|(?:bsci|iso(?: ?\d+)?) certified)|we (?:have|hold) (?:a |an )?(?:valid )?(?:bsci|iso(?: ?\d+)?|grs) (?:certificate|certification)|(?:production|lead)(?: time)? (?:takes|is|will take) (?:about )?\d+|we (?:can|will) (?:ship|deliver|dispatch) (?:it |them )?(?:today|tomorrow|by|within|in \d+)|tenemos (?:stock|existencias)|en stock|disponible para envío)\b|متوفر في المخزون|现货充足/i.test(normalized))return {ok:false,reason:'unverified_fact'};
   if (/factory[- ]direct|we(?:'re| are) (?:a |the )?(?:bag )?(?:factory|manufacturer)|our (?:own )?factory|somos (?:una )?fábrica|نحن مصنع|我们是工厂/i.test(s)) return {ok:false,reason:'unverified_identity'};
   if (/(?:discount|descuento|remise|rabais|desconto|折扣|خصم|скидк|off\b).{0,32}(?:\d+\s*%|percent|por ciento)|\d+\s*%\s*(?:off|discount|de descuento|折扣)|(?:depósito|anticipo|عربون|دفعة مقدمة|acompte|пpедоплата)|(?:we (?:offer|accept)|we.ll accept|aceptamos)\s+(?:a\s+)?(?:discount|t\/t|paypal|letter of credit)|(?:guarantee[ds]?|garantizad[ao]|garantimos|保证|مضمون).{0,45}(?:\d|delivery|ship|entrega|交货)|(?:delivery|shipping|dispatch|arrival|entrega|envío|التسليم).{0,32}(?:guaranteed|\d+\s*(?:days?|weeks?|hours?|días|أيام))|\d+\s*(?:dólares|دولار|يورو)|(?:free|gratis)\s+(?:freight|shipping|samples?)|(?:muestras?|envío) gratis/i.test(normalized)) return { ok:false, reason:'commercial' };
   if (DEPOSIT_RE.test(s)) return { ok: false, reason: 'deposit' };
@@ -533,7 +540,7 @@ export function finalOutboundGuard(replies, lang = 'en') {
   return (Array.isArray(replies) ? replies : []).map((r) => {
     const rl = redlineCheck(r?.t);
     if (rl.ok) return r;
-    const k = rl.reason === 'unverified_identity' ? 'identity_evidence' : (rl.reason === 'promise' ? 'promise_safe' : 'price_safe');
+    const k = rl.reason === 'false_person' ? 'identity_ai' : rl.reason === 'unverified_fact' ? 'verify_fact' : rl.reason === 'unverified_identity' ? 'identity_evidence' : (rl.reason === 'promise' ? 'promise_safe' : 'price_safe');
     return { t: pickT(k, lang), zh: pickT(k, 'zh') };
   });
 }
@@ -800,9 +807,10 @@ export function detectExw(texts) {
 export function extractQtyInfo(raw, contextQty=0) {
   const info = { tiers: [], qty: 0, styles: 0, perStyle: 0, sampleQty: 0, forecastQty: 0, corrected: false };
   let txt = normalizeDigits(String(raw || '').normalize('NFKC'))
-    .replace(/(\d)[,٬ ](?=\d{3}(?!\d))/g, '$1')
+    .replace(/\b(?:[a-z][a-z0-9]*[-–—‑])\d+\b/gi, ' ')
+    .replace(/(?<![\d-])(\d{1,3})[,٬ ](?=\d{3}(?!\d))/g, '$1')
     .replace(/\b\d+(?:\.\d+)?[- ]?(?:inch(?:es)?|cm|mm|years?|kg)\b/gi, ' ')
-    .replace(/\b(?:[a-z][a-z0-9]*[-–—‑])\d+\b/gi, ' ');
+    .trim();
   if (!txt.trim()) return info;
   const UNIT = '(?:moq|pcs?|pieces?|units?|unidades?|pi[eè]ces?|st(?:ü|u)ck|tote\\s+bags?|bags?|backpacks?|handbags?|totes?|luggage|件|个|只|قطعة|قطعه|штук|adet|buah|chi[eế]c|cái|ชิ้น)';
   txt=txt.replace(/\b(\d{2,6})\s+each\b/gi,'$1 pcs each')
@@ -1890,7 +1898,7 @@ export function buildSalesPolicy(history, slots, matched, intentText) {
 
 // ---------- v0.7.40 确定性意图识别（优先于模型判断；用于停联/转人工/付款/交期/身份等硬守卫） ----------
 const HUMAN_REQUEST_RE = /\b(?:real\s+(?:person|human|someone)|talk\s+to\s+(?:a\s+)?(?:real\s+)?(?:human|person|someone|manager|owner|sales)|speak\s+(?:to|with)\s+(?:a\s+)?(?:real\s+)?(?:human|person|someone|manager)|human\s+agent|live\s+agent|real\s+agent|transfer\s+me\s+to|let\s+me\s+(?:talk|speak)\s+to\s+(?:a\s+)?(?:human|person|someone|manager))\b|真人|转人工|找人工|要人工|人工客服|找你们经理|和你们负责人聊/i;
-const COMPLAINT_RE = /\b(?:refund|money\s+back|return\s+(?:it|the\s+goods|goods|items?)|compensation|complain(?:t)?|broken|damaged|defect(?:ive)?|torn|zipper\s+(?:broke|broken|is\s+broken)|poor\s+quality|bad\s+quality|not\s+as\s+described|wrong\s+(?:item|size|colou?r|style)|(?:package|shipment|order).{0,20}(?:not\s+arrived|missing)|dispute|chargeback)\b|退款|退货|投诉|质量差|坏了|破损|拉链坏|赔偿|货不对板/i;
+const COMPLAINT_RE = /\b(?:refund|money\s+back|return\s+(?:it|the\s+goods|goods|items?)|compensation|complain(?:t)?|broken|damaged|defect(?:ive)?|torn|zipper\s+(?:broke|broken|is\s+broken)|poor\s+quality|bad\s+quality|not\s+as\s+described|wrong\s+(?:item|size|colou?r|style|model|product)|(?:package|shipment|order).{0,20}(?:not\s+arrived|missing)|dispute|chargeback)\b|退款|退货|投诉|质量差|坏了|破损|拉链坏|赔偿|货不对板/i;
 const IDENTITY_Q_RE = /\b(?:are\s+you\s+(?:a\s+)?(?:bot|robot|ai|human|real(?:\s+person)?|machine|automated)|is\s+this\s+(?:a\s+)?(?:bot|robot|ai|automated)|are\s+you\s+automatic|chatbot|automated\s+reply|is\s+this\s+a\s+real\s+person|am\s+i\s+talking\s+to\s+(?:a\s+)?(?:bot|ai|human|real\s+person))\b|你是(?:不是)?(?:机器人|AI|真人|人工)(?:吗)?|是自动回复吗|是真人吗/i;
 const PAYMENT_Q_RE = /\b(?:t\/t|tt|bank\s+transfer|deposit|advance\s+payment|payment\s+(?:terms?|method|way)|how\s+can\s+i\s+pay|can\s+i\s+pay|accept\s+(?:paypal|credit\s+card|western\s+union|t\/t)|pay\s+(?:by|via|through))\b|付款方式|怎么付款|可以付定金吗|定金|预付/i;
 const DELIVERY_DATE_Q_RE = /\b(?:can\s+you\s+(?:ship|deliver|send\s+(?:it|them|the order)\s+(?:by|on|tomorrow|today))|(?:ship|deliver|dispatch)\s+(?:it\s+)?(?:today|tomorrow|this\s+week|next\s+week|in\s+\d+\s*days?)|how\s+(?:long|soon|many\s+days)\s+(?:to\s+(?:ship|deliver)|for\s+(?:delivery|shipping))|when\s+(?:can\s+you\s+)?(?:ship|deliver)|(?:delivery|lead)\s*time)\b|明天能发货吗|今天能发吗|多久发货|交期多久|什么时候发货/i;
@@ -1899,8 +1907,8 @@ const LAPTOP_FIT_RE = /\b(?:fit\s+(?:a\s+|my\s+)?(?:laptop|notebook|macbook)|\d{
 export function detectExplicitHumanRequest(text) { return /(?:speak to (?:a )?sales\s*person|human call me|talk to (?:your |the )?manager)/i.test(text) || HUMAN_REQUEST_RE.test(String(text || '')); }
 export function detectComplaintText(text) { return COMPLAINT_RE.test(String(text || '')); }
 export function detectIdentityQuestion(text) { return /(?:eres|es esto).{0,12}(?:bot|robot|persona real|humano)|هل أنت.{0,12}(?:روبوت|إنسان|بشر|آلي)/i.test(text)||IDENTITY_Q_RE.test(String(text || '')); }
-export function detectPaymentQuestion(text) { return /transferencia bancaria|método de pago|forma de pago|طريقة الدفع/i.test(text) || PAYMENT_Q_RE.test(String(text || '')); }
-export function detectDeliveryDateQuestion(text) { return DELIVERY_DATE_Q_RE.test(String(text || '')); }
+export function detectPaymentQuestion(text) { return /payment after delivery|pay after delivery|transferencia bancaria|método de pago|forma de pago|طريقة الدفع/i.test(text) || PAYMENT_Q_RE.test(String(text || '')); }
+export function detectDeliveryDateQuestion(text) { return DELIVERY_DATE_Q_RE.test(String(text || ''))||/\b(?:guarantee.{0,18}(?:delivery|dispatch|shipment)|(?:deliver(?:y)?|arrive|ship(?:ping)?|dispatch)\s+(?:it |them )?(?:on|by|before|within)\b)|entregar antes de|التسليم قبل/i.test(text); }
 export function detectWeightQuestion(text) { return WEIGHT_Q_RE.test(String(text || '')); }
 export function detectLaptopFitQuestion(text) { return /\d+(?:\.\d+)?[- ]inch\s+(?:laptop|notebook)|电脑内胆/i.test(text) || LAPTOP_FIT_RE.test(String(text || '')); }
 /** 客户明确换单/新单 + 新品类（"another order" / "another inquiry" / "also need tote bags"） */
@@ -1921,6 +1929,8 @@ export function stripKnownInfoQuestions(replies, { lang = 'en', knownCategory = 
 
 // ---------- 主入口：收到客户消息后 AI 自动接待 ----------
 const recentAiImages = new Map(); // jid -> { sku: 最近发送时间 }，防止同款产品图反复刷屏
+// A local release hold leaves the operator's AI setting untouched.
+export const releaseHold=()=>fs.existsSync(path.join(path.dirname(config.dbFile),'pause-automatic-delivery'));
 export async function aiRespond(jid, sendWithPacing) {
   const settings = db.allSettings();
   if (String(settings.ai_global) !== '1') return { skipped: 'global_off' };
@@ -1955,39 +1965,43 @@ export async function aiRespond(jid, sendWithPacing) {
   const prevHoldReasonEarly = (contact.ai_followup_hold && contact.ai_followup_hold_reason) ? String(contact.ai_followup_hold_reason) : '';
   const langEarly = customerOutLang(contact, '', history);
   // 客户明确要求人工时先落任务。仅允许本轮一次确认，发送失败也保留交接。
-  const handoffWithTemplate = async (key, eventText) => {
-    const tpl = pickT(key, langEarly);
+  const handoffWithTemplate = async (key, eventText, detail={}) => {
+    const tpl = detail.text || pickT(key, langEarly);
+    const alert=detail.alert||({payment_review:'payment',complaint_handoff:'aftercare',shipment_missing:'aftercare',manager_handoff:'manager',callback_handoff:'callback',email_quote_known:'email',email_quote_handoff:'email'})[key]||'human';
+    const isQuote=alert==='quote';
+    if(db.getRecentMessages(jid,1)[0]?.id!==history.at(-1)?.id)return {skipped:'newer_inbound'};
+    if(db.getContact(jid)?.status!=='ai'||db.getSetting('ai_global')!=='1')return {skipped:'raced_takeover'};
     const hold = humanTakeoverHoldPatch();
     db.db.transaction(() => {
-      db.updateContact(jid, { status: 'human', needs_human: 1, ai_next_followup_at: 0, ...hold });
-      recordReceptionTask(db,{jid,messageId:history.at(-1)?.id,kind:'handoff',title:eventText,note:turnTextEarly});
+      db.updateContact(jid, { ...detail.patch,status: 'human', needs_human: 1, ai_followup_on:0, ai_next_followup_at: 0, ...hold });
+      recordReceptionTask(db,{jid,messageId:history.at(-1)?.id,kind:alert,alert,title:detail.title||eventText,note:detail.note||turnTextEarly});
       db.addEvent(jid, 'handoff', eventText);
     })();
     const fc = db.getContact(jid);
     const ev = db.listEvents(jid, 1)[0];
     ssePublish('contact', { jid, contact: fc });
-    ssePublish('handoff', { jid, contact: fc, content: eventText, ts: ev?.ts, id: ev?.id, quoteReady: false });
+    ssePublish('handoff', { jid, contact: fc, content: eventText, ts: ev?.ts, id: ev?.id, quoteReady: isQuote });
     const abort = () => {
       const c = db.getContact(jid);
-      return c?.status !== 'human' || c.ai_followup_hold_reason !== 'human_takeover'
+      return releaseHold() || c?.status !== 'human' || c.ai_followup_hold_reason !== 'human_takeover'
         || c.ai_followup_hold_ts !== hold.ai_followup_hold_ts || db.getSetting('ai_global') !== '1'
         || db.getRecentMessages(jid, 1)[0]?.id !== history.at(-1)?.id;
     };
     const result = { status:'human', handoff:true, action:'handoff', replies:[], template:key };
-    if (abort() || !redlineCheck(tpl).ok) return result;
+    if (abort() || !redlineCheck(tpl).ok) {db.addEvent(jid,'note','自动交接确认已取消，发送前请核对最新消息');return result;}
     try {
       const mid = await (sendWithPacing || sendFn)(jid, tpl, abort);
       if (!mid || mid.aborted) return result;
       const ts = Date.now();
-      db.addMessage({ id: mid, jid, dir:'out', sender:'ai', type:'text', text:tpl, translated:pickT(key, 'zh'), ts, wa_ts:ts, ack:1, ack_ts:ts, meta:JSON.stringify({ action:'handoff', ai:1, template:key }) });
+      db.addMessage({ id: mid, jid, dir:'out', sender:'ai', type:'text', text:tpl, translated:detail.zh||pickT(key, 'zh'), ts, wa_ts:ts, ack:1, ack_ts:ts, meta:JSON.stringify({ action:'handoff', ai:1, template:key }) });
       ssePublish('msg', { jid, message:db.getMessage(mid), contact:db.getContact(jid) });
-      result.replies.push(tpl);
-    } catch { db.addEvent(jid, 'note', '交接确认未能送达，请直接人工跟进'); }
+      result.replies.push(tpl);result.reply=tpl;
+    } catch { result.error='send';db.addEvent(jid, 'note', '交接确认未能送达，请直接人工跟进'); }
     return result;
   };
   // ① 停联锁定：客户明确说 stop/not interested 或此前已停联 → 任何自动消息都不发（含普通表情/谢谢），需人工判断是否恢复
   if (turnIntentEarly.stop || prevHoldReasonEarly === 'customer_stop') {
-    db.updateContact(jid, {
+    db.updateContact(jid, {ai_followup_on:0,
       status: 'human', needs_human: 1,
       ai_followup_hold: 1, ai_followup_hold_ts: contact.ai_followup_hold_ts || Date.now(),
       ai_followup_hold_reason: 'customer_stop', ai_next_followup_at: 0,
@@ -2006,18 +2020,28 @@ export async function aiRespond(jid, sendWithPacing) {
     const hasEmail=/[A-Z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/i.test(turnTextEarly);
     return handoffWithTemplate(hasEmail?'email_quote_known':'email_quote_handoff','客户要求通过邮件提供报价，请人工核对收件邮箱与拟发送内容，未发送邮件');
   }
+  if(contact.alert_kind&&contact.alert_kind!=='verification'&&contact.alert_kind!=='release')return {skipped:'pending_handoff'};
+  if (releaseHold()) {
+    db.updateContact(jid,{needs_human:1,ai_next_followup_at:0});
+    recordReceptionTask(db,{jid,messageId:history.at(-1)?.id,kind:'release',title:'发布期间待回复',note:turnTextEarly});
+    return {skipped:'release_hold'};
+  }
   if (detectExplicitHumanRequest(turnTextEarly) && (!detectIdentityQuestion(turnTextEarly)||/\b(?:talk|speak|transfer|connect|call)\b|转人工|人工客服|找.{0,5}(?:经理|负责人)/i.test(turnTextEarly))) {
     const key=/manager|supervisor|经理|负责人|gerente|مدير/i.test(turnTextEarly)?'manager_handoff':/\bcall\b|回电|打电话/i.test(turnTextEarly)?'callback_handoff':'human_handoff';
     return await handoffWithTemplate(key, '客户明确要求真人沟通：已停止自动销售回复并转人工接管');
+  }
+  if(/\b(?:bank (?:details|account|coordinates)|swift code|iban|payment (?:failed|missing|sent|receipt)|paid (?:already|twice)|already (?:paid|transferred)|sent (?:you )?(?:the )?(?:payment|money)|change (?:your |the )?(?:account|beneficiary))\b|收款账号|银行账户|重复扣款|已(?:经)?付款|cuenta bancaria|ya pagué|البيانات البنكية/i.test(turnTextEarly)){
+    return handoffWithTemplate('payment_review','付款与账户核实 · 请人工核验收款与账户信息');
   }
   let parsed = null;
   try {
     parsed = await requestAiTurn(contact, history, settings, 'reply');
   } catch (e) {
     console.error('[ai] LLM 调用失败:', e.message);
-    return { error: 'llm' };
   }
-  if (!parsed) return { skipped: 'bad_json' };
+  const modelUnavailable=!parsed;
+  // Structured order facts and delivery safeguards remain usable without a model draft.
+  if(modelUnavailable)parsed={lang:langEarly,action:'continue',slots:{},replies:[]};
   // LLM 调用可能持续数秒：期间老板可能已手动接管/发消息，或关闭全局 AI；
   // 必须放弃本轮，避免抢话发旧回复，或把已被人工接管的状态改回 AI。
   const cFresh = db.getContact(jid);
@@ -2026,12 +2050,12 @@ export async function aiRespond(jid, sendWithPacing) {
   // 约定/拒绝/人工接管守卫：客户本轮已约定未来再聊（或模型识别出类似意图）→ 本轮仍礼貌回应，但绝不安排沉默跟进
   const customerTurnIntent = analyzeFollowupIntent(lastCustomerTurnTexts(history));
   const prevHoldReason = (cFresh.ai_followup_hold && cFresh.ai_followup_hold_reason) ? String(cFresh.ai_followup_hold_reason) : '';
-  const deliveryDateQ = detectDeliveryDateQuestion(turnTextEarly);
+  const deliveryDateQ = detectDeliveryDateQuestion(turnTextEarly) && !(/\b(?:stock|inventory)\b/i.test(turnTextEarly)&&/lead[ -]?time/i.test(turnTextEarly)&&!/\b(?:today|tomorrow|ship|deliver|dispatch)\b/i.test(turnTextEarly));
   const paymentQ = detectPaymentQuestion(turnTextEarly);
   const identityQ = /are you (?:a )?real person|is this (?:a )?bot/i.test(turnTextEarly) || detectIdentityQuestion(turnTextEarly);
   // 交期询问不是“约定以后再聊”：模型把 “Can you ship tomorrow?” 判成 wait_for_customer 时不能挂预约暂停
-  const modelWait = parsed.wait_for_customer === true && !deliveryDateQ;
-  const holdReason = (prevHoldReason && prevHoldReason !== 'human_takeover') ? prevHoldReason : (customerTurnIntent.hold ? customerTurnIntent.reason : (modelWait ? 'future_appointment' : ''));
+  const modelWait = parsed.wait_for_customer === true && !deliveryDateQ && !/[?？؟]|\b(?:visit|tour|quote|price|cotiza)\b/i.test(turnTextEarly);
+  const holdReason = (prevHoldReason && !['human_takeover','no_new_value','future_appointment'].includes(prevHoldReason)) ? prevHoldReason : (customerTurnIntent.hold ? customerTurnIntent.reason : (modelWait ? 'future_appointment' : ''));
   const waitForCustomer = !!holdReason || modelWait;
   let replies = normReplies(parsed).slice(0, 2);
 
@@ -2045,6 +2069,7 @@ export async function aiRespond(jid, sendWithPacing) {
     qty_num:effectiveInfo.qty,qty_tiers:qtyTiersEarly,sample_qty:effectiveInfo.sampleQty,forecast_qty:effectiveInfo.forecastQty,style_count:effectiveInfo.styles,per_style_qty:effectiveInfo.perStyle };
   // Model suggestions never become customer-confirmed product facts.
   parsedSlotsForLead.product = newInquirySwitch ? '' : (cFresh.slots?.product || '');
+  parsedSlotsForLead.custom = newInquirySwitch ? null : cFresh.slots?.custom ?? null;
   const factCategory = categorySlugOfText(turnTextEarly);
   if (factCategory) parsedSlotsForLead.product = factCategory;
   parsedSlotsForLead.sku = newInquirySwitch ? '' : (cFresh.slots?.sku || '');
@@ -2081,8 +2106,8 @@ export async function aiRespond(jid, sendWithPacing) {
     // 多轮短句合并（同一轮连发 "Backpacks" / "500 pcs" / "No logo"）：确定性补齐模型漏掉的品类与定制
     const catTurn = categorySlugOfText(turnTextEarly);
     if (catTurn && !String(parsedSlotsForLead.product || '').trim()) parsedSlotsForLead.product = CAT_NAMES[catTurn] || catTurn;
-    if (/\b(?:no\s+logo|without\s+logo|no\s+custom(?:ization|isation)?|without\s+custom(?:ization|isation)?|plain\s+bag|unbranded)\b|sin\s+logo|sin\s+logotipo|sans\s+logo|sem\s+logo|ohne\s+logo|без\s+логотипа|بدون\s*(?:شعار|لوجو)|不要\s*logo|不用\s*logo|无\s*logo|不要定制|不需要定制/i.test(turnTextEarly)) parsedSlotsForLead.custom = false;
-    else if (/\b(?:with\s+(?:my|our)\s+logo|need\s+logo|custom\s+logo|add\s+logo|oem|odm)\b|要\s*logo|定制\s*logo/i.test(turnTextEarly)) parsedSlotsForLead.custom = true;
+    if (/\b(?:no\s+logo|without\s+(?:(?:our|my|a|the)\s+)?logo|no\s+custom(?:ization|isation)?|without\s+custom(?:ization|isation)?|plain\s+bag|unbranded)\b|sin\s+logo|sin\s+logotipo|sans\s+logo|sem\s+logo|ohne\s+logo|без\s+логотипа|بدون\s*(?:شعار|لوجو)|不要\s*logo|不用\s*logo|无\s*logo|不要定制|不需要定制/i.test(turnTextEarly)) parsedSlotsForLead.custom = false;
+    else if (/\b(?:with\s+(?:my|our|a)\s+logo|(?:need|print|put|add)\s+(?:(?:my|our|a|the)\s+)?logo|custom\s+(?:logo|colou?r|mould)|(?:poner|imprimir) (?:mi|nuestro) logotipo|oem|odm)\b|要\s*logo|定制\s*logo/i.test(turnTextEarly)) parsedSlotsForLead.custom = true;
   }
   Object.assign(parsedSlotsForLead,customerDestination(history,newInquirySwitch?{}:cFresh.slots));
   const lead = scoreLead({ ...(newInquirySwitch ? {} : (cFresh.slots || {})), ...parsedSlotsForLead }, settings);
@@ -2144,16 +2169,39 @@ export async function aiRespond(jid, sendWithPacing) {
   policy.categorySlug = catSlugCandidate;
   const quoteBase = buildQuoteState(history, slots, matched, inboundRecent);
   const termExplanation = isIncotermExplanation(turnTextEarly);
-  const sampleRequest=turnInfo.sampleQty>0||/(?:are samples free|sample (?:cost|price|fee)|(?:need|send|buy|get|order|want|request) (?:a |one |a physical )?sample\b|样品收费|样品费|muestras? (?:gratis|gratuitas?)|إرسال عينة)/i.test(turnTextEarly);
+  const sampleRequest=turnInfo.sampleQty>0||/(?:waive.{0,15}sample fee|are samples free|sample (?:cost|price|fee)|(?:need|send|buy|get|order|want|request) (?:a |one |a physical )?sample\b|样品收费|样品费|muestras? (?:gratis|gratuitas?)|إرسال عينة)/i.test(turnTextEarly);
   if (isInformationRequest(turnTextEarly)) {quoteBase.asked=false;quoteBase.allProvided=false;}
   const quote = quoteBase;
   const qtyTiers = qtyTiersEarly;
   if(sampleRequest&&action==='close')action='continue';
-  const askingMoq = isAskingMoqQuestion(turnTextEarly) || /\b(?:your moq|moq\s*\?)|起订量|pedido mínimo|dime el mínimo|الحد الأدنى/i.test(turnTextEarly);
+  const askingMoq = isAskingMoqQuestion(turnTextEarly) || /minimum (?:per|for each) colou?r|\b(?:your moq|moq\s*\?)|起订量|pedido mínimo|dime el mínimo|الحد الأدنى/i.test(turnTextEarly);
   const suppressSales = termExplanation || waitForCustomer || deliveryDateQ || identityQ || paymentQ || !!unknownSku || quoteUnresolved || (!quote.asked && (detectWeightQuestion(turnTextEarly) || askingMoq)) || detectLaptopFitQuestion(turnTextEarly) || (sampleRequest && !turnInfo.qty);
   if (unknownSku || quoteUnresolved || explicitSkusTurn.length > 1) { quote.styleConfirmed = false; quote.allProvided = false; }
   const belowPerStyle=effectiveInfo.perStyle>0&&effectiveInfo.perStyle<moqFacts(settings).style;
-  const quoteReady = !belowPerStyle && !suppressSales && quote.asked && quote.styleConfirmed && quote.allProvided;
+  const minimum=moqFacts(settings);
+  const smallExplicit=turnTextEarly.match(/(?:^|[^\d-])(\d{1,2})\s*(?:pcs?|pieces?|bags?|units?)\b(?!\s*(?:per|each|in each))/i);
+  const underOrder=quote.asked&&((smallExplicit&&!turnInfo.qty&&!turnInfo.styles&&Number(smallExplicit[1])<minimum.order)||(quote.tiers.length?quote.tiers.some(n=>n<minimum.order):quote.qty>0&&quote.qty<minimum.order));
+  const declinesQuote=/(?:do not|don['’]?t|no need to|not ready to|not asking (?:you )?to)\s+(?:send (?:me )?(?:a )?|give (?:me )?(?:a )?)?(?:quote|price)|no (?:price|quote|quotation)(?: yet| needed| for now)?\b|cancel (?:the |my )?(?:quote|quotation)|暂时不报价|不用报价|不要报价|不需要报价|sin cotización/i.test(turnTextEarly);
+  const directPrice=/\b(?:quot(?:e|ation)|pricing|price|how much|cotiza|precio)\b|سعر|报价|单价/i.test(turnTextEarly);
+  const suppliesDetails=!!(turnInfo.qty||turnInfo.tiers.length||explicitSkusTurn.length||extractIncotermInfo(turnTextEarly).term||/\b(?:zip|postal|port|delivery address)\b|\d{4,6}|^[\d\s,.]+$|(?:自提|邮编|目的港)/i.test(turnTextEarly)||quotedProd||turnImgs.length||quote.port&&turnTextEarly.toLowerCase().includes(quote.port.toLowerCase()));
+  if(declinesQuote||(!directPrice&&!suppliesDetails&&!isQuoteRequest(turnTextEarly))){quote.asked=false;quote.allProvided=false}
+  if(underOrder||belowPerStyle||sampleRequest||declinesQuote)quote.allProvided=false;
+  const mixedRequest=directPrice&&(deliveryDateQ||paymentQ)&&!termExplanation&&!waitForCustomer&&!identityQ&&!detectLaptopFitQuestion(turnTextEarly);
+  const quoteReady = !belowPerStyle && !underOrder && !sampleRequest && !declinesQuote && (!suppressSales||mixedRequest) && quote.asked && quote.styleConfirmed && quote.allProvided;
+  if(quoteReady){
+    const units=quote.tiers.length?quote.tiers.join(' / '):String(quote.qty);
+    const term=[quote.term,quote.port].filter(Boolean).join(' ');
+    const basis=[slots.sku,units+' pcs',term].filter(Boolean).join(' · ');
+    const lines={en:'Thanks, we’re preparing your quote now',zh:'收到，我们正在为你核价',es:'Gracias, ya estamos preparando tu cotización',ar:'شكرًا، نُعدّ عرض السعر الآن',fr:'Merci, nous préparons votre devis',pt:'Obrigado, estamos preparando a sua cotação',de:'Danke, wir erstellen gerade Ihr Angebot',ru:'Спасибо, мы готовим для вас предложение'};
+    const ack=l=>(lines[l]||lines.en)+' — '+(l==='zh'?basis.replace('pcs','件'):basis)+'.';
+    const extra=directAnswer({text:turnTextEarly,lang,selected,matched,quote,info:effectiveInfo,links,settings,category:categorySlugOfText(turnTextEarly),askingMoq,preferences,custom:slots.custom,hasCards:false});
+    const compose=l=>[ack(l),l==='zh'?extra?.reply?.zh:extra?.reply?.t,deliveryDateQ&&!extra?.task?.includes('生产')?pickT('delivery_requested',l):'',paymentQ?pickT('payment_safe',l):''].filter(Boolean).join(' ');
+    const text=compose(lang),zh=compose('zh');
+    const label=[slots.sku||'客户参考图',units+' 件',term||'到门',quote.exw?'':quote.door||!term?[slots.address,slots.zip].filter(Boolean).join(' '):''].filter(Boolean).join(' · ');
+    const note=[label,slots.custom===true?'有定制需求':slots.custom===false?'无定制':'定制待确认',extra?.task,turnTextEarly].filter(Boolean).join('\n');
+    return handoffWithTemplate('quote_ready','报价信息已齐（'+label+'），已停止 AI 托管并转人工，等待制作报价单',{alert:'quote',title:'制作报价 · '+label,note,text,zh,patch:{slots,grade,score,lang,summary:label.slice(0,300),bot_turns:(cFresh.bot_turns||0)+1}});
+  }
+  if(modelUnavailable&&!deliveryDateQ&&!paymentQ&&!identityQ&&!sampleRequest&&!askingMoq&&!underOrder&&!declinesQuote)return {error:'llm'};
   if (suppressSales || quote.asked) {
     policy.autoLink = false;
     policy.canShare = false;
@@ -2172,13 +2220,7 @@ export async function aiRespond(jid, sendWithPacing) {
     needsHuman = 1;
   }
   // 模型明确判定要转人工（含 A 类）：真正切换到人工接管，不能只改 action 不改 status、也不能把 handoff 翻回 ai
-  if (modelAction === 'handoff' && action !== 'close' && status === 'ai') {
-    action = 'handoff';
-    needsHuman = 1;
-    status = 'human';
-  }
-  // 报价信息齐全（按术语：EXW 款式+数量；FOB/CIF 款式+数量+目的港；到门/默认 款式+数量+地址+邮编）优先级最高：强制转人工、停止 AI 托管
-  if (quoteReady && !suppressSales) {
+  if (modelAction === 'handoff' && action !== 'close' && status === 'ai' && !quote.asked && !unknownSku && !quoteUnresolved && !declinesQuote) {
     action = 'handoff';
     needsHuman = 1;
     status = 'human';
@@ -2193,7 +2235,7 @@ export async function aiRespond(jid, sendWithPacing) {
       if (!rl.ok) {
         blocked++;
         console.warn(`[ai] 红线拦截(${rl.reason}):`, r.t.slice(0, 80));
-        const safeKey = rl.reason === 'unverified_identity' ? 'identity_evidence' : (rl.reason === 'promise' ? 'promise_safe' : 'price_safe');
+        const safeKey = rl.reason === 'false_person' ? 'identity_ai' : rl.reason === 'unverified_fact' ? 'verify_fact' : rl.reason === 'unverified_identity' ? 'identity_evidence' : (rl.reason === 'promise' ? 'promise_safe' : 'price_safe');
         r.t = pickT(safeKey, lang);
         r.zh = pickT(safeKey, 'zh');
       }
@@ -2281,7 +2323,7 @@ export async function aiRespond(jid, sendWithPacing) {
       qtyKnown: Number(quote.qty) > 0 || Number(slots.qty_num) > 0,
       customKnown: slots.custom === true || slots.custom === false,
     });
-    if (!replies.length) replies = [{ t: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), lang), zh: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), 'zh') }];
+    if (!replies.length) replies = [{ t: pickT(activeImgs.length ? 'images_received' : 'ack_fresh', lang), zh: pickT(activeImgs.length ? 'images_received' : 'ack_fresh', 'zh') }];
   }
 
   // 报价纪律硬兜底：先确认款式 → 再按贸易术语问清（EXW 只需数量；FOB/CIF 要目的港；到门要城市/地址+邮编）
@@ -2297,15 +2339,6 @@ export async function aiRespond(jid, sendWithPacing) {
       replies = altReply();
     } else if (quote.door && !(quote.hasAddress && quote.hasZip)) {
       replies = altReply();
-    } else if (quote.allProvided) {
-      // 款式已确认 + 数量 + 术语所需信息（EXW 不需要地址；FOB/CIF 有目的港；默认有地址+邮编）全部齐全：直接转人工、停止 AI 托管这条对话
-      action = 'handoff';
-      needsHuman = 1;
-      status = 'human';
-      if ((quote.tiers || []).length >= 2) {
-        const fill = tpl => tpl.replace('{tiers}', quote.tiers.join(' / ')).replace('{term}', quote.term ? ' (' + quote.term + ')' : '');
-        replies = [{ t: fill(pickT('tier_quote', lang)), zh: fill(pickT('tier_quote', 'zh')) }];
-      } else replies = altReply();
     } else if (quote.exw) {
       if (!replies.some((r) => !dupPrev(r.t) && QUOTE_QTY_OK_RE.test(`${r.t} ${r.zh || ''}`))) replies = altReply();
     } else if (quote.qty > 0 && !quote.hasAddress) {
@@ -2380,7 +2413,7 @@ export async function aiRespond(jid, sendWithPacing) {
         console.warn('[ai] 出站语言守卫：翻译失败，已丢弃该条', jid, String(e?.message || e).slice(0, 100));
       }
     }
-    replies = fixed.length ? fixed : [{ t: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), lang), zh: pickT(quoteReady ? 'quote_ready' : (activeImgs.length ? 'images_received' : 'ack_fresh'), 'zh') }];
+    replies = fixed.length ? fixed : [{ t: pickT(activeImgs.length ? 'images_received' : 'ack_fresh', lang), zh: pickT(activeImgs.length ? 'images_received' : 'ack_fresh', 'zh') }];
   }
   // 最终出站复查（W23）：翻译层返回的正文、兜底模板也要再过一遍红线，违规直接换成对应安全话术
   if (askingMoq && !quote.asked && !waitForCustomer && !identityQ && !paymentQ && !deliveryDateQ) {
@@ -2399,6 +2432,11 @@ export async function aiRespond(jid, sendWithPacing) {
       if(answer.task){needsHuman=1;db.addEvent(jid,'note','待核实：'+answer.task)}
     }
   }
+  if(!quoteReady&&quote.asked&&!quote.allProvided&&!suppressSales&&!sampleRequest&&replies.some(r=>/preparing (?:your|the|a) quot|working on (?:your|the) quot|preparando (?:tu|la) cotización/i.test(r.t)))replies=[pickQuoteFallbackReply(lang,quote,history,recentInboundWindow)];
+  if(declinesQuote||underOrder&&quote.asked&&!belowPerStyle&&!sampleRequest){
+    const pack=declinesQuote?{en:'Of course, I’ll hold off on the quote.',zh:'好的，先不报价。',es:'De acuerdo, dejamos la cotización para más adelante.',ar:'حسنًا، سنؤجل عرض السعر.'}:{en:'Our order minimum is '+minimum.order+' pieces. You can mix styles with at least '+minimum.style+' pieces each. Would a mixed order work for you?',zh:'整单至少 '+minimum.order+' 件，可以每款至少 '+minimum.style+' 件混款。这样安排可以吗？',es:'El mínimo es de '+minimum.order+' unidades por pedido y '+minimum.style+' por modelo. ¿Te serviría combinar modelos?',ar:'الحد الأدنى '+minimum.order+' قطعة للطلب و'+minimum.style+' لكل موديل. هل يناسبك الجمع بين الموديلات؟'};
+    replies=[{t:pack[lang]||pack.en,zh:pack.zh}];action='continue';status='ai';needsHuman=0;cardsToSend.length=0;
+  }
   if(preferences.catalog===false){
     replies=replies.filter(r=>!/(?:https?:\/\/[^\s]+\/(?:products|categories|c)(?:[\/?#\s]|$)|(?:here|send|share).{0,16}catalog)/i.test(r.t));
     if(!replies.length)replies=[{t:({es:'De acuerdo, no te enviaré más catálogos.',ar:'حسنًا، لن أرسل المزيد من الكتالوجات.'})[lang]||'Understood, I’ll leave out the catalog.',zh:'好的，不再发目录。'}];
@@ -2412,7 +2450,7 @@ export async function aiRespond(jid, sendWithPacing) {
   let staleDraft = false;
   const stillAi = () => {
     const live = db.getContact(jid);
-    return !!(live && live.status === 'ai' && live.ai_followup_hold_reason !== 'customer_stop' && String(db.getSetting('ai_global') || '1') === '1');
+    return !!(!releaseHold() && live && live.status === 'ai' && live.ai_followup_hold_reason !== 'customer_stop' && String(db.getSetting('ai_global') || '1') === '1');
   };
   // 发前/发中竞态：LLM 生成或发送延迟期间客户又发来新消息（如把 500 改成 300）→ 当前草稿作废，绝不把旧数量发出去
   const lastTurnIn = [...history].reverse().find((m) => m && m.dir === 'in');
@@ -2430,8 +2468,8 @@ export async function aiRespond(jid, sendWithPacing) {
   const shouldAbortSend = () => newerInboundArrived() || !stillAi();
   if(status!=='closed' && !needsHuman && replies.some(r=>/(?:i(?:'|’)ll|i will|we(?:'|’)ll|let me|our team will)\s+(?:have .{0,18}confirm|check|verify|confirm|get back|ask our team|get it confirmed)|voy a (?:verificar|consultar|confirmar)|سأتحقق/i.test(r.t)))needsHuman=1;
   if(status!=='closed' && needsHuman && !shouldAbortSend()){
-    const kind=quoteReady?'quote':'verification';
-    const title=quoteReady?'制作报价 · '+(slots.sku||slots.product||'客户询盘'):'接待待核实 · '+(slots.sku||slots.product||'客户需求');
+    const kind=status==='human'?'human':'verification';
+    const title=(status==='human'?'请人工接手 · ':'接待待核实 · ')+(slots.sku||slots.product||'客户需求');
     const note=turnTextEarly+'\n有效事实 '+JSON.stringify({sku:slots.sku,product:slots.product,quantity:slots.qty_num,tiers:slots.qty_tiers,sample:slots.sample_qty,forecast:slots.forecast_qty,term:quote.term,port:quote.port,address:slots.address,zip:slots.zip,custom:slots.custom})+'\n拟回复 '+replies.map(r=>r.zh||r.t).join(' ');
     recordReceptionTask(db,{jid,messageId:lastTurnInId,kind,title,note});
   }
@@ -2523,7 +2561,6 @@ export async function aiRespond(jid, sendWithPacing) {
   const cAfter = db.getContact(jid);
   if (shouldAbortSend() || !cAfter || cAfter.status !== 'ai') return { skipped: 'raced_takeover', partial: sentList.length, images: sentImages.length };
   const now = Date.now();
-  const quoteHandoff = quoteReady && (cFresh.status !== 'human' || !cFresh.needs_human);
   const handoffNow = status === 'human' && (cFresh.status !== 'human' || !cFresh.needs_human);
   const patch = applyAiProfile(jid, cFresh, parsed, leadEff);
   // 沉默跟进严格按设置里的间隔和次数：本轮回复后按设置沉默间隔安排下一次；客户约定/拒绝/人工接管不排期；
@@ -2541,10 +2578,6 @@ export async function aiRespond(jid, sendWithPacing) {
   const lastCustomerMsg = [...history].reverse().find((m) => m && m.dir === 'in');
   const rawSummary = adCat && !quote.styleConfirmed ? `${String(parsed.summary || cFresh.summary || '').trim()}（广告线索：${adCat}，待客户确认）` : String(parsed.summary || cFresh.summary || '');
   const cleanSummary = sanitizeAiSummary(rawSummary, { tiers: qtyTiers, exw: quote.exw, lastCustomerText: String(lastCustomerMsg?.text || '') });
-  const incLabel = quote.exw ? '数量+客户确认 EXW（无需地址邮编）'
-    : (['FOB', 'CIF', 'CFR'].includes(quote.term) ? `数量+${quote.term}${quote.port ? ' ' + quote.port : ''}（待核价）`
-      : (quote.door || quote.term === 'DAP' || quote.term === 'DDP' ? '数量+到门地址邮编（待核运费）' : '数量+真实地址+邮编'));
-  const quoteLabel = ['款式 ' + (slots.sku || slots.product || '客户参考图'), qtyTiers.join('/') + ' 件', incLabel].join(' + ');
   db.updateContact(jid, {
     ...patch,
     slots, grade, score,
@@ -2553,6 +2586,7 @@ export async function aiRespond(jid, sendWithPacing) {
     bot_turns: (cFresh.bot_turns || 0) + 1,
     last_ts: now,
     ai_next_followup_at: nextAt,
+    ...(status==='human'?{ai_followup_on:0}:{}),
     ai_followup_done: doneFlag,
     ai_followup_hold: finalHold ? 1 : 0,
     ai_followup_hold_ts: finalHold ? (waitForCustomer && cFresh.ai_followup_hold_ts && holdReason ? Number(cFresh.ai_followup_hold_ts) || now : now) : 0,
@@ -2561,8 +2595,7 @@ export async function aiRespond(jid, sendWithPacing) {
   try {
     const gradeChanged = (cFresh.grade || '') !== (grade || '');
     const statusChanged = (cFresh.status || '') !== status;
-    if (quoteHandoff) db.addEvent(jid, 'handoff', `报价信息已齐（${quoteLabel}），已停止 AI 托管并转人工，等待制作报价单`);
-    else if (handoffNow) db.addEvent(jid, 'handoff', `AI 请求人工接管${action === 'handoff' ? '' : '（客户需要人工跟进）'}`);
+    if (handoffNow) db.addEvent(jid, 'handoff', `AI 请求人工接管${action === 'handoff' ? '' : '（客户需要人工跟进）'}`);
     else if (statusChanged && status === 'closed') db.addEvent(jid, 'ai', `AI 判定 ${grade || 'C'} 类，已礼貌收尾`);
     else if (gradeChanged && grade) db.addEvent(jid, 'ai', `AI 初筛评级：${grade} 类（${score} 分）${grade === 'A' ? '，标记待人工报价/PI，AI 继续跟进' : ''}`);
     else if (grade === 'A' && action === 'handoff' && !cFresh.needs_human) db.addEvent(jid, 'ai', `AI 判定 A 类高意向（${score} 分），待人工出报价/PI，AI 继续跟进`);
@@ -2597,6 +2630,7 @@ function followupBackoff(jid, reason) {
 
 /** AI 主动跟进：客户沉默后，由 AI 根据上下文决定发什么、发几条、下次什么时候再跟进 */
 export async function aiFollowup(jid, sendWithPacing) {
+  if(releaseHold())return {skipped:'release_hold'};
   const settings = db.allSettings();
   if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
   const contact = db.getContact(jid);
@@ -2660,8 +2694,14 @@ export async function aiFollowup(jid, sendWithPacing) {
     }
   }
   if (fuLastAskedBasic && !(fuConcern && fuFreshSize)) {
-    db.updateContact(jid, { ai_next_followup_at: Date.now() + minIdleMs });
-    try { db.addEvent(jid, 'ai', '沉默跟进跳过：上一轮已提问且无新增有效信息，不发空泛催问，延后到下一个沉默周期'); } catch {}
+    const deferred=db.db.prepare("SELECT 1 FROM customer_events WHERE jid=? AND ts>=? AND type='ai' AND content LIKE '沉默跟进延后一次%' LIMIT 1").get(jid,last.ts);
+    if(!deferred){
+      db.updateContact(jid,{ai_next_followup_at:Date.now()+minIdleMs});
+      db.addEvent(jid,'ai','沉默跟进延后一次，下一周期仍无新增信息就停止排期');
+      return {skipped:'followup_no_value'};
+    }
+    db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold:1, ai_followup_hold_reason:'no_new_value', ai_followup_hold_ts:Date.now() });
+    try { db.addEvent(jid, 'ai', '沉默跟进跳过：上一轮已提问且无新增信息，等客户再次来信'); } catch {}
     return { skipped: 'followup_no_value' };
   }
   const history = recent;
@@ -2702,7 +2742,7 @@ export async function aiFollowup(jid, sendWithPacing) {
     db.addEvent(jid,'note','沉默跟进候选含未经核准的经营承诺，未发送，已暂停本轮自动跟进');
     return {skipped:'followup_unsafe'};
   }
-  if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
+  if (!replies.length) { db.updateContact(jid,{ai_next_followup_at:0,ai_followup_hold:1,ai_followup_hold_reason:'no_new_value',ai_followup_hold_ts:Date.now()});return {skipped:'followup_no_value'}; }
   replies = enforceReplyGuards(replies, { lang, turnImgsCount: fuTurnImgs.length, allImgsCount: fuAllImgs.length, knownCategory: !!fuCat, categorySlug: fuCat, qty: Number(cNow.slots?.qty_num) || 0, tiers: fuTiers, exw: fuExw });
   if (!replies.length) { followupBackoff(jid, 'empty'); return { skipped: 'empty' }; }
   if (sizeReply) replies=[sizeReply];
@@ -2738,7 +2778,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   }
   const abortFollowup = () => {
     const live = db.getContact(jid);
-    return !live || live.status !== 'ai' || live.needs_human || live.ai_followup_hold || !live.ai_followup_on || live.ai_followup_done
+    return releaseHold() || !live || live.status !== 'ai' || live.needs_human || live.ai_followup_hold || !live.ai_followup_on || live.ai_followup_done
       || live.ai_followups >= maxF || db.getSetting('ai_global') !== '1' || db.getSetting('ai_followup_enabled') !== '1'
       || db.getRecentMessages(jid,1)[0]?.id !== last.id;
   };

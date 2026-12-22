@@ -500,6 +500,12 @@ app.post('/api/contacts/:jid/event', async (c) => {
 });
 
 const resumeGuard = new Map(); // jid -> 上次触发时间，防连点重复触发 AI
+app.post('/api/contacts/:jid/alert-seen', async c=>{
+  const jid=c.req.param('jid'),body=await c.req.json().catch(()=>null);
+  if(!db.getContact(jid))return c.json({error:'客户不存在'},404);
+  if(db.acknowledgeAlert(jid,body?.taskId,body?.clicks))pushContact(jid);
+  return c.json({contact:db.getContact(jid)});
+});
 app.post('/api/contacts/:jid/status', async (c) => {
   const jid = c.req.param('jid');
   const curContact = db.getContact(jid);
@@ -510,6 +516,7 @@ app.post('/api/contacts/:jid/status', async (c) => {
   if (!status) return c.json({ error: 'status 不合法' }, 400);
   const patch = { status };
   if (status === 'ai') {
+    if(curContact.alert_kind&&curContact.alert_kind!=='verification')return c.json({error:'请先在外贸业务中处理本次人工接管待办，再交还 AI。'},409);
     patch.bot_turns = 0; patch.needs_human = 0;
     patch.ai_next_followup_at = 0; // 不清零 ai_followups / ai_followup_done：达到上限后永久不再自动沉默跟进
     // 交还 AI 只解除「人工接管」暂停；客户明确约定未来再聊的暂停仍然保留，不安排沉默跟进。
@@ -548,6 +555,7 @@ app.post('/api/contacts/:jid/followup', async (c) => {
   if (body.enabled === undefined) return c.json({ error: '缺少 enabled' }, 400);
   const enabled = body.enabled === true || body.enabled === 1 || body.enabled === '1';
   const maxF = Math.max(1, Math.min(10, Number(db.allSettings().ai_max_followups) || 3));
+  if(enabled&&(cur.ai_followup_hold_reason==='customer_stop'||(cur.alert_kind&&cur.alert_kind!=='verification')))return c.json({error:'停联或人工接管任务未完成，不能开启沉默跟进。'},409);
   if (enabled && (Number(cur.ai_followup_done || 0) === 1 || (Number(cur.ai_followups) || 0) >= maxF)) {
     if (Number(cur.ai_followup_done || 0) !== 1) db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
     return c.json({ error: '该客户已达到自动跟进次数上限，永久不再自动沉默跟进' }, 400);

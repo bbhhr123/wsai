@@ -23,6 +23,11 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
  'CREATE TABLE IF NOT EXISTS trade_tickets(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL,title TEXT NOT NULL,detail TEXT NOT NULL,status TEXT NOT NULL DEFAULT "open",resolution TEXT NOT NULL DEFAULT "",created_ts INTEGER NOT NULL,updated_ts INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS trade_audit(id INTEGER PRIMARY KEY,order_id INTEGER,action TEXT NOT NULL,detail TEXT NOT NULL,created_ts INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS trade_conversions(quotation_id INTEGER PRIMARY KEY,pi_id INTEGER UNIQUE NOT NULL,created_ts INTEGER NOT NULL)',
+ 'CREATE TABLE IF NOT EXISTS trade_disbursements(id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL,purchase_id INTEGER NOT NULL,request_key TEXT UNIQUE NOT NULL,reference TEXT NOT NULL,amount_minor INTEGER NOT NULL CHECK(amount_minor<>0),currency TEXT NOT NULL,date TEXT NOT NULL,reverses_id INTEGER UNIQUE,note TEXT NOT NULL,created_ts INTEGER NOT NULL)',
+ 'CREATE UNIQUE INDEX IF NOT EXISTS trade_disbursement_ref ON trade_disbursements(purchase_id,reference) WHERE reverses_id IS NULL',
+ ...['payments','purchases','qc','shipments','tasks','tickets','audit','disbursements'].map(t=>'CREATE INDEX IF NOT EXISTS trade_'+t+'_order_id ON trade_'+t+'(order_id,id)'),
+ 'CREATE INDEX IF NOT EXISTS trade_tasks_customer ON trade_tasks(customer_jid,status)',
+ "CREATE INDEX IF NOT EXISTS trade_open_ticket ON trade_tickets(updated_ts DESC,id DESC) WHERE status<>'resolved'",
  'CREATE INDEX IF NOT EXISTS trade_order_status ON trade_orders(status,updated_ts)',
  'CREATE INDEX IF NOT EXISTS trade_tasks_due ON trade_tasks(status,due_date)',
  "CREATE TRIGGER IF NOT EXISTS trade_doc_delete BEFORE DELETE ON docs WHEN EXISTS(SELECT 1 FROM trade_orders WHERE pi_id=OLD.id) OR EXISTS(SELECT 1 FROM trade_conversions WHERE quotation_id=OLD.id OR pi_id=OLD.id) BEGIN SELECT RAISE(ABORT,'单据已被后续业务引用，不能删除'); END",
@@ -37,7 +42,7 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
  const required=(v,label,n=500)=>{const s=clean(v,n);if(!s)fail('请填写'+label);return s};
  const date=(v,must=false)=>{const s=String(v??'').trim();if(!s&&!must)return '';if(!/^\d{4}-\d{2}-\d{2}$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s)fail('日期不正确');return s};
  const repeat=(table,key,orderId,expected)=>{
-  const k=required(key,'操作编号',120),existing=one('SELECT * FROM '+table+' WHERE request_key=?',k);
+  const k=required(key,'操作编号',120);if(k!==key||k.startsWith('reverse-'))fail('操作编号不正确');const existing=one('SELECT * FROM '+table+' WHERE request_key=?',k);
   if(existing&&existing.order_id!==Number(orderId))fail('操作编号已用于另一订单');
   if(existing&&Object.entries(expected).some(([k,v])=>existing[k]!==v))fail('同一操作编号的内容已改变，请刷新核对原记录');
   return existing;
@@ -51,11 +56,17 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
  const result=r=>Number(r.lastInsertRowid);
  function bundle(id){
   const o=order(id);
-  for(const [k,t]of Object.entries({payments:'trade_payments',purchases:'trade_purchases',qc:'trade_qc',shipments:'trade_shipments',tasks:'trade_tasks',tickets:'trade_tickets',audit:'trade_audit'}))o[k]=all('SELECT * FROM '+t+' WHERE order_id=? ORDER BY id DESC',o.id);
+  for(const [k,t]of Object.entries({payments:'trade_payments',disbursements:'trade_disbursements',purchases:'trade_purchases',qc:'trade_qc',shipments:'trade_shipments',tasks:'trade_tasks',tickets:'trade_tickets',audit:'trade_audit'}))o[k]=all('SELECT * FROM '+t+' WHERE order_id=? ORDER BY id DESC',o.id);
+  const paid=new Map();
+  for(const p of o.disbursements)paid.set(p.purchase_id,(paid.get(p.purchase_id)||0)+p.amount_minor);
+  for(const p of o.purchases){
+   p.paid_minor=paid.get(p.id)||0;
+   p.payable_minor=p.status==='cancelled'?0:p.total_minor-p.paid_minor;
+  }
   o.shipments=o.shipments.map(s=>({...s,items:JSON.parse(s.items_json)}));
   o.suppliers=all('SELECT * FROM trade_suppliers ORDER BY name');return o;
  }
- const transact=fn=>(...args)=>store.transaction(()=>fn(...args))();
+ const transact=fn=>(...args)=>store.transaction(()=>fn(...args)).immediate();
  const positive=(v,fallback,max)=>{if(v===undefined||v==='')return fallback;const n=Number(v);if(!Number.isSafeInteger(n)||n<1||n>max)fail('分页参数不正确');return n};
  const orderFilter=v=>{
   const q=clean(v.q,200),status=clean(v.status,20);
@@ -85,7 +96,7 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
    const tickets=all("SELECT * FROM trade_tickets WHERE status<>'resolved' ORDER BY updated_ts DESC,id DESC LIMIT ? OFFSET ?",size,page('tickets',ticketCount));
    const totals={};
    for(const t of all("SELECT o.currency,COUNT(*) orders,SUM(o.total_minor) sales,SUM(COALESCE(p.received,0)) received,SUM(o.total_minor-COALESCE(p.received,0)) outstanding FROM trade_orders o LEFT JOIN (SELECT order_id,SUM(amount_minor) received FROM trade_payments GROUP BY order_id) p ON p.order_id=o.id WHERE o.status<>'cancelled' GROUP BY o.currency")) {const {currency,...v}=t;totals[currency]=v}
-   const costs=all("SELECT p.currency,SUM(p.total_minor) cost FROM trade_purchases p JOIN trade_orders o ON o.id=p.order_id WHERE p.status<>'cancelled' AND o.status<>'cancelled' GROUP BY p.currency");
+   const costs=all("SELECT p.currency,SUM(p.total_minor) cost,SUM(COALESCE(x.paid,0)) paid,SUM(p.total_minor-COALESCE(x.paid,0)) payable FROM trade_purchases p LEFT JOIN (SELECT purchase_id,SUM(amount_minor) paid FROM trade_disbursements GROUP BY purchase_id) x ON x.purchase_id=p.id JOIN trade_orders o ON o.id=p.order_id WHERE p.status<>'cancelled' AND o.status<>'cancelled' GROUP BY p.currency");
    const counts={orders:one('SELECT COUNT(*) n FROM trade_orders').n,tasks:one("SELECT COUNT(*) n FROM trade_tasks WHERE status='open'").n,tickets:one("SELECT COUNT(*) n FROM trade_tickets WHERE status<>'resolved'").n};
    return {orders,totals,costs,counts,pagination,currencies:currencyScale,suppliers:all('SELECT * FROM trade_suppliers ORDER BY name'),tasks,tickets};
   },
@@ -109,14 +120,14 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
   }),
   update:transact((id,v)=>{
    const o=active(id);if(Number(v.revision)!==o.revision)fail('订单已更新，请刷新后重试');
-   run('UPDATE trade_orders SET due_date=?,owner=?,notes=?,revision=revision+1,updated_ts=? WHERE id=?',date(v.due_date),clean(v.owner,80),clean(v.notes,2000),now(),o.id);
+   run('UPDATE trade_orders SET due_date=?,owner=?,notes=?,updated_ts=? WHERE id=?',date(v.due_date),clean(v.owner,80),clean(v.notes,2000),now(),o.id);
    log(o.id,'updated',{due_date:v.due_date,owner:v.owner});return bundle(o.id);
   }),
   payment:transact((id,v)=>{
    if(repeat('trade_payments',v.request_key,id,{reference:required(v.reference,'流水号',150),amount_minor:moneyMinor(v.amount,v.currency),currency:v.currency,date:date(v.date,true),method:clean(v.method,80),note:clean(v.note,1000)}))return bundle(id);
    const o=active(id);if(v.currency!==o.currency)fail('收款币种须与订单一致，换汇请另行核账');
    const amount=moneyMinor(v.amount,o.currency);if(amount<=0||amount>o.balance_minor)fail('收款必须大于零且不超过应收余额');
-   run('INSERT INTO trade_payments(order_id,request_key,reference,amount_minor,currency,date,method,note,created_ts) VALUES(?,?,?,?,?,?,?,?,?)',o.id,v.request_key,required(v.reference,'流水号',150),amount,o.currency,date(v.date,true),clean(v.method,80),clean(v.note,1000),now());
+   run('INSERT INTO trade_payments(order_id,request_key,reference,amount_minor,currency,date,method,note,created_ts) VALUES(?,?,?,?,?,?,?,?,?)',o.id,clean(v.request_key,120),required(v.reference,'流水号',150),amount,o.currency,date(v.date,true),clean(v.method,80),clean(v.note,1000),now());
    log(o.id,'payment',{amount_minor:amount,reference:v.reference});return bundle(o.id);
   }),
   reversePayment:transact((id,v)=>{
@@ -137,12 +148,36 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
    const o=active(id);if(!['confirmed','production'].includes(o.status))fail('采购请在备货完成前登记');
    if(!one('SELECT id FROM trade_suppliers WHERE id=?',Number(v.supplier_id)))fail('供应商不存在');
    const amount=moneyMinor(v.amount,v.currency);if(amount<=0)fail('采购金额须大于零');
-   run('INSERT INTO trade_purchases(order_id,supplier_id,request_key,reference,currency,total_minor,due_date,notes,created_ts) VALUES(?,?,?,?,?,?,?,?,?)',o.id,Number(v.supplier_id),v.request_key,required(v.reference,'采购单号',150),v.currency,amount,date(v.due_date),required(v.notes,'采购商品及规格明细',2000),now());
+   run('INSERT INTO trade_purchases(order_id,supplier_id,request_key,reference,currency,total_minor,due_date,notes,created_ts) VALUES(?,?,?,?,?,?,?,?,?)',o.id,Number(v.supplier_id),clean(v.request_key,120),required(v.reference,'采购单号',150),v.currency,amount,date(v.due_date),required(v.notes,'采购商品及规格明细',2000),now());
    log(o.id,'purchase_created',{reference:v.reference,currency:v.currency,total_minor:amount});return bundle(o.id);
+  }),
+  disburse:transact((id,v)=>{
+   const purchase_id=Number(v.purchase_id),reference=required(v.reference,'付款流水号',150);
+   const entry={purchase_id,reference,currency:v.currency,amount_minor:moneyMinor(v.amount,v.currency),date:date(v.date,true),note:clean(v.note,1000)};
+   if(repeat('trade_disbursements',v.request_key,id,entry))return bundle(id);
+   const o=bundle(id),p=o.purchases.find(p=>p.id===purchase_id);
+   if(!p||p.status==='cancelled'||o.status==='cancelled')fail('采购单无效或已取消');
+   if(entry.currency!==p.currency||entry.amount_minor<=0||entry.amount_minor>p.payable_minor)fail('请核对采购币种和剩余应付金额');
+   run('INSERT INTO trade_disbursements(order_id,purchase_id,request_key,reference,amount_minor,currency,date,note,created_ts) VALUES(?,?,?,?,?,?,?,?,?)',o.id,p.id,clean(v.request_key,120),reference,entry.amount_minor,p.currency,entry.date,entry.note,now());
+   log(o.id,'disbursement',entry);return bundle(o.id);
+  }),
+  reverseDisbursement:transact((id,v)=>{
+   const o=order(id),p=one('SELECT * FROM trade_disbursements WHERE id=? AND order_id=?',Number(v.disbursement_id),o.id);
+   if(!p||p.amount_minor<=0)fail('找不到原采购付款');
+   const note=required(v.note,'冲正原因',1000),day=date(v.date,true);
+   const old=one('SELECT * FROM trade_disbursements WHERE reverses_id=?',p.id);
+   if(old){
+    if(old.note!==note||old.date!==day)fail('已冲正，请核对原记录');
+    return bundle(o.id);
+   }
+   if(day<p.date)fail('冲正日期不能早于原付款日期');
+   run('INSERT INTO trade_disbursements(order_id,purchase_id,request_key,reference,amount_minor,currency,date,reverses_id,note,created_ts) VALUES(?,?,?,?,?,?,?,?,?,?)',o.id,p.purchase_id,'reverse-'+p.id,'冲正 '+p.reference,-p.amount_minor,p.currency,day,p.id,note,now());
+   log(o.id,'disbursement_reversed',{disbursement_id:p.id,note});return bundle(o.id);
   }),
   purchaseStatus:transact((id,v)=>{
    const o=active(id),p=one('SELECT * FROM trade_purchases WHERE id=? AND order_id=?',Number(v.purchase_id),o.id);
    if(!p||!['received','cancelled'].includes(v.status)||p.status!=='placed')fail('采购状态不允许修改');
+   if(v.status==='cancelled'&&one('SELECT SUM(amount_minor) n FROM trade_disbursements WHERE purchase_id=?',p.id).n)fail('已有采购付款，取消前请先核账');
    const note=clean(v.note,1000);
    run('UPDATE trade_purchases SET status=? WHERE id=?',v.status,p.id);log(o.id,'purchase_status',{id:p.id,status:v.status,note});return bundle(o.id);
   }),
@@ -151,7 +186,7 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
    if(!['pass','fail'].includes(v.result))fail('请选择质检结果');
    const report=required(v.report,'质检报告编号及结果摘要',2000),inspector=required(v.inspector,'验货负责人',80);
    run('INSERT INTO trade_qc(order_id,result,report,inspector,created_ts) VALUES(?,?,?,?,?)',o.id,v.result,report,inspector,now());
-   if(o.status==='ready'&&v.result==='fail')run("UPDATE trade_orders SET status='production',revision=revision+1,updated_ts=? WHERE id=?",now(),o.id);
+   if(o.status==='ready'&&v.result==='fail')run("UPDATE trade_orders SET status='production',updated_ts=? WHERE id=?",now(),o.id);
    log(o.id,'qc',{result:v.result,report,inspector});return bundle(o.id);
   }),
   transition:transact((id,v)=>{
@@ -168,7 +203,7 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
     if(one("SELECT 1 FROM trade_tickets WHERE order_id=? AND status<>'resolved'",o.id))fail('还有未解决售后');
    }
    const reason=required(v.reason,'阶段变更说明',1000);
-   run('UPDATE trade_orders SET status=?,revision=revision+1,updated_ts=? WHERE id=?',v.status,now(),o.id);
+   run('UPDATE trade_orders SET status=?,updated_ts=? WHERE id=?',v.status,now(),o.id);
    log(o.id,'stage',{from:o.status,to:v.status,reason});return bundle(o.id);
   }),
   ship:transact((id,v)=>{
@@ -185,9 +220,9 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
    }
    const cartons=Number(v.cartons);if(!Number.isSafeInteger(cartons)||cartons<=0||cartons>1e6)fail('箱数须为正整数');
    const kg=clean(v.gross_kg,20);if(kg&&(!/^\d{1,7}(\.\d{1,3})?$/.test(kg)||Number(kg)<=0))fail('毛重格式不正确');
-   run('INSERT INTO trade_shipments(order_id,request_key,carrier,tracking,items_json,cartons,gross_kg,destination,notes,created_ts) VALUES(?,?,?,?,?,?,?,?,?,?)',o.id,v.request_key,required(v.carrier,'承运人',120),required(v.tracking,'运单号',200),JSON.stringify(entries),cartons,kg,required(v.destination,'实际目的地',300),clean(v.notes,1500),now());
+   run('INSERT INTO trade_shipments(order_id,request_key,carrier,tracking,items_json,cartons,gross_kg,destination,notes,created_ts) VALUES(?,?,?,?,?,?,?,?,?,?)',o.id,clean(v.request_key,120),required(v.carrier,'承运人',120),required(v.tracking,'运单号',200),JSON.stringify(entries),cartons,kg,required(v.destination,'实际目的地',300),clean(v.notes,1500),now());
    const complete=o.snapshot.items.every((i,n)=>(shipped[n]||0)===Number(i.qty));
-   run('UPDATE trade_orders SET status=?,revision=revision+1,updated_ts=? WHERE id=?',complete?'shipped':'ready',now(),o.id);
+   run('UPDATE trade_orders SET status=?,updated_ts=? WHERE id=?',complete?'shipped':'ready',now(),o.id);
    log(o.id,'shipment',{tracking:v.tracking,items:entries});return bundle(o.id);
   }),
   delivered:transact((id,v)=>{
@@ -198,6 +233,7 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
   }),
   task:transact(v=>{
    const title=required(v.title,'任务内容',300),due=date(v.due_date,true);if(v.order_id)order(v.order_id);
+   if(v.order_id&&v.customer_jid&&order(v.order_id).customer_jid!==v.customer_jid)fail('订单和任务客户不一致');
    if(v.customer_jid&&!getContact(v.customer_jid))fail('客户不存在');
    const id=result(run('INSERT INTO trade_tasks(order_id,customer_jid,title,due_date,owner,note,created_ts,updated_ts) VALUES(?,?,?,?,?,?,?,?)',Number(v.order_id)||null,clean(v.customer_jid,120),title,due,clean(v.owner,80),clean(v.note,1500),now(),now()));
    log(Number(v.order_id)||null,'task_created',{id,title,due_date:due});return {id};
@@ -205,7 +241,11 @@ export function createTrade(store,{getDoc,saveDoc,getContact=()=>null}={}){
   taskDone:transact(id=>{
    const t=one('SELECT * FROM trade_tasks WHERE id=?',Number(id));if(!t)fail('任务不存在');
    if(t.status==='done')return {ok:true};
-   run("UPDATE trade_tasks SET status='done',updated_ts=? WHERE id=?",now(),t.id);log(t.order_id,'task_done',{id:t.id});return {ok:true};
+   run("UPDATE trade_tasks SET status='done',updated_ts=? WHERE id=?",now(),t.id);if(one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reception_alerts'")){
+    const closed=run('DELETE FROM reception_alerts WHERE task_id=?',t.id);
+    if(closed.changes)run("UPDATE contacts SET needs_human=0 WHERE jid=? AND status='ai' AND NOT EXISTS(SELECT 1 FROM reception_alerts WHERE customer_jid=?)",t.customer_jid,t.customer_jid);
+   }
+   log(t.order_id,'task_done',{id:t.id});return {ok:true};
   }),
   ticket:transact((id,v)=>{
    const o=order(id),t=result(run('INSERT INTO trade_tickets(order_id,title,detail,created_ts,updated_ts) VALUES(?,?,?,?,?)',o.id,required(v.title,'售后问题',200),required(v.detail,'问题及证据说明',3000),now(),now()));

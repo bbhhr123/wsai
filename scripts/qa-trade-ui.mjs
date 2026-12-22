@@ -37,6 +37,19 @@ try{
  await ev("document.querySelector('[name=amount]').value='3050.00';document.querySelector('[name=reference]').value='UI-REF-1';document.querySelector('dialog form').requestSubmit()");
  await wait("!document.querySelector('dialog')");
  await wait("document.querySelector('.trade-stat:nth-child(3) strong').textContent.includes('0.00')");
+ const submit=async (act,values,next)=>{
+  await click("document.querySelector('[data-tact="+act+"]')");
+  await wait("!!document.querySelector('dialog[open]')");
+  await ev("for(const [n,v] of Object.entries("+JSON.stringify(values)+"))document.querySelector('dialog [name='+n+']').value=v;document.querySelector('dialog form').requestSubmit()");
+  await wait("!document.querySelector('dialog')");
+  await wait(next);
+ };
+ await submit('purchase',{reference:'PO-UI',currency:'CNY',amount:'1250.55',notes:'300 test bags'},"!!document.querySelector('[data-tact=disburse]')");
+ await submit('disburse',{amount:'200.55',reference:'PAY-UI'},"!!document.querySelector('[data-tact=reverseDisbursement]')&&document.body.innerText.includes('1,050.00')");
+ await shot('mobile-accounts-payable');
+ await submit('reverseDisbursement',{note:'test reversal'},"!document.querySelector('[data-tact=reverseDisbursement]')&&document.body.innerText.includes('冲正 PAY-UI')");
+ await submit('purchaseReceived',{check:'verified'},"!document.querySelector('[data-tact=purchaseReceived]')");
+ results.push({flow:'purchase-part-payment-reversal-received',ok:true});
  await click("document.querySelector('[data-tact=transition][data-id=production]')");
  await ev("document.querySelector('[name=reason]').value='UI QA';document.querySelector('dialog form').requestSubmit()");
  await wait("!document.querySelector('dialog')");

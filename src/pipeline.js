@@ -5,6 +5,7 @@ import { downloadMediaMessage } from 'baileys';
 import { config } from './config.js';
 import * as db from './db.js';
 import { translateToZh, translateToLang, translateInbound } from './llm.js';
+import {recordReceptionTask} from './reception-tasks.js';
 import { aiRespond, redlineCheck, setSendFn, setMediaSendFn } from './screen.js';
 import { recognizeInboundImage } from './vision.js';
 import { ssePublish } from './realtime.js';
@@ -143,6 +144,14 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
             return;
           }
         }
+      }
+      if(retryable&&attempt>=2&&db.getSetting('ai_global')==='1'&&db.getContact(jid)?.status==='ai'&&db.getRecentMessages(jid,1)[0]?.id===last.id){
+        db.db.transaction(()=>{
+          recordReceptionTask(db,{jid,messageId:last.id,kind:'human',title:'自动回复多次失败 · 请人工回复',note:last.text});
+          db.updateContact(jid,{status:'human',ai_followup_on:0,ai_next_followup_at:0,...humanTakeoverHoldPatch()});
+          db.addEvent(jid,'handoff','自动回复多次失败，请接手本次询盘');
+        })();
+        ssePublish('contact',{jid,contact:db.getContact(jid)});
       }
       if (retryable && attempt < 2 && String(db.getSetting('ai_global') || '1') === '1') {
         const c2 = db.getContact(jid);
@@ -1016,10 +1025,13 @@ async function handleOne(sock, m) {
   const stopped = contact.ai_followup_hold_reason === 'customer_stop' || turnIntent.stop;
   if (stopped) {
     cancelScheduledAi(jid);
-    db.updateContact(jid, { status: 'human', needs_human: 1, ai_next_followup_at: 0, ai_followup_hold: 1,
+    db.updateContact(jid, { status: 'human', needs_human: 1, ai_followup_on:0, ai_next_followup_at: 0, ai_followup_hold: 1,
       ai_followup_hold_ts: contact.ai_followup_hold_reason === 'customer_stop' ? contact.ai_followup_hold_ts : Date.now(),
       ai_followup_hold_reason: 'customer_stop' });
     if (contact.ai_followup_hold_reason !== 'customer_stop') db.addEvent(jid, 'handoff', '客户要求停联，已取消自动回复和跟进');
+  } else if(contact.alert_kind&&contact.alert_kind!=='verification'){
+    cancelScheduledAi(jid);
+    db.updateContact(jid,{status:'human',needs_human:1,ai_followup_on:0,ai_next_followup_at:0,...humanTakeoverHoldPatch(contact)});
   } else {
     db.updateContact(jid, { ai_next_followup_at: 0, ai_followup_hold: turnIntent.hold ? 1 : 0,
       ai_followup_hold_ts: turnIntent.hold ? Date.now() : 0, ai_followup_hold_reason: turnIntent.reason });
@@ -1029,7 +1041,7 @@ async function handleOne(sock, m) {
   }
 
   // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
-  if (!stopped && contact.status === 'closed') {
+  if (!stopped && contact.status === 'closed' && (!contact.alert_kind||contact.alert_kind==='verification')) {
     db.updateContact(jid, { status: 'ai', bot_turns: 0 });
     log(`[reopen] 已关闭客户再次来信，重新启用 AI: ${jid}`);
   }

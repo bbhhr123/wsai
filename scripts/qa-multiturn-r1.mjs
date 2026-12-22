@@ -213,6 +213,48 @@ try{
  check('inventory-needs-evidence',/confirm the current stock/.test(a.out)&&hasReceptionTasks(db,jid)&&!/In stock now/.test(a.out),a);
  seed();draft='All stock available';a=await turn('What is in stock?');
  check('inventory-no-empty-task',/Which style/.test(a.out)&&!a.c.needs_human,a);
+ seed();draftSlots={custom:true};a=await turn('I need 1,200 pcs of XINYUFEI-309.');
+ check('ignore-hallucinated-logo',a.c.slots.custom===null&&/logo or plain/i.test(a.out),a);
+ a=await turn('Without our logo please');check('explicit-negative-custom',a.c.slots.custom===false,a);
+ a=await turn('Please add our logo');check('explicit-positive-custom',a.c.slots.custom===true,a);
+ seed();draftSlots={};draft='In stock now. Production takes 3 days.';
+ a=await turn('Is XINYUFEI-309 in stock and what is the lead time?');
+ check('stock-and-production',/stock/.test(a.out)&&/shortfall/.test(a.out)&&hasReceptionTasks(db,jid),a);
+ seed();db.updateContact(jid,{ai_followup_hold:1,ai_followup_hold_reason:'no_new_value'});
+ a=await turn('What material is XINYUFEI-309?');check('new-request-after-pause',/catalog/.test(a.out)&&!a.c.ai_followup_hold,a);
+ for(const claim of ['We have stock available','We are ISO 9001 certified','We can deliver tomorrow','I am a human','＄２８','Production takes 5 days','Tenemos stock','متوفر في المخزون'])check('blocked '+claim,!sc.redlineCheck(claim).ok);
+ seed();draft='We are preparing your quote now';draftSlots={};
+ a=await turn('Please quote 800 pieces of XINYUFEI-309 CIF.');
+ check('incomplete-no-alert',a.c.status==='ai'&&!a.c.alert_kind&&/port/.test(a.out),a);
+ a=await turn('Hamburg');
+ check('port-completes-quote',a.c.status==='human'&&a.c.alert_kind==='quote'&&a.c.ai_followup_on===0&&!a.c.ai_next_followup_at&&/preparing your quote/.test(a.out)&&a.out.includes('800')&&a.out.includes('Hamburg'),a);
+ const alert=a.c.alert_id;
+ check('quote-filter',db.listContacts({filter:'quote'}).some(x=>x.jid===jid),a);
+ check('quote-seen-once',db.acknowledgeAlert(jid,alert,0)&&!db.acknowledgeAlert(jid,alert,0)&&!db.acknowledgeAlert('other',alert,1),a);
+ check('quote-seen-twice',db.acknowledgeAlert(jid,alert,1)&&!db.acknowledgeAlert(jid,alert,2)&&hasReceptionTasks(db,jid),a);
+ const subsequent=await turn('Actually change to 950 pieces.');check('quote-owner-kept',!subsequent.out&&subsequent.c.status==='human',subsequent);
+ if(alert)trade.taskDone(alert);
+ check('done-keeps-owner',!db.getContact(jid).alert_id&&db.getContact(jid).status==='human'&&db.getContact(jid).ai_followup_on===0,a);
+ db.updateContact(jid,{status:'ai',ai_followup_hold:0,ai_followup_hold_reason:''});
+ a=await turn('New order: please quote XINYUFEI-8622 600 pcs EXW.');
+ check('new-quote-relights',a.c.alert_id&&a.c.alert_id!==alert&&a.c.alert_clicks===0&&!db.acknowledgeAlert(jid,alert,0),a);
+ seed();a=await turn('Please quote XINYUFEI-309 50 pcs EXW.');check('below-min-no-quote',!a.c.alert_kind&&/300/.test(a.out)&&!/preparing/.test(a.out),a);
+ seed();a=await turn("Don't quote yet, XINYUFEI-309 600 pcs EXW.");check('declined-no-quote',!a.c.alert_kind&&/hold off/.test(a.out),a);
+ seed();a=await turn('What is the price for 600 pcs XINYUFEI-309 EXW and can you ship tomorrow?');
+ check('quote-delivery-mixed',a.c.alert_kind==='quote'&&/preparing/.test(a.out)&&/check|confirm/i.test(a.out),a);
+ for(const [text,kind] of [['I received the wrong model yesterday.','aftercare'],['I already paid twice.','payment'],['Send your bank details please.','payment'],['Please let me talk to your manager.','manager'],['Can a human call me?','callback']]){
+  seed();a=await turn(text);check('special-handoff-'+text,a.c.alert_kind===kind&&a.c.status==='human'&&!a.c.ai_followup_on&&!a.c.ai_next_followup_at,a);
+ }
+ seed();draft='Which style?';a=await turn('Can I visit your factory?');check('visit-not-wait',/visit arrangements/.test(a.out)&&hasReceptionTasks(db,jid),a);
+ seed();a=await turn('How big is XINYUFEI-8622 and what’s the production time?');check('size-plus-time',a.out.includes('28×36×12')&&/timing/i.test(a.out),a);
+ seed();a=await turn('Can your team guarantee delivery by Friday?');check('friday-date',/check/i.test(a.out)&&hasReceptionTasks(db,jid),a);
+ const online=globalThis.fetch;globalThis.fetch=async()=>{throw Error('Offline test model timeout')};
+ seed();a=await turn('Please quote 450 pcs XINYUFEI-8622 FOB Ningbo.');check('model-failure-quote',a.c.alert_kind==='quote'&&a.c.status==='human'&&/preparing your quote/.test(a.out)&&a.out.includes('Ningbo'),a);
+ globalThis.fetch=online;
+ const holdFile=path.join(tmp,'pause-automatic-delivery');fs.writeFileSync(holdFile,'');
+ seed();a=await turn('Show me the catalog');check('hold-release',a.out===''&&hasReceptionTasks(db,jid)&&a.c.needs_human===1,a);
+ seed();a=await turn('Stop messaging me');check('stop-during-release',a.out===''&&a.c.ai_followup_hold_reason==='customer_stop',a);
+ fs.unlinkSync(holdFile);
  check('integrity',db.db.pragma('integrity_check',{simple:true})==='ok');
  fs.writeFileSync('logs/qa-multiturn-r1.json',JSON.stringify({checks,failed},null,2));console.log(JSON.stringify({total:checks.length,failed,details:checks.filter(x=>!x.ok)}));process.exitCode=failed.length?1:0;
 }finally{db.db.close();if(path.dirname(tmp)===os.tmpdir()&&path.basename(tmp).startsWith('wsai-multi-'))fs.rmSync(tmp,{recursive:true,force:true})}

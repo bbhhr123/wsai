@@ -25,7 +25,7 @@ export function registerTrade(app,db){
  app.post('/api/trade/suppliers',handle(b=>service.supplier(b)));
  app.post('/api/trade/tasks',handle(b=>service.task(b)));
  app.post('/api/trade/tasks/:id/done',handle((b,id)=>service.taskDone(id)));
- for(const op of ['update','payment','reversePayment','purchase','purchaseStatus','qc','transition','ship','delivered','ticket','resolveTicket']){
+ for(const op of ['update','payment','reversePayment','purchase','purchaseStatus','disburse','reverseDisbursement','qc','transition','ship','delivered','ticket','resolveTicket']){
   app.post('/api/trade/orders/:id/'+op,handle((b,id)=>service[op](id,b)));
  }
  return service;

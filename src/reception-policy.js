@@ -32,7 +32,15 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
   fact(reply('These are outer measurements, so they do not confirm usable space inside.','这些是外尺寸，不能据此确认内部可用空间。','Son medidas exteriores, no confirman el espacio interior útil.','هذه أبعاد خارجية ولا تؤكد المساحة الداخلية القابلة للاستخدام.'));
   return finish();
  }
- if(/\b(?:stock|inventory)\b|现货|库存|existencias|مخزون/i.test(s)&&!quote.asked){
+ const stock=/\b(?:stock|inventory)\b|现货|库存|existencias|مخزون/i.test(s);
+ const timing=/(?:how long|how many (?:days|weeks)|how soon).{0,50}(?:production|manufactur)|(?:production|manufacturing).{0,25}(?:time|take|duration)|lead[ -]?time|plazo de (?:entrega|producción)|وقت الإنتاج|مدة الإنتاج|生产周期/i.test(s);
+ if(stock&&timing){
+  if(!selected)return t(reply('Which style should I check for stock and production time?','要查哪款的库存和生产周期？','¿Para qué modelo consulto existencias y plazo de producción?','لأي موديل أتحقق من المخزون ومدة الإنتاج؟'));
+  fact(reply('I’ll check current stock for '+selected.sku+' and how soon we could make any shortfall.', '我会核实 '+selected.sku+' 的现货和缺货部分的生产周期。','Consultaré las existencias de '+selected.sku+' y el plazo para producir lo que falte.','سأتحقق من مخزون '+selected.sku+' ومدة إنتاج الكمية المتبقية.'),'核实库存和生产周期 '+selected.sku);
+ }else if(timing){
+  if(selected)fact(reply('I’ll ask our team to confirm production timing for '+selected.sku+'.','我会请团队核实 '+selected.sku+' 的生产时间。','Consultaré el plazo de producción de '+selected.sku+'.','سأتحقق من مدة إنتاج '+selected.sku+'.'),'核实指定款生产时间 '+selected.sku);
+  else if(!quote.asked)fact(reply('Production timing depends on the style and any customization. Which style are you considering?','生产时间取决于款式和定制要求。你在考虑哪一款？','El plazo depende del modelo y la personalización. ¿Qué modelo tienes en mente?','تعتمد المدة على الموديل والتخصيص. أي موديل تقصد؟'));
+ }else if(stock&&(!quote.asked||selected)){
   if(!selected)return t(reply('Which style should I check stock for? A product link or full model code is enough.','想查哪一款的库存？发商品链接或完整款号就可以。','¿De qué modelo quieres consultar las existencias? Puedes enviarme el código o enlace.','لأي موديل تريد التحقق من المخزون؟ أرسل رمز الموديل أو رابطه.'));
   fact(reply('I’ll ask our team to confirm the current stock for '+selected.sku+'.','我会请团队核实 '+selected.sku+' 的当前库存。','Consultaré con el equipo las existencias actuales de '+selected.sku+'.','سأطلب من الفريق التحقق من المخزون الحالي للموديل '+selected.sku+'.'),'核实指定款当前库存 '+selected.sku);
  }
@@ -80,7 +88,7 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
   const w=selected.weight;fact(reply('The catalog lists '+selected.sku+' at '+w+'. That’s the bag weight, not the packed shipping weight.','官网标示 '+selected.sku+' 包重 '+w+'，不含运输包装。','El peso indicado para '+selected.sku+' es '+w+', sin embalaje de envío.','الوزن المذكور للموديل '+selected.sku+' هو '+w+' من دون تغليف الشحن.'));
  }
  }
- if(selected&&/(?:size|dimension|measure|尺寸|tamaño|medidas|مقاس|أبعاد)/i.test(s)&&!/(?:fit|laptop|sleeve|inside|内胆|电脑)/i.test(s)){
+ if(selected&&/(?:how big|how large|size|dimension|measure|尺寸|tamaño|medidas|مقاس|أبعاد)/i.test(s)&&!/(?:fit|laptop|sleeve|inside|内胆|电脑)/i.test(s)){
   const dim=selected.sizes?.[0];
   if(dim)fact(reply('The listed outer dimensions are '+dim+' (width × height × depth).','官网外尺寸为 '+dim+'（宽×高×深）。','Las medidas exteriores son '+dim+' (ancho × alto × fondo).','الأبعاد الخارجية حسب الكتالوج '+dim+' (العرض × الارتفاع × العمق).'));
   else fact(reply('I’ll verify the dimensions for this style before giving you a figure.','这款尺寸需要核实后再答复。','Voy a comprobar las medidas de este modelo.','سأتحقق من أبعاد هذا الموديل.'),'核实指定商品尺寸 '+selected.sku);
@@ -89,11 +97,20 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
   const url=category?links.category(category):links.catalog;
   fact(reply('Here’s '+(category?'the collection':'the full catalog')+' '+url,'这是目录链接 '+url,'Aquí tienes el catálogo '+url,'تفضل رابط الكتالوج '+url));
  }
- if(facts.length)return finish();
- if(!quote.asked&&lang==='en'&&/(?:how long|how many (?:days|weeks)|how soon).{0,50}(?:production|manufactur)|(?:production|manufacturing).{0,25}(?:time|take|duration)/i.test(s)){
-  if(!selected)return t(reply('Production timing depends on the style and any customization. Which style are you considering?','生产时间取决于款式和定制要求。你在考虑哪一款？'));
-  return t(reply('I’ll ask our team to confirm production timing for '+selected.sku+'.','我会请团队核实 '+selected.sku+' 的生产时间。'),'核实指定款生产时间 '+selected.sku);
+ if(facts.length){
+  const result=finish();
+  if(lang==='en'&&selected&&facts.length>1)result.reply.t=result.reply.t.replace('The catalog lists '+selected.sku+' at ','It weighs ');
+  return result;
  }
+ if(!quote.asked&&lang==='en'&&/(?:open|start|new).{0,18}(?:online store|e-commerce|webshop)/i.test(s))return t(reply('For a new store, I’d start with a small range built around one use. Are your customers buying for work, travel or everyday use?','新店可以先围绕一个使用场景选少量款式。你的顾客主要是通勤、旅行还是日常用？'));
+ if(!quote.asked&&/poner (?:mi|nuestro) logo|imprimir (?:mi|nuestro) logo|طباعة شعاري/i.test(s))return t(reply('Which style would you like us to check for your logo?','想核对哪款的 Logo 工艺？','¿Para qué modelo quieres que revisemos las opciones de tu logo?','لأي موديل تريد التحقق من خيارات طباعة شعارك؟'));
+ if(!quote.asked&&lang==='en'&&/too expensive|over (?:my|our) budget|supplier.{0,40}cheaper/i.test(s)){
+  const q=info.qty>0?' for '+info.qty.toLocaleString('en-US')+' pieces':'';
+  if(selected)return t(reply('For '+selected.sku+q+', I’d compare the same material and finish first. Does the other price include freight?','建议先按 '+selected.sku+' 的相同材质和工艺比较。对方报价含运费吗？'));
+  if(/supplier/i.test(s))return t(reply('That gap is worth checking. Could you send the style or a photo so we can compare the same material and finish?','这个差价值得核对。可以发款号或图片吗？方便按相同材质和工艺比较。'));
+  return t(reply('I hear you. What matters most to keep if we look at a lower-cost option — the material, the design or the logo?','理解。如果看成本更低的方案，最想保留的是材质、设计还是 Logo？'));
+ }
+
  if(!quote.asked&&!askingMoq&&lang==='en'&&info.qty>0&&info.qty<total&&!info.sampleQty&&!info.forecastQty&&!info.styles&&/\b(?:can i order|buy|trial order|order just|only need)\b/i.test(s)){
   return t(reply(info.qty+' pieces is below our wholesale minimum. '+min.t+' You can mix styles within those minimums.',info.qty+' 件未达到批发门槛。'+min.zh+'在这两个门槛内可以混款。'));
  }
