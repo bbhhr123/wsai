@@ -1,11 +1,11 @@
 {
-  "schema": 1,
+  "schema": 2,
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-21 22:48",
-  "reason": "reception-catalog-v0.7.38",
-  "reasonLabel": "reception-catalog-v0.7.38",
+  "generatedAt": "2026-12-22 12:46",
+  "reason": "manual",
+  "reasonLabel": "手动同步",
   "libraries": [
     {
       "id": "general",
@@ -1202,5 +1202,25 @@
       "file": "notes/extra_prompt.md",
       "chars": 0
     }
+  },
+  "reception": {
+    "version": "reception-2",
+    "products": 1469,
+    "methods": 13,
+    "policies": 8,
+    "files": [
+      {
+        "file": "reception/reception.json",
+        "sha256": "987d84ce48c75dfd4a22705c3f12760559c6572504107232b518559c03ce32bd"
+      },
+      {
+        "file": "reception/reception-methods.json",
+        "sha256": "db7c7fed4f7868d27e5dd39b8dddba4314212bcd03e362ad19619934c8fc3305"
+      },
+      {
+        "file": "reception/curated.json",
+        "sha256": "608ddc03289f7ddc33bdc234aac61dd2b143f81816736995dde93adcc48fc242"
+      }
+    ]
   }
 }
