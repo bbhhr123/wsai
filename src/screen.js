@@ -810,6 +810,21 @@ export function detectExw(texts) {
  */
 export function extractQtyInfo(raw, contextQty=0) {
   const info = { tiers: [], qty: 0, styles: 0, perStyle: 0, sampleQty: 0, forecastQty: 0, corrected: false };
+  // Short corrections need a prior confirmed quantity. Match a complete buyer line
+  // before stripping model numbers or units, so ZIP codes, prices and sizes stay out.
+  if (contextQty > 0) {
+    const correction = /^(?:please\s+)?(?:(?:(?:actually[,\s]+(?:now\s+)?|now\s+)(?:only\s+)?|(?:make\s+(?:it|that)|change\s+(?:it\s+)?to)\s+|(?:改成|改为|改到|现在只要)\s*|ahora\s+solo\s+|الآن\s+فقط\s+)|(?=\d[\d,٬ ]*\s+instead\b))([1-9]\d{0,5}|[1-9]\d{0,2}[,٬ ]\d{3})(?:\s*(?:pcs?|pieces?|units?|bags?|backpacks?|件|个|unidades?|قطعة))?(?:\s+instead)?(?:[,\s]+please)?[.!。！]?$/i;
+    const lines = normalizeDigits(String(raw || '').normalize('NFKC')).split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; --i) {
+      const explicitUnits=lines[i].trim().match(/^(?:(?:i|we)\s+(?:only\s+)?(?:need|want)\s+|only\s+)?([1-9]\d{0,5})\s*(?:pcs?|pieces?|bags?|units?|backpacks?|件|个|unidades?|قطعة)[.!。！]?$/i);
+      const m = explicitUnits || lines[i].trim().match(correction);
+      if (m) {
+        const qty = Number(m[1].replace(/[,٬ ]/g,''));
+        return {...info,qty,tiers:[qty],corrected:true};
+      }
+      if (/\d\s*(?:pcs?|pieces?|units?|bags?|backpacks?|samples?|件|个|unidades?|قطعة)/i.test(lines[i])) break;
+    }
+  }
   let txt = normalizeDigits(String(raw || '').normalize('NFKC'))
     .replace(/\b(?:[a-z][a-z0-9]*[-–—‑])\d+\b/gi, ' ')
     .replace(/(?<![\d-])(\d{1,3})[,٬ ](?=\d{3}(?!\d))/g, '$1')
@@ -821,8 +836,7 @@ export function extractQtyInfo(raw, contextQty=0) {
     .replace(/(\d{2,6})\s+(?:total|in total)\b/gi,'$1 pcs total')
     .replace(/\b(cotiza|quote|order|said|need|want)\s+(\d{2,6})(?=\s*(?:[.;?!]|,(?!\s*\d)|$|EXW|FOB|CIF|DDP|DAP))/gi,'$1 $2 pcs')
     .replace(/\b(maybe|possibly)\s+(\d{2,6})(?=\s+(?:later|next\s+(?:season|month|quarter|year)|in the future)\b)/gi,'$1 $2 pcs')
-    .replace(/\b(\d{2,6})\s+(instead of|rather than|not)\s+(\d{2,6})(?=\s*(?:[.!?,]|$))/gi,(m,a,b,c)=>contextQty>0&&!/model|style|sku|meant|款号|型号/i.test(String(raw))?a+' pcs '+b+' '+c+' pcs':m)
-    .replace(/\b(make (?:it|that)|change (?:it )?to|actually)\s+(\d{2,6})(?=\s*(?:[.!?]|$))/gi,(m,a,b)=>contextQty>0?a+' '+b+' pcs':m);
+    .replace(/\b(\d{2,6})\s+(instead of|rather than|not)\s+(\d{2,6})(?=\s*(?:[.!?,]|$))/gi,(m,a,b,c)=>contextQty>0&&!/model|style|sku|meant|款号|型号/i.test(String(raw))?a+' pcs '+b+' '+c+' pcs':m);
   const eachOnly = txt.match(/\b(\d{1,6})\s*(?:pcs\s*)?(?:per|in\s+each)\s+(?:design|model|style)\b/i);
   if(eachOnly) info.perStyle=Number(eachOnly[1]);
   const wordNum = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
@@ -879,7 +893,8 @@ function latestQuantity(history, saved = {}) {
     const n=Number(normalizeDigits(lastText).replace(/\D/g,''));
     return {...empty,qty:n,tiers:[n],corrected:context>0&&n!==context};
   }
-  const current = extractQtyInfo(lastText,context);
+  const seekingNumber = /(?:zip|post(?:al|code)|tracking|order number|budget|unit price|邮编|预算|订单号|código postal|الرمز البريدي)/i.test(preceding);
+  const current = extractQtyInfo(lastText,seekingNumber&&!/(?:\d\s*(?:pcs?|pieces?|units?|bags?|件|个|unidades?|قطعة)|\b(?:qty|quantity)\b)/i.test(lastText)?0:context);
   if (has(current)) return current;
   if(context>0 || saved.qty_tiers?.length || saved.sample_qty || saved.forecast_qty) {
     const tiers=Array.isArray(saved.qty_tiers)?saved.qty_tiers:[];
@@ -2207,7 +2222,7 @@ export async function aiRespond(jid, sendWithPacing) {
   if(sampleRequest||turnInfo.forecastQty&&!turnInfo.qty&&!signal.price)sale.price=false;
   slots.sales=sale;
   const choiceChanged=!!(factCategory||explicitProduct||quotedProd);
-  const quantityTurn=!!(turnInfo.qty||turnInfo.tiers.length||/^\s*\d{2,6}\s*[.!]?\s*$/.test(turnTextEarly));
+  const quantityTurn=!!(effectiveInfo.corrected&&effectiveInfo.qty||turnInfo.qty||turnInfo.tiers.length||/^\s*\d{2,6}\s*[.!]?\s*$/.test(turnTextEarly));
   const continuing=choiceChanged||quantityTurn;
   const compares=priceComparison(turnTextEarly);
   if(compares)sale.price=false;
@@ -2486,6 +2501,18 @@ export async function aiRespond(jid, sendWithPacing) {
   if(!quoteReady&&quote.asked&&!quote.allProvided&&!suppressSales&&!sampleRequest&&replies.some(r=>/preparing (?:your|the|a) quot|working on (?:your|the) quot|preparando (?:tu|la) cotización/i.test(r.t)))replies=[pickQuoteFallbackReply(lang,quote,history,recentInboundWindow)];
   if(declinesQuote||underOrder&&quote.asked&&!belowPerStyle&&!sampleRequest){
     const pack=declinesQuote?{en:'Of course, I’ll hold off on the quote.',zh:'好的，先不报价。',es:'De acuerdo, dejamos la cotización para más adelante.',ar:'حسنًا، سنؤجل عرض السعر.'}:{en:'Our order minimum is '+minimum.order+' pieces. You can mix styles with at least '+minimum.style+' pieces each. Would a mixed order work for you?',zh:'整单至少 '+minimum.order+' 件，可以每款至少 '+minimum.style+' 件混款。这样安排可以吗？',es:'El mínimo es de '+minimum.order+' unidades por pedido y '+minimum.style+' por modelo. ¿Te serviría combinar modelos?',ar:'الحد الأدنى '+minimum.order+' قطعة للطلب و'+minimum.style+' لكل موديل. هل يناسبك الجمع بين الموديلات؟'};
+    // Give a concrete mix once the buyer picks a style. Never offer a split below
+    // either minimum or suggest a quantity for a multi-style request.
+    if(!declinesQuote&&selected?.sku&&quote.qty>0&&quote.qty<minimum.order&&quote.tiers.length===1&&!effectiveInfo.styles&&!effectiveInfo.perStyle){
+      const first=Math.max(quote.qty,minimum.style),other=Math.max(minimum.style,minimum.order-first);
+      const total=first+other;
+      if(total===minimum.order&&first>=minimum.style&&other>=minimum.style){
+        pack.en='How about '+first+' of '+selected.sku+' and '+other+' of a second style? That gets you to '+total+' pieces without putting everything into one design.';
+        pack.zh='可以考虑 '+selected.sku+' 做 '+first+' 件，另一款做 '+other+' 件。这样合计 '+total+' 件，也不用把数量全压在一个款上。';
+        pack.es='¿Qué te parece combinar '+first+' unidades de '+selected.sku+' con '+other+' de otro modelo? Así llegas a '+total+' piezas.';
+        pack.ar='ما رأيك في '+first+' قطعة من '+selected.sku+' و'+other+' من موديل آخر لإكمال '+total+' قطعة؟';
+      }
+    }
     replies=[{t:pack[lang]||pack.en,zh:pack.zh}];action='continue';status='ai';needsHuman=0;cardsToSend.length=0;
   }
   if(sale.cancelled&&!declinesQuote&&continuing&&!guide&&lang==='en'&&!suppressSales&&!askingMoq&&!isInformationRequest(turnTextEarly)&&!/stock|lead time|logo|inventory|certifi|colou?r/i.test(turnTextEarly)){

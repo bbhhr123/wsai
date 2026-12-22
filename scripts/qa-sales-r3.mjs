@@ -65,5 +65,18 @@ try{
  seed();a=await turn('XINYUFEI-8622 pics and price');a=await turn('I only need 1 sample, maybe 500 pcs next year.');check('sample-not-bulk',a.c.alert_kind!=='quote'&&!a.c.slots.sales?.price,a.out);
  seed();a=await turn('Price for 600 pcs XINYUFEI-8622 EXW and any local warehouse?');check('warehouse-and-price',a.c.alert_kind==='quote'&&/warehouse/i.test(a.out)&&/preparing/i.test(a.out),a.out);
  for(const line of ["We don't have a warehouse there.","We have a warehouse in Nairobi.","We ship from China.","There is no local warehouse."])check('warehouse-fact-'+line,!sc.redlineCheck(line).ok,line);
+ for(const [i,[change,n]] of ['Now only 100','Actually 350 instead','Make that 410','Change it to 250','Actually, 1,200 instead please','Now only 10 pcs','改成 320','Ahora solo 450','الآن فقط ٣٥٠','350 instead','Now only 5','10 pcs'].map((s,k)=>[s,[100,350,410,250,1200,10,320,450,350,350,5,10][k]]).entries()){
+  seed();await turn('Backpack pics and rate');await turn('500');
+  const revised=await turn(change);
+  a=await turn('XINYUFEI-8622');
+  const reached=n>=300?a.c.alert_kind==='quote'&&!a.c.ai_followup_on&&a.out.includes(String(n)):!a.c.alert_kind&&a.c.status==='ai'&&/300/.test(a.out);
+  check('revised-'+i,revised.c.slots.qty_num===n&&a.c.slots.qty_num===n&&reached&&!/500/.test(a.out),{change,qty:a.c.slots.qty_num,first:revised.out,final:a.out});
+ }
+ for(const line of ['Actually 350 USD','Now only $100','Actually 90210 postal code','SKU: actually 8622','Actually 350 mm','Now only 12/25','Actually 350.50','Make it 350 kg','Actually 350 samples','Actually 350 next year','Now only 100 days','ZIP code is actually 94105','Budget is actually 350','Actually 350 instead?']){
+  check('not-qty-'+line,!sc.extractQtyInfo(line,500).qty,line);
+ }
+ seed();await turn('Pics and price 500 backpacks');a=await turn('Now only 100');check('reduced-before-style',a.c.slots.qty_num===100&&/300/.test(a.out)&&!a.c.alert_kind,a.out);
+ a=await turn('XINYUFEI-8622');check('reduced-after-style',/100 of XINYUFEI-8622 and 200/.test(a.out)&&/300/.test(a.out)&&!/500/.test(a.out)&&!a.c.alert_kind,a.out);
+ seed();await turn('Pics and price 500 backpacks');a=await turn('Actually 350 instead\nXINYUFEI-8622');check('revised-with-sku',/350 pcs/.test(a.out)&&a.c.alert_kind==='quote',a.out);
  fs.writeFileSync('logs/sales-r3.json',JSON.stringify({checks,failed},null,2));console.log(JSON.stringify({total:checks.length,failed,details:checks.filter(x=>!x.ok)}));process.exitCode=failed.length?1:0;
 }finally{db.db.close();if(path.dirname(tmp)===os.tmpdir()&&path.basename(tmp).startsWith('wsai-multi-'))fs.rmSync(tmp,{recursive:true,force:true})}
