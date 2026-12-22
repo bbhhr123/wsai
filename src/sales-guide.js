@@ -45,35 +45,38 @@ export function guideReply({text,lang,sale,selected,links,preferences,qty,change
  }
  if(!['en','ar','es'].includes(lang))return;
  const show=signal.photos||sale.photos&&changed;
- if(sale.cancelled&&show&&link)return say('Sure, just the photos for now. '+link,'好的，先看图片。'+link,'Solo las fotos por ahora. '+link,'إليك الصور فقط. '+link);
+ if(sale.cancelled&&show&&link)return say('Sure, just the photos for now. Here’s the page with the real photos: '+link,'好的，先看图片。这是带实拍图的页面：'+link,'Solo las fotos por ahora. Aquí tienes la página con fotos reales: '+link,'إليك الصور فقط — هذه الصفحة فيها صور حقيقية: '+link);
  if(sale.cancelled)return;
  const market=lang==='en'&&sale.photos&&!sale.shipping&&!quote?.term&&!quote?.door&&!changed&&!qty&&sharedMarket(text);
  if(market){
    const ask=selected?'How many pieces of '+selected.sku+' would you need?':category?'Which style caught your eye? You can send me a screenshot.':'Would school backpacks or everyday handbags be a better fit for your customers?';
    const cn=selected?'这款 '+selected.sku+' 大概需要多少件？':category?'喜欢哪款？直接发截图就行。':'你的顾客更需要学生双肩包还是日常手提包？';
-   const attach=link&&!previous.includes(link)?'\n'+link:'';
-   return {t:'Got it, for '+market+'. '+ask+attach,zh:'明白了，面向 '+market+'。'+cn+attach};
+   const ctx=link&&!previous.includes(link)?say('Here are some styles to browse — real photos below for a quick look. See the full collection here: '+link,'可以先看看这些款式，下面有实拍图，完整系列在这里：'+link,'Aquí tienes algunos estilos — abajo hay fotos reales. Mira la colección completa aquí: '+link,'إليك بعض الموديلات — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: '+link):{t:'',zh:''};
+   return {t:'Got it, for '+market+'. '+ask+(ctx.t?'\n'+ctx.t:''),zh:'明白了，面向 '+market+'。'+cn+(ctx.zh?'\n'+ctx.zh:'')};
  }
 
  if(!selected&&!category&&(generic||signal.photos&&(sale.price||!/catalog|catálogo|كتالوج|目录/i.test(text)))){
   const repeat=/backpacks|handbags/i.test(previous)&&!!link&&signal.photos;
-  const url=signal.photos&&link?'\n'+link:'';
   const q=repeat?say('Which style catches your eye? You can send me a screenshot.','看中哪款了？可以直接截图发我。','¿Qué modelo te interesa? Puedes enviarme una captura.','أي موديل أعجبك؟ يمكنك إرسال لقطة شاشة.'):
    say('Are you looking for backpacks, handbags, travel bags or something else?','想看双肩包、手提包、旅行包，还是其他类型？','¿Buscas mochilas, bolsos, bolsas de viaje u otro tipo?','هل تبحث عن حقائب ظهر أم يد أم سفر أم نوع آخر؟');
-  const prefix=signal.photos&&url?say('Here are the bag photos. ','这是包款图册。','Aquí tienes las fotos. ','إليك الصور. '):{t:'',zh:''};
-  return {t:prefix.t+q.t+url,zh:prefix.zh+q.zh+url};
+  const prefix=say('Here are the bag photos. ','这是包款实拍。','Aquí tienes las fotos de las bolsas. ','إليك صور الحقائب. ');
+  if(signal.photos&&link){
+   const tail=say('See the full collection here — real photos below: '+link,'完整系列在这里，下面有实拍图可以先看：'+link,'Mira la colección completa aquí — fotos reales abajo: '+link,'شاهد المجموعة الكاملة هنا — صور حقيقية بالأسفل: '+link);
+   return {t:prefix.t+q.t+'\n'+tail.t,zh:prefix.zh+q.zh+'\n'+tail.zh};
+  }
+  return {t:(signal.photos?prefix.t:'')+q.t,zh:(signal.photos?prefix.zh:'')+q.zh};
  }
  if(!sale.price&&show&&link&&category&&!selected&&!/catalog|catálogo|كتالوج|目录|no more|stop|don't|do not|recommend|suggest|best seller|cheapest/i.test(text))
-   return say('Here are some styles to browse. '+link,'可以先看看这些款。'+link,'Aquí tienes algunos modelos. '+link,'إليك بعض الموديلات. '+link);
+   return say('Here are some styles to browse — real photos below for a quick look. See the full collection here: '+link,'可以先看看这些款，下面有实拍图，完整系列在这里：'+link,'Aquí tienes algunos modelos — fotos reales abajo. Mira la colección completa aquí: '+link,'إليك بعض الموديلات — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: '+link);
  if(!sale.price||!selected&&!category||!(signal.price||signal.photos||changed||quantityTurn&&sale.photos))return;
  if(!show&&!sale.photos&&!selected)return;
  if(qty&&!selected&&!changed&&!signal.photos&&!signal.price&&sale.photos)return say('Which style do you like? A screenshot or link is enough.','想选哪一款？发截图或链接就行。','¿Qué modelo prefieres? Puedes enviar una captura.','أي موديل تفضل؟ أرسل صورة أو رابطًا.');
  if(selected&&qty)return;
- const url=show&&link?link+'\n':'';
+ const ctx=show&&link?say('Here are some styles from our collection — real photos below for a quick look. See the full collection here: '+link,'这是我们系列的一些款式，下面有实拍图可以先看，完整系列在这里：'+link,'Aquí tienes algunos estilos de nuestra colección — fotos reales abajo. Mira la colección completa aquí: '+link,'إليك بعض الموديلات من مجموعتنا — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: '+link):null;
  const ask=qty?say('Which style would you like me to price? A link or screenshot works.','这批要核哪一款？发链接或截图就可以。','¿Qué modelo cotizo para esa cantidad? Puedes enviarme una captura.','أي موديل تريد تسعيره لهذه الكمية؟ يمكنك إرسال صورة.'):
   selected?say('How many pieces of '+selected.sku+' would you like me to price?','想按多少件核算 '+selected.sku+'？','¿Cuántas unidades de '+selected.sku+' quieres cotizar?','كم قطعة تريد تسعيرها من '+selected.sku+'؟'):
   say('How many pieces are you considering? You can send a screenshot of the style you like for pricing.','大概需要多少件？看中的款式可以截图发我核价。','¿Cuántas unidades buscas? Puedes enviarme una captura del modelo que te guste.','كم قطعة تحتاج؟ أرسل صورة الموديل الذي يعجبك للتسعير.');
- return {t:url+ask.t,zh:url+ask.zh};
+ return {t:(ctx?ctx.t+'\n':'')+ask.t,zh:(ctx?ctx.zh+'\n':'')+ask.zh};
 }
 
 export function priceComparison(s){
