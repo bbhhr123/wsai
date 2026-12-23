@@ -7,13 +7,13 @@ const sc=await import('../src/screen.js');
 const results=[];const ok=(name,fn)=>{try{fn();results.push([name,'PASS'])}catch(e){results.push([name,'FAIL '+e.message])}};
 const links={base:'orientcarry.com',catalog:'https://orientcarry.com/en/products',categories:'https://orientcarry.com/en/collections',custom:'https://orientcarry.com/en/custom',quote:'',category:(s)=>`https://orientcarry.com/en/c/${s}`};
 const slots={product:'womens-bags',market:'e-commerce'};
-// 1. 真实序列：先索要目录 -> 允许自动补链
-ok('S1 首次索要手袋目录仍自动补链',()=>{
+// 1. 真实序列：先索要目录 -> 新策略先问种类，不直接补链
+ok('S1 首次索要手袋目录先问种类不直接补链',()=>{
   const h=[{dir:'in',text:'Can you please share your catalog for handbags',translated:'请问能发一下你们手袋的产品目录吗？'}];
   const intent=sc.latestIntentText(h);const p=sc.buildSalesPolicy(h,slots,[],intent);
-  assert.equal(p.asked,true);assert.equal(p.autoLink,true);
-  const out=sc.enforceLinkAndPromise([{t:'Sure, here you go.'}],{policy:p,quote:{},links,matched:[],lang:'en'});
-  assert.ok(out.some(r=>/orientcarry\.com/.test(r.t)),'应带官网链接');
+  assert.equal(p.asked,true);assert.equal(p.consult,true);assert.equal(p.needsKindFirst,true);assert.equal(p.autoLink,false);
+  const out=sc.enforceLinkAndPromise([{t:'Sure! Which styles of handbags are you most interested in — totes, crossbodies, or shoulder bags?'}],{policy:p,quote:{},links,matched:[],lang:'en'});
+  assert.ok(!out.some(r=>/orientcarry\.com/.test(r.t)),'不应直接带官网链接');
 });
 // 2. 客户没选好款 -> 不再补链接
 ok('S2 上一轮已发链接后“还没选好款”不再补链',()=>{
@@ -48,14 +48,14 @@ ok('S4 已发过链接后模糊短句不重复补链',()=>{
   const p=sc.buildSalesPolicy(h,slots,[],sc.latestIntentText(h));
   assert.equal(p.autoLink,false);
 });
-// 5. 客户明确再次索要 -> 仍然补链
-ok('S5 客户再次明确索要目录仍自动补链',()=>{
+// 5. 客户再次明确索要 -> 新策略仍先问种类/款式，不直接自动补链
+ok('S5 客户再次明确索要目录仍先问种类不直接发链',()=>{
   const h=[
     {dir:'out',text:'Here’s the collection https://orientcarry.com/en/c/womens-bags'},
     {dir:'in',text:'Send me the catalog again please',translated:''},
   ];
   const p=sc.buildSalesPolicy(h,slots,[],sc.latestIntentText(h));
-  assert.equal(p.asked,true);assert.equal(p.autoLink,true);
+  assert.equal(p.asked,true);assert.equal(p.consult,true);assert.equal(p.autoLink,false);
 });
 // 6. 原有明确索要场景不受影响
 ok('S6 英文/罗马乌尔都/中文明确索要仍识别',()=>{

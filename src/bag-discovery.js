@@ -25,10 +25,8 @@ export function bagDiscovery({text,lang,preferences,links,context,selected,categ
  const picking=brand&&category&&/^(?:i (?:want|prefer|like|need) |maybe |show me )?(?:backpacks?|hand ?bags?|crossbod(?:y|ies)|totes?(?: bags?)?|travel bags?|school bags?|laptop bags?)[.!? ]*$/i.test(t);
  if(!(listing||starting||addressing||picking)||/not interested|no more|don.t want|not (?:my|our)|ship|deliver|logo|customi[sz]|print|minimum|samples?|inventory|price|quot|rate\b|how much|factory|visit|certif|colour|color|waterproof|size|material|warrant|return|payment|discount|cheaper|fabric|weight|stock|\d|(?:^| )no (?:brand|catalog)|refund/i.test(t))return;
  const say=(en,zh,es,ar)=>({t:({en,es,ar})[lang],zh});
- const canLink=preferences.catalog!==false&&preferences.images!==false;
- const specific=picking?category:fit?.[1];
- const url=canLink?(specific?links.category(specific):links.catalog):'';
- const attach=r=>url&&!previous.includes(url)?{t:r.t+'\n'+url,zh:r.zh+'\n'+url}:r;
+ // v0.13.1：不主动发目录/链接，用文字把客户聊起来即可
+ const attach=r=>r;
  if(lang==='en'&&picking){
    const choice=({backpacks:['A clean front panel gives your logo more room. Or would you prefer a zip-pocket design?','首款双肩包可以比较适合展示标志的简洁前幅和实用的拉链袋款。哪种更适合你的品牌？'],
     totes:['A tote gives your logo room to stand out. Do you prefer a soft everyday shape or a more structured look?','托特包有较大的标志展示空间。你喜欢柔软日常款还是挺括款？'],
@@ -79,8 +77,7 @@ export function salesAdvice({text,lang,compares,selected,minimum,info,links,pref
    return reply('Yes, '+info.styles+' styles at '+info.perStyle+' each comes to '+info.qty+' pieces. That meets both minimums. '+(selected?'Which other styles are on your list?':'Do you have a shortlist, or would you like help picking a mix?'),'可以，'+info.styles+' 款每款 '+info.perStyle+' 件，共 '+info.qty+' 件，两项起订要求都满足。'+(selected?'还有哪些备选款？':'已经选好款了，还是要我帮你搭配？'));
  }
  if(!selected&&/phone/i.test(s)&&/keys|wallet/i.test(s)&&/wear|boutique|shop|where do i start|recommend/i.test(s)){
-   const url=preferences.catalog!==false&&preferences.images!==false?'\n'+links.category('crossbody'):'';
-   return reply('I’d start with a compact crossbody. It keeps both hands free and suits a light everyday carry.'+url,'建议先看小斜挎包。能腾出双手，适合日常轻装。'+url);
+   return reply('I’d start with a compact crossbody. It keeps both hands free and suits a light everyday carry. Are your customers mostly carrying just the basics, or would they like room for a water bottle too?','建议先看小斜挎包。能腾出双手，适合日常轻装。您的顾客平时只带随身小物，还是也需要放水瓶？');
  }
  if(lang==='en')return;
  // 批次2：四个关键销售场景扩展到 es/ar/fr/ru，只借鉴方法、不承诺，核实类转团队。

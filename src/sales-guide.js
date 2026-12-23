@@ -33,7 +33,8 @@ export function advanceSale(text,prior,category,selected,qty,history){
 }
 export function pictureLink(selected,category,links,prefs){
  if(prefs.catalog===false||prefs.images===false)return '';
- return selected?.url||(category?links.category(category):links.catalog);
+ // v0.13.1：不主动发目录/分类链接；只有客户锁定具体款式后才允许提供该产品页
+ return selected?.url||'';
 }
 export function guideReply({text,lang,sale,selected,links,preferences,qty,changed,previous,quote,quantityTurn}){
  const signal=buyerSignals(text), category=sale.category;

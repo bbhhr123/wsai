@@ -146,12 +146,16 @@ function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
         }
       }
       if(retryable&&attempt>=2&&db.getSetting('ai_global')==='1'&&db.getContact(jid)?.status==='ai'&&db.getRecentMessages(jid,1)[0]?.id===last.id){
+        // 连续 3 次模型失败：先发一条不依赖模型的确定性销售兜底回复，避免客户被彻底晾着，再转人工复核。
+        try { await aiRespond(jid, sendPaced, { allowNoLlm: true }); } catch (e) { console.error('[queue] 确定性兜底失败', e?.message); }
+        if(db.getSetting('ai_global')==='1'&&db.getContact(jid)?.status==='ai'){
         db.db.transaction(()=>{
           recordReceptionTask(db,{jid,messageId:last.id,kind:'human',title:'自动回复多次失败 · 请人工回复',note:last.text});
           db.updateContact(jid,{status:'human',ai_followup_on:0,ai_next_followup_at:0,...humanTakeoverHoldPatch()});
           db.addEvent(jid,'handoff','自动回复多次失败，请接手本次询盘');
         })();
         ssePublish('contact',{jid,contact:db.getContact(jid)});
+        }
       }
       if (retryable && attempt < 2 && String(db.getSetting('ai_global') || '1') === '1') {
         const c2 = db.getContact(jid);

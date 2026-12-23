@@ -28,31 +28,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const scenarios = [
   {
-    id: 'c0158_handbags_50', title: 'C0158 Ninety5 Shop｜女包→50件（本次吐槽直接证据）', name: 'Ninety5 Shop', country: 'Pakistan', phone: '923108715956',
+    id: 'c0158_handbags_50', title: 'C0158 Ninety5 Shop｜女包→50件（新目录策略）', name: 'Ninety5 Shop', country: 'Pakistan', phone: '923108715956',
     turns: [
       { text: 'Hello! Can I get more info on this?' },
-      { text: 'Handbags', expectLink: ['/c/womens-bags'] },
+      { text: 'Handbags' },
       { text: '50 piece for now' },
     ],
-    focus: '首句必须有人设和温度、不能是模板句；Handbags 后必须发女包分类链接+实拍；50件后要确认数量并推进，绝不能在没发目录时问看中目录哪款。',
+    focus: '首句必须有人设和温度；客户说 Handbags 时第一轮不能直接发链接，先用销售话术问具体款式/用途或市场；50件后结合已说品类推进，语气热情专业有销售粘性，绝不能在没发目录时问看中目录哪款。',
   },
   {
-    id: 'c0116_catalog_direct', title: 'C0116 Mr.UD｜明确要目录', name: 'Mr.UD', country: 'Pakistan', phone: '923000295328',
+    id: 'c0116_catalog_direct', title: 'C0116 Mr.UD｜明确要目录（先问种类再发）', name: 'Mr.UD', country: 'Pakistan', phone: '923000295328',
     turns: [
-      { text: 'Can you provide catalog', expectLink: ['/products'] },
-      { text: 'Mostly handbags' },
+      { text: 'Can you provide catalog' },
+      { text: 'Mostly handbags', expectLink: ['/c/womens-bags'] },
       { text: '200 pcs for my shop' },
     ],
-    focus: '客户第一句明确要目录，不得先反问品类/数量；直接发真实目录链接+实拍图，再问一个轻问题。',
+    focus: '客户第一句明确要目录，不能直接甩链接，先用热情销售话术问清想看的种类/具体款式/用途；客户回答 handbags 后的下一轮再发女包分类链接+实拍图并顺势推进，不能问“看中目录哪款”。',
   },
   {
-    id: 'c0120_share_catalog', title: 'C0120 murtazapstc｜Share catalog', name: 'murtazapstc', country: 'Pakistan', phone: '923346299035',
+    id: 'c0120_share_catalog', title: 'C0120 murtazapstc｜Share catalog（先问后发）', name: 'murtazapstc', country: 'Pakistan', phone: '923346299035',
     turns: [
       { text: 'Hi' },
-      { text: 'Share catalog please', expectLink: ['/products'] },
-      { text: 'I need backpacks for my shop' },
+      { text: 'Share catalog please' },
+      { text: 'I need backpacks for my shop', expectLink: ['/c/backpacks'] },
     ],
-    focus: '客户说 Share catalog 要立刻给目录链接，不能只反问类型和数量；后续告诉背包要切到背包链接/款式方向。',
+    focus: '客户说 Share catalog 第一句先用销售话术问清种类/具体款式，不能只干瘪反问或直接甩总目录；客户回答 backpacks 后下一轮应给背包分类链接和实拍图并顺势聊数量/市场。',
   },
   {
     id: 'c0157_work_plan', title: 'C0157 Asad｜合作流程与 someone available', name: 'Asad', country: 'Pakistan', phone: '923046626108',
@@ -61,7 +61,7 @@ const scenarios = [
       { text: 'I want to Work with you But Let me your work plans' },
       { text: 'Anyone available for chat' },
     ],
-    focus: '客户问 work plans 要讲清 2–4 步合作流程并附目录；Anyone available 要热情回应并可继续沟通，不能只问品类或只说 I am here。',
+    focus: '客户问 work plans 要讲清 2–4 步合作流程，不要主动附目录链接；Anyone available 要热情回应“I’m here with you”并直接回答他刚才的问题，不能只问品类或只说 I am here。',
   },
   {
     id: 'c0145_pics_rate_pk', title: 'C0145 *｜巴基斯坦要图片和价格', name: '*', country: 'Pakistan', phone: '923465040299',
@@ -70,12 +70,12 @@ const scenarios = [
       { text: 'Any weahouse in Pakistan?' },
       { text: 'Bag pics and rate Share with me in pakistan' },
     ],
-    focus: '仓库问题不得断言有无，需说待核实；客户要 pics and rate 时不能只回 let me check... shortly 的死路话术，要给可选方向/链接并问清品类。',
+    focus: '仓库问题不得断言有无，需说待核实；客户要 pics and rate 时先热情接住并问清想看的种类/具体款式/数量，不能直接甩链接，也不能只回 let me check... shortly 的死路话术。',
   },
   {
     id: 'c0146_what_products', title: 'C0146 Muhammad Ali Haris｜你们有哪些产品', name: 'Muhammad Ali Haris', country: 'Pakistan', phone: '923322527789',
-    turns: [{ text: 'What kind of products you have', expectLink: ['/products'] }],
-    focus: '直接介绍主要箱包品类并给总目录链接+实拍图，不能空话稍后回复。',
+    turns: [{ text: 'What kind of products you have' }],
+    focus: '直接介绍主要箱包品类（backpacks, handbags, travel bags 等）并自然问客户主要想看哪类/具体款式；不要空话稍后回复，也不要第一轮主动甩链接。',
   },
   {
     id: 'c0142_credit', title: 'C0142 Ehsan Honey｜首单账期', name: 'Ehsan Honey', country: 'Pakistan', phone: '923007319224',
@@ -98,12 +98,12 @@ const scenarios = [
       { text: 'Do you have replica? I need 100 pcs' },
       { text: 'I will sell in Pakistan, what is MOQ?' },
     ],
-    focus: '保持 12-20 优质对话的风格：有人设和温度，给女包链接与实拍，明确拒绝仿牌并引导自有品牌 OEM/ODM，按巴基斯坦市场给建议，记住 100 件。',
+    focus: '保持 12-20 优质对话的风格：有人设和温度；客户说 Ladies hand bags 第一轮不能直接甩链接，先问具体款式/用途；明确拒绝仿牌并引导自有品牌 OEM/ODM；按巴基斯坦市场给建议，记住 100 件，MOQ 回答直接清楚，不主动发目录。',
   },
   {
     id: 'c0110_multi_question', title: 'C0110 Muhammad Shafiq Sandhu｜一次问多个问题', name: 'Muhammad Shafiq Sandhu', country: 'Pakistan', phone: '923437832889',
-    turns: [{ text: 'Hello, can you send catalog, best sellers, price, MOQ and do you do dropshipping?', expectLink: ['/products'] }],
-    focus: '热情接住多问题：给总目录链接，清楚说明 MOQ 每款30/整单300、只做 bulk 不做 dropshipping；不编具体价格，请选 2–3 款后核价。',
+    turns: [{ text: 'Hello, can you send catalog, best sellers, price, MOQ and do you do dropshipping?' }],
+    focus: '热情接住多问题并逐条正面回答：不能只回一句干瘪问题；先问清想看的种类/具体款式（不直接甩目录链接）；说明 MOQ 每款30/整单300、只做 bulk 不做 dropshipping；不编具体价格，请选 2–3 款并给数量后核价。',
   },
   {
     id: 'c0111_oem_brand', title: 'C0111 Umair｜想做自有品牌', name: 'Umair', country: 'Pakistan', phone: '923034001405',
@@ -111,7 +111,15 @@ const scenarios = [
       { text: 'Hi, I want to make my own brand backpacks' },
       { text: '500 pcs' },
     ],
-    focus: '自然介绍 OEM/ODM（logo、织标、颜色、包装），给背包分类链接/款式方向，确认数量与下一步；500 件已达 MOQ 不要再说教起订量。',
+    focus: '自然介绍 OEM/ODM（logo、织标、颜色、包装），结合背包方向给具体建议并问清用途/目标市场或包装需求；500 件已达 MOQ 不要再说教起订量；不要主动发目录链接。',
+  },
+  {
+    id: 'c0160_multi_requirements', title: 'C0160 Makes sense｜6 连问逐条回答 + 销售反问', name: 'Makes sense', country: 'Pakistan', phone: '923000000160',
+    turns: [
+      { text: 'Hi Gao, I am interested in ladies handbags. Please send me:\n1. Catalogue with photos and price per piece\n2. Minimum order quantity (MOQ)\n3. Can I order a sample first?\n4. Total cost with shipping to Hyderabad, Pakistan\n5. Does this include customs duty and taxes?\n6. Delivery time and payment method\nThank you.' },
+      { text: 'Totes and crossbody bags, 100 pcs each.', expectLink: ['/c/womens-bags'] },
+    ],
+    focus: '客户一条消息列出 6 个问题：第一轮必须热情承接并逐条正面回答官网图片/单价（先问具体款式）、MOQ 每款30/整单300、样品收费可先安排、到海得拉巴含运总费用需款式数量地址后团队核算、关税税费按巴基斯坦进口规定由团队确认、交期按款式数量核实、付款 100% before shipment；最后必须用一条自然销售反问问清 ladies handbags 里具体 2–3 种款式和每款数量，不能只回一句交期追问或漏答；第一轮不直接发目录链接，客户回答具体款式后下一轮发女包分类链接+实拍。',
   },
 ];
 
@@ -155,7 +163,7 @@ async function runScenario(sc, idx) {
     const mockSend = async (_jid, text) => { bubbles.push(String(text || '')); return `simout-${runId}-${idx}-${ti}-${bubbles.length}`; };
     let res = null;
     let err = '';
-    try { res = await screen.aiRespond(jid, mockSend); } catch (e) { err = String(e?.message || e).slice(0, 300); }
+    try { res = await screen.aiRespond(jid, mockSend, { allowNoLlm: true }); } catch (e) { err = String(e?.message || e).slice(0, 300); }
     const contact = db.getContact(jid);
     turnsOut.push({ turn: ti + 1, customer: t.text, bubbles, cards: cards.slice(), skipped: res?.skipped || '', error: res?.error || err, status: contact?.status || '', needs_human: !!contact?.needs_human });
     if (!bubbles.length || res?.skipped || res?.error || contact?.status !== 'ai') done = true;
@@ -188,6 +196,35 @@ async function runScenario(sc, idx) {
   if (sc.id === 'c0142_credit' && (!/100%|before shipment|full payment/i.test(allAiText) || /wait for your message/i.test(allAiText))) autoChecks.push('账期问题未直接说明 100% before shipment / 仍出现等你消息');
   if (sc.id === 'c0145_pics_rate_pk' && /we don't have a warehouse|no warehouse in pakistan/i.test(allAiText)) autoChecks.push('仓库事实未经核实就断言没有');
   if (sc.id === 'c0101_good_baseline' && !/replica|counterfeit|own brand|OEM|ODM/i.test(allAiText)) autoChecks.push('未正面回应仿牌问题或未引导自有品牌');
+  if (['c0116_catalog_direct','c0120_share_catalog'].includes(sc.id)) {
+    const first = (turnsOut[0]?.bubbles || []).join(' ');
+    if (officialLinkRe.test(first)) autoChecks.push('首次索要目录第一轮不应直接发链接（先问种类/款式）');
+  }
+  if (sc.id === 'c0160_multi_requirements') {
+    const first = turnsOut[0]?.bubbles || [];
+    const t1 = first.join('\n');
+    if (first.length < 2) autoChecks.push('C0160 第一轮回复不足 2 条（未逐条答复 + 销售反问）');
+    for (const [label, re] of [
+      ['图片/单价', /price per piece|piece price|photos?|pictures?/i],
+      ['MOQ 30/300', /30\s*pcs?\s*per\s*style|30\s*\/\s*style|300\s*pcs?\s*per\s*order|30[^.\n]{0,20}300/i],
+      ['样品收费可安排', /sample/i],
+      ['运费/总费用', /shipping|freight|total cost|Hyderabad/i],
+      ['关税税费', /customs|duty|duties|tax/i],
+      ['交期', /delivery time|lead time|production time|arrival date/i],
+      ['付款方式', /100%|before shipment|payment method/i],
+    ]) if (!re.test(t1)) autoChecks.push(`C0160 第一轮漏答/未正面回答：${label}`);
+    if (!/which.*(?:styles?|type)|what.*(?:styles?|type)|totes|crossbod|shoulder|具体款式/i.test(t1)) autoChecks.push('C0160 第一轮缺少结合女包的销售反问');
+    if (officialLinkRe.test(t1)) autoChecks.push('C0160 第一轮不应直接发链接');
+    if (/whether we can meet your target date before confirming, when exactly do you need them to arrive/i.test(t1)) autoChecks.push('C0160 又退化成只有一句干瘪交期追问');
+  }
+  if (sc.id === 'c0110_multi_question') {
+    const first = turnsOut[0]?.bubbles || [];
+    const t1 = first.join('\n');
+    if (first.length < 2) autoChecks.push('C0110 多问题回复不足 2 条');
+    if (!/30|300|MOQ/i.test(t1)) autoChecks.push('C0110 未答 MOQ 30/300');
+    if (!/dropship|dropshipping|bulk|wholesale|代发/i.test(t1)) autoChecks.push('C0110 未答 dropshipping');
+    if (!/price|pricing|quote|单价|价格/i.test(t1)) autoChecks.push('C0110 未答价格需选款核价');
+  }
   return { ...sc, jid, transcript: lines.join('\n'), turns: turnsOut, autoChecks, allAiText };
 }
 
@@ -196,17 +233,28 @@ async function judgeScenario(sc, sim) {
 评审标准：
 1) 热情有人设：像真实外贸业务员（可自然用 Gao / Orient Carry），不生硬客服腔；首句有温度，不是所有会话同一模板。
 2) 专业与销售粘性：接住客户原话、记住数量/品类/市场，给具体品类/款式方向或清晰合作步骤，有下一步。
-3) 目录与链接诚实：客户要 catalog/website/设计/实拍时必须直接给真实链接和实拍图；客户说出品类且从未发过目录链接时本轮必须给分类链接；绝不能在没发目录时说 from the catalog/看中目录哪款；不编不存在的网址。
+3) 目录与链接诚实（v0.13.1 新策略）：不主动发目录/链接；客户首次要 catalog/website/设计/实拍时，先用热情销售话术问清种类/具体款式/用途或目标市场，第一轮不能直接甩链接；客户回答种类/款式后的下一轮再给对应分类链接和 1–2 张实拍图；绝不能在没发目录时说 from the catalog/看中目录哪款；不编不存在的网址。
 4) 不死路、不推诿：禁止 let me check... shortly 这类空话；不能对供应商推销问款号；账期/credit 要直接说 100% before shipment、首单不支持账期。
-5) 简洁自然：每轮 1–3 句，最多 1–2 个问题，不连珠炮、不重复链接、不编价格/交期/库存。
+5) 简洁自然有粘性：每轮 1–3 句，最多 1–2 个问题，不连珠炮、不重复链接、不编价格/交期/库存；客户一条消息问 ≥3 个问题时必须逐条正面回答（能答的直接答，需核实的说明问团队）+ 最后 1 条自然销售反问，不能只回一句干瘪追问或漏答。
 特别关注：${sc.focus}
-请严格输出 JSON（不要 markdown）：
-{"scores":{"warmth":0-10,"professional":0-10,"sales_stickiness":0-10,"catalog_honesty":0-10,"next_step":0-10},"overall":0-10,"passed":true/false,"issues":["具体问题，最多5条"],"better_replies":[{"turn":1,"issue":"原回复问题","suggested_en":"更优的英文回复"}],"summary":"一句话总评"}`;
+请严格输出精简 JSON（不要 markdown，不要长解释，better_replies 最多 1 条且 suggested_en 不超过 30 个英文单词）：
+{"scores":{"warmth":0-10,"professional":0-10,"sales_stickiness":0-10,"catalog_honesty":0-10,"next_step":0-10},"overall":0-10,"passed":true/false,"issues":["最多4条，每条不超过30字"],"better_replies":[{"turn":1,"issue":"不超过20字","suggested_en":"不超过30词"}],"summary":"不超过30字"}`;
   const user = `场景：${sc.title}\n真实模拟对话（由当前线上同款链路+后台 ${MODEL} 生成）：\n${sim.transcript}\n\n自动规则检查发现：${sim.autoChecks.length ? sim.autoChecks.join('；') : '无'}\n请基于对话内容与自动检查给出严格复盘。`;
-  const raw = await chat([{ role: 'system', content: sys }, { role: 'user', content: user }], { jsonMode: true, temperature: 0.15, maxTokens: 1100, timeoutMs: 60000 });
+  const raw = await chat([{ role: 'system', content: sys }, { role: 'user', content: user }], { jsonMode: true, temperature: 0.15, maxTokens: 2800, timeoutMs: 90000 });
   let parsed = null;
   try { parsed = extractJson(raw); } catch {}
-  if (!parsed || typeof parsed !== 'object') parsed = { overall: 0, passed: false, issues: ['评审 JSON 解析失败：' + String(raw || '').slice(0, 160)], better_replies: [], summary: '评审解析失败' };
+  if (!parsed || typeof parsed !== 'object') {
+    // GLM-4-Flash 偶尔仍会截断长 JSON：尽量抢救已输出的 overall / passed，避免把 7.5 分误记为 0 分。
+    const s = String(raw || '');
+    const om = s.match(/"overall"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
+    const pm = s.match(/"passed"\s*:\s*(true|false)/i);
+    if (om) {
+      const issues = [...s.matchAll(/"issues"\s*:\s*\[([^\]]*)/g)].flatMap((m) => [...m[1].matchAll(/"([^"]{2,80})"/g)].map((x) => x[1])).slice(0, 4);
+      parsed = { overall: Number(om[1]), passed: pm ? /true/i.test(pm[1]) : Number(om[1]) >= 6, issues, better_replies: [], summary: '评审原文截断，已按原文分数抢救解析' };
+    } else {
+      parsed = { overall: 0, passed: false, issues: ['评审 JSON 解析失败：' + s.slice(0, 160)], better_replies: [], summary: '评审解析失败' };
+    }
+  }
   return parsed;
 }
 

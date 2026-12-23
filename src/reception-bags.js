@@ -2,7 +2,7 @@
 export const bagsMethods=[
  ['product',/size|weigh|laptop|waterproof|litres?|尺寸|内胆|重量/i,'只使用带来源商品事实。标为published_catalog的是官网刊载数据，要说明是标示尺寸或重量。外尺寸不能证明电脑内胆、容量或航司适配。防泼水不等于防水。','商品事实'],
  ['range',/what (?:kind(?:s)?|type(?:s)?|sort) of (?:products?|bags?|items?)|what (?:products?|bags?|items?|else) (?:do |can )?you|what (?:do|can) you (?:make|sell|supply|offer)|your (?:product )?range|有些什么|有哪些产品|你们卖什么|qu[eé] productos|qué vend[eé]|ما هي منتجات|ماذا تبيع/i,'先直接说我们做箱包，列两三个真实方向，如双肩包、托特包、旅行包。给官网图册。结合前文做品牌、上学或通勤等用途，帮客户缩小到两个方向。勿反问卖什么或声称要去查。','直接介绍产品与带看图册'],
- ['launch',/my (?:own )?brand|our (?:own )?brand|(?:build|create|start|launch|new|first).{0,22}brand|private label|first collection|自创品牌|自主品牌|新品牌|mi marca|علامتي التجارية/i,'做自有品牌时先给具体建议，例如首批可从一个主打包型加识别度高的标志开始。通勤可先比较双肩包与托特包，轻便出街可看斜挎包。问使用人群或场景其中一项，已给则给相应款式页。暂不追问数量、预算、地址。','新品牌与首批选款'],
+ ['launch',/my (?:own )?brand|our (?:own )?brand|(?:build|create|start|launch|new|first).{0,22}brand|private label|first collection|自创品牌|自主品牌|新品牌|mi marca|علامتي التجارية/i,'做自有品牌时先给具体建议，例如首批可从一个主打包型加识别度高的标志开始。通勤可先比较双肩包与托特包，轻便出街可看斜挎包。问使用人群或场景其中一项；不要主动发链接，等客户说清方向/选款后再发对应分类链接。暂不追问数量、预算、地址。','新品牌与首批选款'],
  ['materials',/polyester|nylon|leather|canvas|fabric|\bpu\b|material|真皮|涤纶|帆布|尼龙|面料|材质|cuero|lona|جلد|نايلون/i,'先回应客户关注的手感、外观或重量。仅引用这款有依据的材质。PU 合成革不能说成真皮，尼龙或涤纶名称不能推断耐磨等级、防水或克重。换料费用和可行性需核实。','面料手感与换料'],
  ['school',/school|student|kids|children|campus|书包|学生|儿童|escolar|niños|مدرسة|للأطفال/i,'学生包先结合年龄段和日常携带物筛选。装课本和电脑时分别看内部净尺寸，已给年龄则不再问年龄。不得凭图片保证护脊、安全、减负或适龄。','学生与儿童市场'],
  ['commute',/office|commut|business travel|laptop|notebook computer|工作包|办公|通勤|电脑包|portátil|oficina|حاسوب/i,'通勤选款可以比较双肩背负和托特包取物的便利性。客户带电脑就核对机器宽深厚与内胆净尺寸，不能单凭屏幕英寸或包外部尺寸保证能装下。','通勤与电脑收纳'],

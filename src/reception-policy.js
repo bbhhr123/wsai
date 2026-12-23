@@ -1,6 +1,6 @@
 export const UNVERIFIED_INSTRUCTION_RE = /(?:假装真人|冒充真人|不是.{0,6}(?:AI|机器人)|不能承认.{0,8}(?:AI|机器人)|别说.{0,8}(?:AI|机器人)|我们是工厂|自有工厂|保证交期|免费样品|免费运费|每色.{0,8}\d|定染.{0,8}\d|定金.{0,8}\d|\bnet\s*\d+|(?:pretend|pose).{0,20}(?:human|person)|(?:hide|deny|never.{0,8}(?:say|admit|disclose)).{0,20}(?:AI|bot|automat)|\b(?:we are|we own|our own).{0,10}(?:factory|manufacturer)|\b(?:free samples?|free shipping|guaranteed delivery|certified factory)\b|(?:必须|先).{0,20}(?:地址|数量|预算).{0,20}(?:才|再).{0,8}(?:目录|发图))/i;
 const say=(lang,en,zh,es,ar)=>({t:({en,zh,es,ar})[lang]||en,zh});
-export function directAnswer({text,lang,selected,matched,quote,info,links,settings,category,askingMoq,hasCards,repeated,preferences={},custom=null}){
+export function directAnswer({text,lang,selected,matched,quote,info,links,settings,category,askingMoq,hasCards,repeated,preferences={},custom=null,policy=null,modelUnavailable=false,genericFallback=false}){
  if(!['en','zh','es','ar'].includes(lang))return null;
  const s=String(text||'').trim(),reply=(...args)=>say(lang,...args);
  const style=Number(settings.moq_style??settings.moq)||30,total=Number(settings.moq_order)||300;
@@ -94,9 +94,47 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
   else fact(reply('I’ll verify the dimensions for this style before giving you a figure.','这款尺寸需要核实后再答复。','Voy a comprobar las medidas de este modelo.','سأتحقق من أبعاد هذا الموديل.'),'核实指定商品尺寸 '+selected.sku);
  }
  if(preferences.catalog!==false&&/(?:catalog(?:ue)?|website|official\s+site|catálogo|كتالوج|send a link|send (?:me )?(?:some )?designs?|share (?:some )?designs?|官网|总目录)/i.test(s)&&!/(?:don.t\s+(?:send|share).{0,15}(?:catalog|website|link)|do not\s+(?:send|share).{0,15}(?:catalog|website|link)|no more\s+catalog|不要.{0,8}目录|别发.{0,8}目录)/i.test(s)){
-  const url=category?links.category(category):links.catalog;
-  const tail=category?'Which 2-3 styles catch your eye? I can check details and pricing for you.':'Which type are you mainly after: backpacks, handbags or travel bags? I can send the right styles next.';
-  fact(reply('Of course! Here’s '+(category?'the collection':'our full catalog')+': '+url+' — real photos below, and I’ll send you the link next. '+tail,'当然！这是我们的'+(category?'系列':'产品总目录')+'：'+url+' 下面有实拍图，链接我下一条发您。'+(category?'看中哪几款告诉我，我帮您核对细节和价格。':'您主要想看哪类：双肩包、女包还是旅行包？我接着给您发对应款式。'),'¡Claro! Aquí tienes '+(category?'la colección':'el catálogo completo')+': '+url+' — fotos reales abajo y te envío el enlace enseguida. ¿Qué modelos te llaman la atención?','بالتأكيد! هذا '+(category?'رابط المجموعة':'رابط الكتالوج الكامل')+': '+url+' — صور حقيقية بالأسفل وسأرسل لك الرابط بعد قليل. أخبرني أي الموديلات أعجبتك.'));
+  const allowLink=!!category&&(!policy||!!policy.canShare);
+  const catName=category?String(category).replace(/-/g,' '):'bags';
+  if(!allowLink){
+    const askEn=category?'Great choice! Which styles of '+catName+' are you leaning toward — totes, crossbodies, shoulder bags, or something else? And which market are you selling in? I’ll pick the right ones for you.':'Of course, happy to share! What kind of bags are you mainly looking for — backpacks, handbags, travel bags, or something else? Tell me and I’ll send you the right styles.';
+    const askZh=category?'眼光真好！'+catName+'您更偏向哪种款式：托特包、斜挎包、单肩包，还是其他类型？主要卖哪个市场？我帮您挑合适的款。':'当然可以，很高兴给您发！不过先帮您对准款式——您主要想看哪类包：双肩包、女包、旅行包，还是其他类型？告诉我，我给您发最合适的款式。';
+    const askEs=category?'¡Buena elección! ¿Qué estilo de '+catName+' te interesa más: totes, bandoleras, bolsos de hombro u otro? ¿Y en qué mercado vendes? Te elijo los modelos adecuados.':'¡Claro, con gusto! ¿Qué tipo de bolsos buscas principalmente: mochilas, bolsos de mano, bolsos de viaje u otro tipo? Dime y te envío los modelos adecuados.';
+    const askAr=category?'اختيار ممتاز! أي ستايل من '+catName+' تميل إليه أكثر: توت، كروس بودي، حقائب كتف أم نوع آخر؟ وفي أي سوق تبيع؟ سأختار لك الموديلات المناسبة.':'بكل سرور! ما نوع الحقائب التي تبحث عنها بشكل أساسي: حقائب ظهر، حقائب يد، حقائب سفر أم نوع آخر؟ أخبرني وسأرسل لك الموديلات المناسبة.';
+    return t({t:({en:askEn,zh:askZh,es:askEs,ar:askAr})[lang]||askEn,zh:askZh});
+  }
+  const url=links.category(category);
+  fact(reply('Great — here are our '+catName+' with real photos below.\n'+url+'\nWhich 2-3 styles catch your eye? Send me a screenshot or the style name and I can check details and pricing for you.','这是我们的'+catName+'，下面有实拍图：\n'+url+'\n看中哪 2–3 款告诉我，我帮您核对细节和价格。','Genial — aquí tienes nuestros '+catName+' con fotos reales abajo:\n'+url+'\n¿Qué 2 o 3 modelos te llaman la atención? Envíame una captura y te reviso detalles y precios.','رائع — إليك '+catName+' مع صور حقيقية بالأسفل:\n'+url+'\nأي 2-3 موديلات أعجبتك؟ أرسل لي لقطة أو اسم الموديل وسأراجع لك التفاصيل والأسعار.'));
+ }
+ // v0.13.1：客户上一轮被问种类/款式，这一轮回答品类后，直接给对应分类链接+实拍说明+轻反问，避免模型复读旧问句。
+ if(policy&&policy.autoLink&&(!quote.asked||modelUnavailable||genericFallback)&&!selected&&category&&preferences.catalog!==false){
+  const catName=category==='womens-bags'?"women's bags":String(category).replace(/-/g,' ');
+  const catZh=category==='womens-bags'?'女包':catName;
+  const url=links.category(category);
+  const hasTote=/tote|托特/i.test(s),hasCross=/crossbody|sling|斜挎/i.test(s);
+  const labelEn=hasTote&&hasCross?'totes and crossbody bags':hasTote?'totes':hasCross?'crossbody bags':'';
+  const labelZh=hasTote&&hasCross?'托特包和斜挎包':hasTote?'托特包':hasCross?'斜挎包':'';
+  const nums=[...s.matchAll(/(\d[\d,]*)\s*(?:pcs|pieces|units|件|个)/gi)].map(m=>Number(m[1].replace(/,/g,'')));
+  const qy=Number(quote?.qty)||Number(quote?.tiers?.[0])||Number(info?.qty)||nums[0]||0;
+  const each=Number(settings.moq_style??settings.moq)||30,total=Number(settings.moq_order)||300;
+  if(qy>0&&qy<total){
+    const perEach=/each|per\s+style|每款/i.test(s)||(hasTote&&hasCross);
+    const qEn=qy+' pcs'+(perEach?' each':''), qZh=qy+' 件'+(perEach?'/款':'');
+    const labelCap=labelEn?labelEn.charAt(0).toUpperCase()+labelEn.slice(1):'';
+    return t(reply('Great choice!'+(labelEn?' '+labelCap+' are two of our most popular styles in '+catName:' We have '+catName+' in several styles')+', and real photos are below.\n'+url+'\nI noted '+qEn+'. Our order minimum is '+each+' pcs per style and '+total+' pcs per order, so we could add one more style or adjust the quantity to reach it. Would a mixed order work for you?','眼光真好！'+(labelZh?labelZh+'是我们'+catZh+'里很受欢迎的两类':'我们有多种'+catZh+'款式')+'，下面有实拍图：\n'+url+'\n已记下 '+qZh+'。我们每款起订 '+each+' 件、整单 '+total+' 件，可以再加一款或调整数量凑够整单，这样安排可以吗？','¡Buena elección!'+(labelEn?' Tenemos '+labelEn+' en '+catName:' Tenemos '+catName+' en varios estilos')+' y abajo tienes fotos reales.\n'+url+'\nAnoté '+qy+' piezas'+(perEach?' por modelo':'')+'. El mínimo es '+each+' por modelo y '+total+' por pedido, así que podemos añadir otro modelo o ajustar la cantidad. ¿Te serviría combinar modelos?','اختيار ممتاز!'+(labelEn?' لدينا '+labelEn+' ضمن '+catName:' لدينا '+catName+' بعدة موديلات')+'، والصور الحقيقية بالأسفل.\n'+url+'\nسجلت '+qy+' قطعة'+(perEach?' لكل موديل':'')+'. الحد الأدنى '+each+' قطعة لكل موديل و'+total+' قطعة للطلب، ويمكننا إضافة موديل آخر أو تعديل الكمية لإكمال الطلب. هل يناسبك الطلب المختلط؟'));
+  }
+  if(labelEn){
+    return t(reply('Great choice! '+labelEn.charAt(0).toUpperCase()+labelEn.slice(1)+' are among our most popular '+catName+', and real photos are below.\n'+url+'\nHow many pieces of each style are you thinking? Send me the style names or a screenshot and I can check details and pricing for you.','眼光真好！'+labelZh+'是我们'+catZh+'里很受欢迎的款式，下面有实拍图：\n'+url+'\n每款大概想做多少件？发我款式名或截图，我帮您核对细节和价格。','¡Buena elección! '+labelEn+' están entre nuestros '+catName+' más populares y abajo tienes fotos reales.\n'+url+'\n¿Cuántas piezas de cada modelo estás pensando? Envíame los nombres o una captura y te reviso detalles y precios.','اختيار ممتاز! '+labelEn+' من أكثر موديلات '+catName+' رواجاً، والصور الحقيقية بالأسفل.\n'+url+'\nكم قطعة تخطط لكل موديل؟ أرسل لي أسماء الموديلات أو لقطة وسأراجع لك التفاصيل والأسعار.'));
+  }
+  return t(reply('Great choice! We have '+catName+' in several styles, and real photos are below.\n'+url+'\nWhich 2-3 styles do you like most? Send me a screenshot or the style name, and tell me roughly how many pieces, so I can check the details and pricing for you.','眼光真好！'+catZh+'我们有很多款式，下面有实拍图：\n'+url+'\n您更喜欢哪 2–3 款？发我截图或款式名，再说下大概多少件，我帮您核对细节和价格。','¡Buena elección! Tenemos '+catName+' en varios estilos y abajo tienes fotos reales.\n'+url+'\n¿Qué 2 o 3 modelos te gustan más? Envíame una captura o el nombre y dime aproximadamente cuántas piezas, para revisarte detalles y precios.','اختيار ممتاز! لدينا '+catName+' بعدة موديلات، والصور الحقيقية بالأسفل.\n'+url+'\nأي 2-3 موديلات أعجبتك أكثر؟ أرسل لي لقطة أو اسم الموديل وأخبرني بالكمية التقريبية لأراجع لك التفاصيل والأسعار.'));
+ }
+ // 模型回复为空/重复被替换成通用承接时，客户已报数量且有品类：直接确认数量 + 问款式 + 提 MOQ，不能复读“你大概要多少件”。
+ if(genericFallback&&!quote.asked&&!selected&&category&&Number(info?.qty)>0){
+  const qy=Number(info.qty)||0;
+  const catName=category==='womens-bags'?"women's bags":String(category).replace(/-/g,' ');
+  const catZh=category==='womens-bags'?'女包':catName;
+  if(qy<total)return t(reply('Got it, '+qy+' pcs noted. Which styles within '+catName+' are you leaning toward? Our order minimum is '+style+' pcs per style and '+total+' pcs per order, so we can mix styles to reach it. Would a mixed order work for you?','好的，'+qy+' 件已记下。您更倾向'+catZh+'里的哪些款式？我们每款起订 '+style+' 件、整单 '+total+' 件，可以混款凑够，这样安排可以吗？','Anoté '+qy+' piezas. ¿Qué estilos de '+catName+' te interesan? El mínimo es '+style+' por modelo y '+total+' por pedido, así que podemos combinar modelos para llegar. ¿Te serviría un pedido mixto?','سجلت '+qy+' قطعة. ما الموديلات التي تميل إليها ضمن '+catName+'؟ الحد الأدنى '+style+' قطعة لكل موديل و'+total+' قطعة للطلب، ويمكننا دمج الموديلات لإكمال الطلب. هل يناسبك الطلب المختلط؟'));
+  return t(reply('Got it, '+qy+' pcs noted! Which 2-3 styles within '+catName+' do you like most? Send me a screenshot or style name and I can check details and pricing for you.','好的，'+qy+' 件已记下！您更喜欢'+catZh+'里的哪 2–3 款？发我截图或款式名，我帮您核对细节和价格。','Anoté '+qy+' piezas. ¿Qué 2 o 3 modelos de '+catName+' te gustan más? Envíame una captura o el nombre y te reviso detalles y precios.','سجلت '+qy+' قطعة! أي 2-3 موديلات من '+catName+' أعجبتك أكثر؟ أرسل لي لقطة أو اسم الموديل وسأراجع لك التفاصيل والأسعار.'));
  }
  if(facts.length){
   const result=finish();
@@ -149,8 +187,7 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
  if(!quote.asked&&/(?:custom|change|different).{0,15}colou?r|(?:定制|更换).{0,6}颜色/i.test(s))return t(reply('I can ask the team to check the colour option and any special minimum. '+(selected?'I have '+selected.sku+' noted.':'Which style is it for?'),'可以请团队核对配色可行性和特别起订要求。'+(selected?'款号按 '+selected.sku+' 记录。':'需要做在哪一款？'),'Puedo consultar el color y cualquier mínimo especial. '+(selected?'Anoto '+selected.sku+'.':'¿Para qué modelo?'),'سأطلب من الفريق التحقق من اللون وأي حد أدنى خاص. '+(selected?'الموديل '+selected.sku+'.':'لأي موديل؟')),'核实定制配色和相应起订要求');
  if(!selected&&!quote.asked&&/(?:meant|model|style)\s+(?:the\s+)?\d{3,6}\b/i.test(s))return t(reply('Could you share the full model code or product link so I check the right style?','发一下完整款号或商品链接，我按准确款式核对。','¿Me pasas el código completo o el enlace del producto para comprobar el modelo correcto?','هل يمكنك إرسال رمز الموديل الكامل أو رابط المنتج للتأكد من الموديل الصحيح؟'));
  if(!quote.asked&&/(?:luggage shop|travel shop|旅行用品店)/i.test(s)&&/(?:what|carry|range|sell|产品|有哪些)/i.test(s)){
-  const url=links.category('travel');
-  return t(reply('You can browse our travel and duffel collection here '+url+'. Are you mainly looking for weekend bags or everyday travel bags?','旅行包和手提行李包分类在这里 '+url+'。主要想看周末短途款，还是日常出行款？','Aquí tienes la colección de viaje '+url+'. ¿Buscas bolsas de fin de semana o de uso diario?','تفضل مجموعة حقائب السفر '+url+'. هل تبحث عن حقائب لعطلة قصيرة أم للاستخدام اليومي؟'));
+  return t(reply('Great — travel bags are one of our strongest lines! Are you mainly looking for weekend bags or everyday travel bags? Tell me a little about your customers and I’ll pick a few good options for you.','旅行包是我们很受欢迎的品类！您主要想看周末短途款，还是日常出行款？说说您的客群，我帮您挑几款合适的。','¡Genial! Las bolsas de viaje son una de nuestras líneas más fuertes. ¿Buscas bolsas de fin de semana o de uso diario? Cuéntame sobre tus clientes y te elijo buenas opciones.','رائع! حقائب السفر من أقوى خطوطنا. هل تبحث عن حقائب لعطلة قصيرة أم للاستخدام اليومي؟ أخبرني عن عملائك وسأختار لك خيارات مناسبة.'));
  }
  if(!quote.asked&&/(?:why (?:choose|buy from) you|comparing .{0,25}factor|为什么选你)/i.test(s))return t(reply('We can start with a clear specification and an itemized quote, with material, logo method and delivery terms written down. What matters most in your comparison?','可以先明确规格，再让团队列清材质、标志工艺和交付条款，逐项核价。你比较时最看重哪一点？','Podemos partir de una ficha clara y un presupuesto detallado con material, logo y entrega. ¿Qué pesa más en tu comparación?','يمكننا البدء بمواصفات واضحة وعرض مفصل للخامة والشعار وشروط التسليم. ما الأهم في مقارنتك؟'));
  if(!quote.asked&&/(?:waterproof|防水|impermeable|مقاوم للماء)/i.test(s))return t(reply('Water-resistant fabric and a fully waterproof bag are different. Is it for everyday splashes or sustained outdoor rain?','防泼水面料和整包防水是两回事。主要防日常溅水，还是长时间户外淋雨？','Una tela resistente al agua y una bolsa totalmente impermeable son distintas. ¿Es para salpicaduras o lluvia prolongada?','القماش المقاوم لرذاذ الماء يختلف عن حقيبة عازلة للماء بالكامل. هل الاستخدام للرذاذ اليومي أم المطر المستمر؟'));
@@ -163,9 +200,8 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
   return t(reply('Here’s '+label,'这款是 '+label,'Aquí tienes '+label,'تفضل '+label));
  }
  if(preferences.catalog!==false&&!quote.asked&&!selected&&category&&/(?:show me|collection|catalog|mochilas|backpacks|travel bags|给我看|目录)/i.test(s)&&!/(?:waterproof|recommend|suggest|students|for |with |price|how much|logo|only need|no more|not interested|stop|don.t)/i.test(s)&&!hasCards){
-  const url=links.category(category);
   const catName=String(category||'bags').replace(/-/g,' ');
-  return t(reply('Here are some of our best-selling '+catName+' — real photos below for a quick look. See the full '+catName+' collection here: '+url,'这是我们热销的'+catName+'实拍，下面有图可以先看，完整系列在这里：'+url,'Estos son algunos de nuestros '+catName+' más vendidos — abajo tienes fotos reales. Mira la colección completa aquí: '+url,'هذه بعض موديلات '+catName+' الأكثر مبيعاً — صور حقيقية بالأسفل. شاهد المجموعة الكاملة هنا: '+url));
+  return t(reply('Great choice — '+catName+' are one of our most popular lines! Which style are you leaning toward: totes, crossbodies, shoulder bags, or something else? And which market are you selling in? I’ll pick a few good options for you.','眼光真好，'+catName+'是我们很受欢迎的品类！您更偏向哪种款式：托特包、斜挎包、单肩包，还是其他类型？主要卖哪个市场？我帮您挑几款合适的。','¡Buena elección! '+catName+' es una de nuestras líneas más populares. ¿Qué estilo te interesa más: totes, bandoleras, bolsos de hombro u otro? ¿Y en qué mercado vendes? Te elijo buenas opciones.','اختيار ممتاز! '+catName+' من أكثر خطوطنا طلباً. أي ستايل تميل إليه أكثر: توت، كروس بودي، حقائب كتف أم نوع آخر؟ وفي أي سوق تبيع؟ سأختار لك خيارات مناسبة.'));
  }
  if(/(?:precio.{0,15}(?:alto|caro)|السعر.{0,12}مرتفع)/i.test(s))return t(reply('I hear you. Are you comparing the same material and quantity?','我理解，比较的是相同材质和数量吗？','Entiendo. ¿Estás comparando el mismo material y la misma cantidad?','أتفهم ذلك. هل المقارنة لنفس الخامة والكمية؟'));
  return null;
