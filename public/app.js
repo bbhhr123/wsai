@@ -170,7 +170,23 @@ function knownTimeline(s) { const v = knownVal(s?.timeline); return v ? (TL_LABE
 function langLabel(c) { const v = knownVal(c?.lang); return v ? v.toUpperCase() : ''; }
 function statusLabel(c) { const v = knownVal(c?.status); return STATUS_LABEL[v] || (v ? v : '待跟进'); }
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
-const EMOJIS = ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','🤝','👍','👎','👏','🙏','💪','🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬','❤️','🧡','💛','💚','💙','💜','🤍','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎','🙌','👌','🤙','🫡'];
+const EMOJIS = ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','🤝','👍','👎','👏','🙏','💪','🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬','❤️','🧡','💛','💚','💙','💜','🤍','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎','🙌','👌','🤙'];
+const EMOJI_GROUPS = {
+  all: EMOJIS,
+  smile: ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎'],
+  hand: ['🤝','👍','👎','👏','🙏','💪','🙌','👌','🤙'],
+  thing: ['🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬'],
+  heart: ['❤️','🧡','💛','💚','💙','💜','🤍'],
+};
+let emojiGroup = 'all';
+function renderEmojiPanel() {
+  const panel = $('#emojiPanel'); if (!panel) return;
+  const tabs = [['all', '全部'], ['smile', '表情'], ['hand', '手势'], ['thing', '物件'], ['heart', '爱心']];
+  const list = EMOJI_GROUPS[emojiGroup] || EMOJIS;
+  panel.innerHTML = `<div class="emoji-tabs">${tabs.map(([id, label]) => `<button type="button" class="emoji-tab${emojiGroup === id ? ' active' : ''}" data-eg="${id}">${label}</button>`).join('')}</div>
+    <div class="emoji-grid">${list.map((e) => `<button type="button" class="emoji-btn">${e}</button>`).join('')}</div>`;
+  panel.dataset.ready = '1';
+}
 
 // ---------- 基础 ----------
 async function api(path, opts = {}) {
@@ -2467,7 +2483,8 @@ function renderInfoPanel() {
   panel.querySelectorAll('.star-item[data-jump]').forEach((b) => b.addEventListener('click', () => {
     if (!b.dataset.jump) return;
     const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(b.dataset.jump)}"]`);
-    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200); }
+    const mbox = $('#messages');
+    if (el && mbox) { scrollMessageInBox(el, mbox, 'center'); flashMessage(b.dataset.jump); }
     else toast('这条消息在更早的历史记录里，先向上加载或搜索');
   }));
 
@@ -2563,7 +2580,7 @@ $('#infoPanel')?.addEventListener('input', (e) => {
 function parseJsonSafe(s) { try { return JSON.parse(s); } catch { return null; } }
 const QUOTE_PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[贴纸]', '[document]', '[image]', '[video]', '[audio]', '[sticker]']);
 function quoteTypeLabel(type = '') {
-  return ({ image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' })[type] || '消息';
+  return ({ image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸', contact: '联系人', location: '位置', poll: '投票' })[type] || '消息';
 }
 function messagePreviewText(m) {
   if (!m) return '';
@@ -2617,17 +2634,54 @@ function quoteHtmlOf(q) {
 function mediaHtmlOf(m) {
   if (!m.media) return '';
   const url = `/api/media/${encodeURIComponent(m.media)}`;
-  if (m.type === 'image' || m.type === 'sticker') return `<a class="bubble-media${m.type === 'sticker' ? ' sticker' : ''}" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${m.type === 'sticker' ? '贴纸' : '图片'}" loading="lazy" decoding="async"></a>`;
+  if (m.type === 'image' || m.type === 'sticker') return `<a class="bubble-media${m.type === 'sticker' ? ' sticker' : ''}" href="${url}" target="_blank" rel="noopener" data-img-view="${m.type === 'image' ? '1' : ''}"><img src="${url}" alt="${m.type === 'sticker' ? '贴纸' : '图片'}" loading="lazy" decoding="async"></a>`;
   if (m.type === 'video') return `<div class="bubble-media"><video src="${url}" controls preload="metadata" playsinline></video></div>`;
   if (m.type === 'audio') return `<div class="bubble-audio"><audio src="${url}" controls preload="metadata"></audio></div>`;
   if (m.type === 'document') {
-    const fn = (parseJsonSafe(m.meta) || {}).fileName || m.media;
-    return `<a class="file" href="${url}" target="_blank" rel="noopener">📄 ${esc(fn)}</a>`;
+    const mj = msgMeta(m);
+    const fn = mj.fileName || m.media;
+    const info = fileKindInfo(fn, mj.mimetype || '');
+    const size = fmtBytes(mj.fileSize || 0);
+    return `<a class="file-card ${info.cls}" href="${url}" download="${esc(fn)}" target="_blank" rel="noopener" title="下载 ${esc(fn)}">
+      <span class="fc-ic">${info.ic}</span>
+      <span class="fc-meta"><b>${esc(fn)}</b><small>${esc(info.label)}${size ? ` · ${esc(size)}` : ''} · 点击下载</small></span>
+      <span class="fc-dl" aria-hidden="true">⬇</span>
+    </a>`;
   }
-  return `<a class="file" href="${url}" target="_blank" rel="noopener">📎 ${esc(m.media)}</a>`;
+  if (m.type === 'contact') return `<div class="wa-card contact-card"><span class="wa-card-ic">👤</span><div><b>${esc(String(m.text || '').replace(/^\[联系人\]\s*/, '') || '联系人')}</b><small>WhatsApp 联系人卡片</small></div></div>`;
+  if (m.type === 'location') return `<div class="wa-card loc-card"><span class="wa-card-ic">📍</span><div><b>位置</b><small>${esc(String(m.text || '').replace(/^\[位置\]\s*/, ''))}</small></div></div>`;
+  if (m.type === 'poll') return `<div class="wa-card poll-card"><span class="wa-card-ic">📊</span><div><b>投票</b><small>${esc(String(m.text || '').replace(/^\[投票\]\s*/, '').slice(0, 200))}</small></div></div>`;
+  return `<a class="file-card gen" href="${url}" download="${esc(m.media)}" target="_blank" rel="noopener"><span class="fc-ic">📎</span><span class="fc-meta"><b>${esc(m.media)}</b><small>点击下载</small></span><span class="fc-dl">⬇</span></a>`;
+}
+function missingMediaHtml(m) {
+  const syncing = state.mediaSyncingJid === (state.currentJid || '');
+  const label = MEDIA_LABELS[m.type] || '媒体';
+  const icon = m.type === 'image' || m.type === 'sticker' ? '🖼️' : m.type === 'video' ? '🎥' : m.type === 'audio' ? '🎤' : '📄';
+  return `<div class="bubble-placeholder missing-media">${icon} ${label}${syncing ? ' · 正在获取原文件…' : ' · 原文件未加载'}${syncing ? '' : ` <button class="media-retry" data-media-retry="${esc(m.id)}" title="向手机重新获取原文件">重新获取</button>`}</div>`;
 }
 const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]', '[audio]']);
-const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸' };
+const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸', contact: '联系人', location: '位置', poll: '投票' };
+function fmtBytes(n) {
+  const x = Number(n || 0);
+  if (!x || x < 1024) return x ? `${x} B` : '';
+  if (x < 1024 * 1024) return `${(x / 1024).toFixed(x < 10240 ? 1 : 0)} KB`;
+  return `${(x / 1024 / 1024).toFixed(x < 10 * 1024 * 1024 ? 2 : 1)} MB`;
+}
+function fileKindInfo(name = '', mime = '') {
+  const ext = String(name || '').toLowerCase().split('.').pop();
+  const mt = String(mime || '').toLowerCase();
+  if (ext === 'pdf' || mt.includes('pdf')) return { ic: '📕', cls: 'pdf', label: 'PDF' };
+  if (['xls', 'xlsx', 'xlsm', 'csv'].includes(ext) || mt.includes('sheet') || mt.includes('excel') || mt.includes('csv')) return { ic: '📊', cls: 'xls', label: (ext || 'XLS').toUpperCase() };
+  if (['doc', 'docx', 'rtf', 'odt'].includes(ext) || mt.includes('word')) return { ic: '📘', cls: 'doc', label: (ext || 'DOC').toUpperCase() };
+  if (['ppt', 'pptx', 'odp'].includes(ext) || mt.includes('powerpoint') || mt.includes('presentation')) return { ic: '📙', cls: 'ppt', label: (ext || 'PPT').toUpperCase() };
+  if (['zip', 'rar', '7z', 'gz', 'tar'].includes(ext) || mt.includes('zip') || mt.includes('rar') || mt.includes('compressed')) return { ic: '🗜️', cls: 'zip', label: (ext || 'ZIP').toUpperCase() };
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'svg'].includes(ext) || mt.startsWith('image/')) return { ic: '🖼️', cls: 'img', label: (ext || 'IMG').toUpperCase() };
+  if (['mp4', 'mov', '3gp', 'webm', 'mkv', 'avi'].includes(ext) || mt.startsWith('video/')) return { ic: '🎬', cls: 'vid', label: (ext || 'VID').toUpperCase() };
+  if (['mp3', 'ogg', 'oga', 'm4a', 'wav', 'aac', 'amr', 'opus'].includes(ext) || mt.startsWith('audio/')) return { ic: '🎵', cls: 'aud', label: (ext || 'AUD').toUpperCase() };
+  if (['txt', 'md', 'json', 'xml', 'html'].includes(ext)) return { ic: '📄', cls: 'txt', label: (ext || 'TXT').toUpperCase() };
+  return { ic: '📎', cls: 'gen', label: (ext || 'FILE').toUpperCase().slice(0, 6) };
+}
+function msgMeta(m) { try { const x = JSON.parse(m?.meta || '{}'); return x && typeof x === 'object' ? x : {}; } catch { return {}; } }
 
 // 我方消息回执（与 WhatsApp 原版一致的视觉语义）：双灰勾 ✓✓ = 已发送 / 已送达；绿色 ✓✓ = 客户已读
 function receiptHtml(m) {
@@ -2785,9 +2839,7 @@ function renderMessages() {
     let bodyText = '';
     if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     else if (!mediaHtml && isMediaType) {
-      const syncing = state.mediaSyncingJid === (state.currentJid || '');
-      const label = MEDIA_LABELS[m.type] || '媒体';
-      bodyText = `<div class="bubble-placeholder">${m.type === 'image' || m.type === 'sticker' ? '🖼️' : m.type === 'video' ? '🎥' : m.type === 'audio' ? '🎤' : '📄'} ${label}${syncing ? ' · 正在获取原文件…' : ' · 原文件未加载'}</div>`;
+      bodyText = missingMediaHtml(m);
     } else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     const q = quoteOf(m);
     const quoteHtml = quoteHtmlOf(q);
@@ -2842,9 +2894,27 @@ function renderPinBar() {
     try { await api(`/api/messages/${encodeURIComponent(m.id)}/pin`, { method: 'POST', body: { pinned: false } }); const mm = state.messages.find((x) => x.id === m.id); if (mm) mm.pinned = 0; state.pinned = state.pinned.filter((x) => x.id !== m.id); renderPinBar(); renderMessages(); } catch (e) { toast(e.message); }
   });
 }
+function scrollMessageInBox(el, box, block = 'center') {
+  if (!el || !box) return;
+  const er = el.getBoundingClientRect();
+  const br = box.getBoundingClientRect();
+  const relTop = box.scrollTop + (er.top - br.top);
+  const target = block === 'nearest'
+    ? box.scrollTop
+    : Math.max(0, relTop - Math.max(0, (box.clientHeight - er.height) / 2));
+  box.scrollTo({ top: target, behavior: 'smooth' });
+}
+function flashMessage(id) {
+  const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(id)}"]`);
+  if (!el) return false;
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1300);
+  return true;
+}
 function jumpToMessage(id) {
   const el = document.querySelector(`.msg-row[data-mid="${CSS.escape(id)}"]`);
-  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300); }
+  const box = $('#messages');
+  if (el && box) { scrollMessageInBox(el, box, 'center'); flashMessage(id); }
   else toast('这条消息在更早的历史记录里');
 }
 
@@ -2859,8 +2929,28 @@ function renderReplyBar() {
   $('#replyCancel')?.addEventListener('click', () => { state.replyTo = null; renderReplyBar(); });
 }
 
+async function retryCurrentMedia(id) {
+  const jid = state.currentJid;
+  if (!jid) return;
+  if (state.mediaSyncingJid === jid) return;
+  state.mediaSyncingJid = jid;
+  renderMessages();
+  try {
+    const r = await api(`/api/contacts/${encodeURIComponent(jid)}/media-sync`, { method: 'POST', body: { force: true } });
+    toast(r.throttled ? '刚刚已请求过，请稍候…' : '正在向手机重新获取原文件…');
+    setTimeout(() => { if (state.currentJid === jid) loadThread(true); }, 2500);
+    setTimeout(() => { if (state.currentJid === jid) loadThread(true); state.mediaSyncingJid = ''; renderMessages(); }, 8000);
+  } catch (e) {
+    toast(e.message || '重新获取失败');
+    state.mediaSyncingJid = '';
+    renderMessages();
+  }
+}
+
 // 气泡内「立即翻译」按钮：按条翻译，译文落库缓存，再点不会重复调模型
 $('#messages').addEventListener('click', async (e) => {
+  const retryBtn = e.target.closest('.media-retry');
+  if (retryBtn) { e.preventDefault(); e.stopPropagation(); retryCurrentMedia(retryBtn.dataset.mediaRetry); return; }
   const btn = e.target.closest('.tr-btn');
   if (!btn) return;
   const id = btn.dataset.tr;
@@ -2947,6 +3037,31 @@ $('#msgInput').addEventListener('input', (e) => {
 
 // ---------- 消息菜单（右键 / 长按 / ⋯ 按钮） ----------
 let msgMenuPos = null;
+function openLightbox(url, name) {
+  const box = $('#imgLightbox'), img = $('#ilImg'), dl = $('#ilDownload');
+  if (!box || !img) return;
+  img.src = url;
+  if (dl) { dl.href = url; dl.setAttribute('download', name || 'image'); }
+  box.classList.remove('hidden');
+}
+function closeLightbox() {
+  const box = $('#imgLightbox'); if (!box || box.classList.contains('hidden')) return;
+  box.classList.add('hidden');
+  const img = $('#ilImg'); if (img) img.src = '';
+}
+$('#imgLightbox')?.addEventListener('click', (e) => {
+  if (e.target.closest('#ilDownload')) return;
+  if (e.target.closest('#ilClose') || e.target.id === 'imgLightbox' || e.target.classList.contains('il-stage')) closeLightbox();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+$('#messages').addEventListener('click', (e) => {
+  const img = e.target.closest('.bubble-media:not(.sticker) img');
+  if (!img) return;
+  const a = img.closest('.bubble-media'); if (!a) return;
+  e.preventDefault();
+  const m = img.closest('.msg-row'); const mm = m && state.messages.find((x) => String(x.id) === String(m.dataset.mid));
+  openLightbox(a.getAttribute('href') || img.src, (mm && (msgMeta(mm).fileName || mm.media)) || 'image');
+});
 function closeMsgMenu() { $('#msgMenu')?.classList.add('hidden'); }
 function openMsgMenu(id, x, y) {
   const m = state.messages.find((z) => z.id === id);
@@ -2964,6 +3079,7 @@ function openMsgMenu(id, x, y) {
     ['reply', '↩️ 回复'],
     ['copy', '📋 复制'],
     ...(hasAltText ? [['copy_alt', altLabel]] : []),
+    ...(m.media ? [['download', m.type === 'document' ? '⬇ 下载文件' : '⬇ 下载媒体']] : []),
     ...(canTrans ? [['translate', '🌐 立即翻译']] : []),
     ['forward', '➡️ 转发'],
     [m.pinned ? 'unpin' : 'pin', m.pinned ? '📌 取消置顶' : '📌 置顶'],
@@ -2999,6 +3115,14 @@ function openMsgMenu(id, x, y) {
       const doneMsg = act === 'copy_alt' ? (msgIsHumanOriginal(m) ? '已复制原文' : '已复制译文') : '已复制';
       try { await navigator.clipboard.writeText(txt); toast(doneMsg); }
       catch { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(doneMsg); } catch {} ta.remove(); }
+    } else if (act === 'download') {
+      if (!m.media) return toast('原文件还未加载，请先点“重新获取”');
+      const fn = msgMeta(m).fileName || m.media;
+      const a = document.createElement('a');
+      a.href = `/api/media/${encodeURIComponent(m.media)}`;
+      a.download = fn;
+      document.body.appendChild(a); a.click(); a.remove();
+      toast('开始下载');
     } else if (act === 'translate') {
       if (state.translating.has(id)) return;
       state.translating.add(id); renderMessages();
@@ -3285,14 +3409,13 @@ $('#btnEmoji').addEventListener('click', (e) => {
   $('#attachMenu').classList.add('hidden');
   $('#quickPanel').classList.add('hidden');
   const panel = $('#emojiPanel');
-  if (!panel.dataset.ready) {
-    panel.innerHTML = EMOJIS.map((e) => `<button type="button" class="emoji-btn">${e}</button>`).join('');
-    panel.dataset.ready = '1';
-  }
+  if (!panel.dataset.ready) renderEmojiPanel();
   panel.classList.toggle('hidden');
   if (!panel.classList.contains('hidden')) positionComposerPop(panel, $('#btnEmoji'));
 });
 $('#emojiPanel').addEventListener('click', (e) => {
+  const tab = e.target.closest('.emoji-tab');
+  if (tab) { emojiGroup = tab.dataset.eg || 'all'; renderEmojiPanel(); positionComposerPop($('#emojiPanel'), $('#btnEmoji'), true); return; }
   const b = e.target.closest('.emoji-btn'); if (!b) return;
   insertAtCursor(b.textContent);
 });
@@ -3307,106 +3430,342 @@ $('#btnAttach').addEventListener('click', (e) => {
 $('#attachMenu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-attach]'); if (!b) return;
   const a = b.dataset.attach;
+  $('#attachMenu').classList.add('hidden');
   if (a === 'media') $('#fileImage').click();
+  else if (a === 'gif') $('#fileGif').click();
   else if (a === 'doc') $('#fileDoc').click();
   else if (a === 'audio') $('#fileAudio').click();
-  else if (a === 'quick') { $('#attachMenu').classList.add('hidden'); openQuickPanel(); }
+  else if (a === 'sticker') $('#fileSticker').click();
+  else if (a === 'contact') openWaSendModal('contact');
+  else if (a === 'poll') openWaSendModal('poll');
+  else if (a === 'location') openWaSendModal('location');
+  else if (a === 'quick') openQuickPanel();
 });
-function onPickFile(e, forceKind) {
-  const file = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
-  if (file.size > 25 * 1024 * 1024) return toast('文件过大（最多 25MB）');
-  let kind = forceKind;
-  if (!kind) {
-    const t = String(file.type || '');
-    kind = t.startsWith('image/') ? 'image' : t.startsWith('video/') ? 'video' : t.startsWith('audio/') ? 'audio' : 'document';
+const FILE_LIMIT_MB = { document: 200, image: 100, video: 100, audio: 32, sticker: 8 };
+function fileLimitMb(kind) { return FILE_LIMIT_MB[kind] || 200; }
+function fileKindLabel(kind) { return ({ image: '照片', video: '视频', audio: '音频', document: '文档', sticker: '贴纸' })[kind] || '文件'; }
+function kindOfFile(file, forceKind = '') {
+  if (forceKind === 'document' || forceKind === 'audio' || forceKind === 'sticker') return forceKind;
+  const t = String(file?.type || '').toLowerCase();
+  const nm = String(file?.name || '').toLowerCase();
+  if (forceKind !== 'media') {
+    if (t.startsWith('image/')) return 'image';
+    if (t.startsWith('video/')) return 'video';
+    if (t.startsWith('audio/')) return 'audio';
   }
-  openUploadModal(file, kind);
+  if (t.startsWith('video/') || /\.(mp4|mov|3gp|webm|mkv|avi)$/i.test(nm)) return 'video';
+  if (t.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|bmp|heic|heif|svg)$/i.test(nm)) return 'image';
+  if (t.startsWith('audio/') || /\.(mp3|ogg|oga|m4a|wav|aac|amr|opus)$/i.test(nm)) return 'audio';
+  return 'document';
 }
-$('#fileImage').addEventListener('change', (e) => onPickFile(e));
+function queueFiles(fileList, opts = {}) {
+  if (!state.currentJid) return toast('请先选择一个会话');
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length) return;
+  const incoming = [];
+  for (const f of files) {
+    const kind = kindOfFile(f, opts.forceKind || '');
+    const mb = fileLimitMb(kind);
+    if (f.size > mb * 1024 * 1024) { toast(`${f.name || '文件'} 过大（${fileKindLabel(kind)}最多 ${mb}MB）`); continue; }
+    const previewUrl = (kind === 'image' || kind === 'video' || kind === 'audio') ? URL.createObjectURL(f) : '';
+    incoming.push({ file: f, kind, previewUrl });
+  }
+  if (!incoming.length) return;
+  const opened = !$('#uploadModal').classList.contains('hidden') && state.upload && state.upload.targetJid === state.currentJid;
+  if (opened) { state.upload.items.push(...incoming); renderUploadModal(); return; }
+  openUploadModal(incoming);
+}
+function onPickFile(e, forceKind) {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!files.length) return;
+  if (forceKind === 'sticker') {
+    makeStickerFile(files[0]).then((f) => { if (f) queueFiles([f], { forceKind: 'sticker' }); }).catch(() => toast('贴纸生成失败'));
+    return;
+  }
+  queueFiles(files, { forceKind: forceKind || '' });
+}
+async function makeStickerFile(file) {
+  const base = String(file.name || 'sticker').replace(/\.[^.]+$/, '');
+  try {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    const max = 512;
+    const scale = Math.min(max / img.width, max / img.height, 1);
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const c = document.createElement('canvas'); c.width = 512; c.height = 512;
+    const ctx = c.getContext('2d'); ctx.clearRect(0, 0, 512, 512);
+    ctx.drawImage(img, (512 - w) / 2, (512 - h) / 2, w, h);
+    URL.revokeObjectURL(url);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.92));
+    if (blob) return new File([blob], `${base}.webp`, { type: 'image/webp' });
+  } catch {}
+  return new File([file], `${base}.webp`, { type: file.type || 'image/webp' });
+}
+$('#fileImage').addEventListener('change', (e) => onPickFile(e, 'media'));
+$('#fileGif').addEventListener('change', (e) => onPickFile(e, 'media'));
 $('#fileDoc').addEventListener('change', (e) => onPickFile(e, 'document'));
 $('#fileAudio').addEventListener('change', (e) => onPickFile(e, 'audio'));
+$('#fileSticker').addEventListener('change', (e) => onPickFile(e, 'sticker'));
+$('#fileAny').addEventListener('change', (e) => onPickFile(e, ''));
 
-// 输入框 Ctrl+V 直接粘贴剪贴板图片（截图/复制的图片）→ 弹出预览窗口 → 可附一句话 → 发送（和 WhatsApp Web 一致）
-$('#msgInput').addEventListener('paste', (e) => {
+// 输入框/聊天区 Ctrl+V 粘贴任意文件（截图、PDF、Excel、Word…）→ 弹出预览窗口 → 可附一句话 → 发送
+function collectPastedFiles(cd) {
+  const files = []; const seen = new Set();
+  const add = (f) => { if (!f) return; const k = `${f.name || ''}|${f.size}|${f.type || ''}`; if (seen.has(k)) return; seen.add(k); files.push(f); };
+  for (const it of cd.items || []) {
+    if (it.kind !== 'file') continue;
+    try { const f = it.getAsFile(); if (f) add(f); } catch {}
+  }
+  for (const f of cd.files || []) add(f);
+  return files;
+}
+function isFilePasteTarget(el) {
+  if (!el) return true;
+  if (el.id === 'msgInput') return true;
+  const tag = String(el.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || el.isContentEditable) return false;
+  return true;
+}
+document.addEventListener('paste', (e) => {
   if (!state.currentJid) return;
+  const el = e.target && e.target.nodeType === 1 ? e.target : document.activeElement;
+  if (!isFilePasteTarget(el)) return;
   const cd = e.clipboardData;
   if (!cd) return;
-  let file = null;
-  for (const it of cd.items || []) {
-    if (it.kind === 'file' && /^image\//i.test(it.type || '')) { file = it.getAsFile(); if (file) break; }
-  }
-  if (!file) {
-    for (const f of cd.files || []) { if (/^image\//i.test(f.type || '')) { file = f; break; } }
-  }
-  if (!file) return; // 普通文字粘贴不受影响
+  const files = collectPastedFiles(cd);
+  if (!files.length) return; // 普通文字粘贴不受影响
   e.preventDefault();
-  if (file.size > 25 * 1024 * 1024) return toast('图片过大（最多 25MB）');
-  const ext = (String(file.type || 'image/png').split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const name = `paste-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
-  let f = file;
-  try { f = new File([file], name, { type: file.type || 'image/png' }); } catch {}
-  openUploadModal(f, 'image');
-  toast('已粘贴图片，可写一句说明后发送');
+  const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+  const suffix = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const named = files.map((f, i) => {
+    if (f.name && f.name !== 'image.png') return f;
+    if (/^image\//i.test(f.type || '')) {
+      const ext = (String(f.type).split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+      const nm = `paste-${suffix}${files.length > 1 ? `-${i + 1}` : ''}.${ext}`;
+      try { return new File([f], nm, { type: f.type || 'image/png' }); } catch { return f; }
+    }
+    return f;
+  });
+  queueFiles(named);
+  toast(files.length > 1 ? `已粘贴 ${files.length} 个文件，可写说明后发送` : '已粘贴文件，可写一句说明后发送');
 });
 
-function openUploadModal(file, kind) {
+// 拖拽文件到聊天区任意位置：松手弹出预览框（和 WhatsApp Web 一致）
+(function setupDropZone() {
+  if (window.__wsaiDropInit) return; window.__wsaiDropInit = 1;
+  let depth = 0;
+  const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
+  window.addEventListener('dragenter', (e) => {
+    if (!state.currentJid || !hasFiles(e)) return;
+    e.preventDefault(); depth++;
+    const ov = $('#dropOverlay'); if (ov) ov.classList.remove('hidden');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!state.currentJid || !hasFiles(e)) return;
+    e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) $('#dropOverlay')?.classList.add('hidden');
+  });
+  window.addEventListener('drop', (e) => {
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (!files || !files.length || !state.currentJid) return;
+    e.preventDefault(); depth = 0;
+    $('#dropOverlay')?.classList.add('hidden');
+    queueFiles(files);
+  });
+})();
+
+function revokeUploadUrls(u) {
+  if (!u || !Array.isArray(u.items)) return;
+  for (const it of u.items) { if (it.previewUrl) try { URL.revokeObjectURL(it.previewUrl); } catch {} }
+}
+function openUploadModal(items) {
   closePops();
-  if (state.upload?.previewUrl) try { URL.revokeObjectURL(state.upload.previewUrl); } catch {}
-  const previewUrl = (kind === 'image' || kind === 'video' || kind === 'audio') ? URL.createObjectURL(file) : '';
-  const targetJid = state.currentJid;
-  state.upload = { file, kind, previewUrl, targetJid };
-  const body = $('#uploadBody');
-  const sizeKb = file.size > 1024 * 1024 ? (file.size / 1024 / 1024).toFixed(2) + ' MB' : Math.ceil(file.size / 1024) + ' KB';
-  const label = { image: '照片', video: '视频', audio: '音频', document: '文档' }[kind] || '文件';
-  $('#uploadTitle').textContent = `发送${label}`;
-  let preview = '';
-  if (kind === 'image') preview = `<div class="up-preview"><img src="${previewUrl}" alt=""></div>`;
-  else if (kind === 'video') preview = `<div class="up-preview"><video src="${previewUrl}" controls></video></div>`;
-  else if (kind === 'audio') preview = `<div class="up-preview audio"><audio src="${previewUrl}" controls></audio></div>`;
-  else preview = `<div class="up-file"><span class="up-ic">📄</span><div><b>${esc(file.name || label)}</b><div class="muted sm">${esc(sizeKb)}</div></div></div>`;
-  body.innerHTML = `${preview}
-    ${preview ? `<div class="muted sm">${esc(file.name || '')} · ${esc(sizeKb)}</div>` : ''}
-    ${state.replyTo ? `<div class="up-reply">↩️ 将附带引用：${esc(String(state.replyTo.text || '消息').slice(0, 80))}</div>` : ''}
-    <label class="pf-row col"><span>说明文字（可选，中文会自动翻译成客户语言）</span><textarea id="upCaption" rows="2" maxlength="1000" placeholder="给客户说点什么…"></textarea></label>
-    <label class="pf-check"><input type="checkbox" id="upDirect"> 直接发送原文（不翻译）</label>
+  if (state.upload) revokeUploadUrls(state.upload);
+  state.upload = { items: Array.isArray(items) ? items : [items], targetJid: state.currentJid, replyTo: state.replyTo || null, captionUsed: false, replyUsed: false };
+  renderUploadModal();
+  showModal('uploadModal');
+}
+function uploadItemThumb(it) {
+  const f = it.file || {};
+  const info = fileKindInfo(f.name || '', f.type || '');
+  if (it.kind === 'image' || it.kind === 'sticker') return `<div class="up-thumb"><img src="${it.previewUrl || ''}" alt=""></div>`;
+  if (it.kind === 'video') return `<div class="up-thumb"><video src="${it.previewUrl || ''}" muted playsinline></video></div>`;
+  if (it.kind === 'audio') return `<div class="up-thumb audio"><span>🎵</span></div>`;
+  return `<div class="up-thumb file ${info.cls}"><span>${info.ic}</span><small>${esc(info.label)}</small></div>`;
+}
+function renderUploadModal() {
+  const u = state.upload;
+  if (!u || !u.items.length) return;
+  const n = u.items.length;
+  const singleLabel = fileKindLabel(u.items[0].kind);
+  const title = n === 1 ? `发送${singleLabel}` : `发送 ${n} 个文件`;
+  $('#uploadTitle').textContent = title;
+  const prevCap = u.captionUsed ? '' : ($('#upCaption')?.value || '');
+  const prevDirect = !!$('#upDirect')?.checked;
+  const showReply = u.replyTo && !u.replyUsed;
+  const listHtml = `<div class="up-list">${u.items.map((it, idx) => {
+    const f = it.file || {};
+    const info = fileKindInfo(f.name || '', f.type || '');
+    return `<div class="up-item" data-idx="${idx}">
+      ${uploadItemThumb(it)}
+      <div class="up-item-meta"><b title="${esc(f.name || '')}">${esc(f.name || singleLabel)}</b><span>${esc(fmtBytes(f.size || 0))}${it.kind === 'sticker' ? ' · 将作为贴纸发送' : it.kind === 'document' ? ` · ${esc(info.label)} 文件 · 点击下载` : it.kind === 'image' ? ' · 图片（可直接预览）' : ''}</span></div>
+      ${n > 1 ? `<button class="icon-btn sm up-rm" data-rm="${idx}" title="移除">✕</button>` : ''}
+    </div>`;
+  }).join('')}</div>`;
+  $('#uploadBody').innerHTML = `${listHtml}
+    <div class="up-add-row"><button class="btn sm" id="upAddMore" type="button">＋ 继续添加文件</button><span class="muted sm">支持 PDF / Excel / Word / 图片 / 视频 / 压缩包，文档最大 200MB</span></div>
+    ${showReply ? `<div class="up-reply">↩️ 将附带引用：${esc(String(u.replyTo.text || '消息').slice(0, 80))}</div>` : ''}
+    <label class="pf-row col"><span>${u.captionUsed ? '说明文字已随前面已发送的文件发出，不会重复发送' : `说明文字（可选，中文会自动翻译成客户语言${n > 1 ? '；多个文件时附在第一个文件上' : ''}）`}</span><textarea id="upCaption" rows="2" maxlength="1000" placeholder="${u.captionUsed ? '已发送过说明文字' : '给客户说点什么…'}"${u.captionUsed ? ' disabled' : ''}>${esc(prevCap)}</textarea></label>
+    <label class="pf-check"><input type="checkbox" id="upDirect"${prevDirect ? ' checked' : ''}> 直接发送原文（不翻译）</label>
     <div class="modal-foot">
       <span id="upMsg" class="muted"></span>
-      <button class="btn" id="upCancel">取消</button>
-      <button class="btn primary" id="upSend">发送${label}</button>
+      <button class="btn" id="upCancel" type="button">取消</button>
+      <button class="btn primary" id="upSend" type="button">${esc(n === 1 ? `发送${singleLabel}` : `发送 ${n} 个文件`)}</button>
     </div>`;
-  showModal('uploadModal');
-  $('#upCancel').onclick = () => { hideModal('uploadModal'); };
+  $('#upCancel').onclick = () => hideModal('uploadModal');
+  $('#upAddMore').onclick = () => $('#fileAny').click();
+  $('#uploadBody').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+    const idx = Number(b.dataset.rm);
+    const it = u.items[idx]; if (!it) return;
+    if (it.previewUrl) try { URL.revokeObjectURL(it.previewUrl); } catch {}
+    u.items.splice(idx, 1);
+    if (!u.items.length) { hideModal('uploadModal'); return; }
+    renderUploadModal();
+  }));
   $('#upSend').onclick = async () => {
     const btn = $('#upSend'); if (btn.disabled) return;
-    btn.disabled = true; btn.textContent = '发送中…';
+    const caption = u.captionUsed ? '' : ($('#upCaption')?.value || '').trim();
+    const direct = !!$('#upDirect')?.checked;
+    const jid = u.targetJid || state.currentJid;
+    const total = u.items.length;
+    const sendLabel = total === 1 ? singleLabel : `发送 ${total} 个文件`;
+    let sentCount = 0, lastId = '';
+    btn.disabled = true; $('#upCancel').disabled = true;
     try {
-      const fd = new FormData();
-      fd.append('jid', targetJid || state.currentJid);
-      fd.append('kind', kind);
-      fd.append('file', file, file.name || `${kind}.bin`);
-      fd.append('caption', $('#upCaption')?.value || '');
-      fd.append('direct', $('#upDirect')?.checked ? '1' : '0');
-      fd.append('replyTo', state.replyTo?.id || '');
-      const r = await api('/api/send-media', { method: 'POST', body: fd });
-      if (state.currentJid === targetJid && state.replyTo) { state.replyTo = null; renderReplyBar(); }
-      hideModal('uploadModal');
-      toast(`已发送${label}`);
-      if (state.currentJid !== targetJid) {
-        state.threadCache.delete(targetJid);
-        return;
+      for (let i = 0; i < u.items.length; i++) {
+        const it = u.items[i];
+        btn.textContent = total > 1 ? `发送中 ${i + 1}/${total}…` : '发送中…';
+        const msgEl = $('#upMsg'); if (msgEl) msgEl.textContent = `正在上传：${it.file.name || singleLabel}`;
+        const fd = new FormData();
+        fd.append('jid', jid);
+        fd.append('kind', it.kind);
+        fd.append('file', it.file, it.file.name || `${it.kind}.bin`);
+        fd.append('caption', i === 0 ? caption : '');
+        fd.append('direct', direct ? '1' : '0');
+        fd.append('replyTo', i === 0 && !u.replyUsed ? (u.replyTo?.id || '') : '');
+        const r = await api('/api/send-media', { method: 'POST', body: fd });
+        sentCount++;
+        if (r?.id) lastId = r.id;
       }
+      if (state.currentJid === jid && state.replyTo && state.replyTo === u.replyTo) { state.replyTo = null; renderReplyBar(); }
+      hideModal('uploadModal');
+      toast(total > 1 ? `已发送 ${total} 个文件` : `已发送${singleLabel}`);
+      if (state.currentJid !== jid) { state.threadCache.delete(jid); return; }
       state.threadSig = '';
       await loadThread(true);
-      if (r?.id) jumpToMessage(r.id);
+      requestAnimationFrame(() => {
+        const box = $('#messages');
+        if (box) pinToBottom(box);
+        if (lastId) flashMessage(lastId);
+      });
     } catch (e) {
-      $('#upMsg').textContent = e.message || '发送失败';
-      btn.disabled = false; btn.textContent = `发送${label}`;
+      // 部分成功：只保留尚未发出的文件，避免重复发送
+      u.items = u.items.slice(sentCount);
+      if (sentCount > 0) {
+        // 说明文字和引用只随第一个文件发一次；剩余文件重试时绝不重复附带
+        u.captionUsed = true; u.replyUsed = true;
+        if (state.currentJid === jid && state.replyTo && state.replyTo === u.replyTo) { state.replyTo = null; renderReplyBar(); }
+        if (state.currentJid === jid) { state.threadSig = ''; loadThread(true); }
+        if (!u.items.length) { hideModal('uploadModal'); toast('已发送'); return; }
+        renderUploadModal();
+        const msgEl = $('#upMsg'); if (msgEl) msgEl.textContent = `已发送 ${sentCount} 个，剩余发送失败：${e.message || '发送失败'}`;
+      } else {
+        const msgEl = $('#upMsg'); if (msgEl) msgEl.textContent = e.message || '发送失败';
+        btn.disabled = false; btn.textContent = sendLabel;
+        const cbtn = $('#upCancel'); if (cbtn) cbtn.disabled = false;
+      }
     }
   };
+}
+
+// ---------- WhatsApp 原生消息：联系人 / 投票 / 位置 ----------
+function finishSpecialSend(jid, r, okMsg) {
+  hideModal('waSendModal');
+  toast(okMsg);
+  if (state.currentJid !== jid) { state.threadCache.delete(jid); return; }
+  state.threadSig = '';
+  loadThread(true).then(() => {
+    requestAnimationFrame(() => {
+      const box = $('#messages'); if (box) pinToBottom(box);
+      if (r?.id) flashMessage(r.id);
+    });
+  });
+}
+function openWaSendModal(type) {
+  const jid = state.currentJid;
+  if (!jid) return toast('请先选择一个会话');
+  const title = $('#waSendTitle'), body = $('#waSendBody');
+  const foot = (label) => `<div class="modal-foot"><span id="wsMsg" class="muted"></span><button class="btn" id="wsCancel" type="button">取消</button><button class="btn primary" id="wsSend" type="button">${label}</button></div>`;
+  if (type === 'contact') {
+    title.textContent = '发送联系人';
+    body.innerHTML = `<div class="pf-row col"><span>联系人姓名</span><input id="wsName" maxlength="80" placeholder="如：仓库 / 同事 / 供应商名称"></div>
+      <div class="pf-row col"><span>WhatsApp 号码（含国家区号）</span><input id="wsPhone" inputmode="tel" maxlength="20" placeholder="如：8613800000000"></div>${foot('发送联系人')}`;
+    $('#wsCancel').onclick = () => hideModal('waSendModal');
+    $('#wsSend').onclick = async () => {
+      const name = ($('#wsName')?.value || '').trim(), phone = ($('#wsPhone')?.value || '').trim();
+      if (!name || !phone) return toast('请填写联系人姓名和号码');
+      const btn = $('#wsSend'); btn.disabled = true; btn.textContent = '发送中…';
+      try { const r = await api('/api/send-contact', { method: 'POST', body: { jid, name, phone } }); finishSpecialSend(jid, r, '联系人卡片已发送'); }
+      catch (e) { $('#wsMsg').textContent = e.message || '发送失败'; btn.disabled = false; btn.textContent = '发送联系人'; }
+    };
+  } else if (type === 'poll') {
+    title.textContent = '发送投票';
+    body.innerHTML = `<div class="pf-row col"><span>投票问题</span><input id="wsQuestion" maxlength="200" placeholder="如：Which styles would you like to see first?"></div>
+      <div class="pf-row col"><span>选项（每行一个，至少 2 个）</span><textarea id="wsOptions" rows="5" maxlength="1200" placeholder="Style A&#10;Style B&#10;Style C"></textarea></div>
+      <p class="muted sm">投票会以 WhatsApp 原生投票卡片发送，客户可直接在手机上点选。</p>${foot('发送投票')}`;
+    $('#wsCancel').onclick = () => hideModal('waSendModal');
+    $('#wsSend').onclick = async () => {
+      const question = ($('#wsQuestion')?.value || '').trim();
+      const options = ($('#wsOptions')?.value || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+      if (!question) return toast('请填写投票问题');
+      if (options.length < 2) return toast('至少填写 2 个选项');
+      const btn = $('#wsSend'); btn.disabled = true; btn.textContent = '发送中…';
+      try { const r = await api('/api/send-poll', { method: 'POST', body: { jid, question, options } }); finishSpecialSend(jid, r, '投票已发送'); }
+      catch (e) { $('#wsMsg').textContent = e.message || '发送失败'; btn.disabled = false; btn.textContent = '发送投票'; }
+    };
+  } else {
+    title.textContent = '发送位置';
+    body.innerHTML = `<div class="pf-row col"><span>地点名称</span><input id="wsLocName" maxlength="120" placeholder="如：Orient Carry Showroom"></div>
+      <div class="pf-row col"><span>地址（可选）</span><input id="wsLocAddr" maxlength="240" placeholder="街道 / 城市 / 国家"></div>
+      <div class="pf-row col"><span>经纬度</span><div class="loc-row"><input id="wsLat" inputmode="decimal" placeholder="纬度 如 37.0708"><input id="wsLng" inputmode="decimal" placeholder="经度 如 114.5048"><button class="btn sm" id="wsGeo" type="button">📍 用当前位置</button></div></div>${foot('发送位置')}`;
+    $('#wsCancel').onclick = () => hideModal('waSendModal');
+    $('#wsGeo').onclick = () => {
+      if (!navigator.geolocation) return toast('当前浏览器不支持定位');
+      $('#wsGeo').disabled = true; $('#wsGeo').textContent = '定位中…';
+      navigator.geolocation.getCurrentPosition((pos) => {
+        $('#wsLat').value = Number(pos.coords.latitude).toFixed(6);
+        $('#wsLng').value = Number(pos.coords.longitude).toFixed(6);
+        $('#wsGeo').disabled = false; $('#wsGeo').textContent = '📍 用当前位置';
+      }, (err) => { toast('定位失败：' + (err.message || '请手动填写经纬度')); $('#wsGeo').disabled = false; $('#wsGeo').textContent = '📍 用当前位置'; }, { timeout: 10000 });
+    };
+    $('#wsSend').onclick = async () => {
+      const lat = Number($('#wsLat')?.value), lng = Number($('#wsLng')?.value);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !$('#wsLat')?.value || !$('#wsLng')?.value) return toast('请填写正确的经纬度');
+      const btn = $('#wsSend'); btn.disabled = true; btn.textContent = '发送中…';
+      try {
+        const r = await api('/api/send-location', { method: 'POST', body: { jid, lat, lng, name: $('#wsLocName')?.value || '', address: $('#wsLocAddr')?.value || '' } });
+        finishSpecialSend(jid, r, '位置已发送');
+      } catch (e) { $('#wsMsg').textContent = e.message || '发送失败'; btn.disabled = false; btn.textContent = '发送位置'; }
+    };
+  }
+  showModal('waSendModal');
 }
 
 async function loadQuickReplies() {
@@ -3482,7 +3841,7 @@ function showModal(id) { const el = $('#' + id); if (!el) return; el.classList.r
 function hideModal(id) {
   const el = $('#' + id); if (el) el.classList.add('hidden');
   if (id === 'uploadModal' && state.upload) {
-    if (state.upload.previewUrl) try { URL.revokeObjectURL(state.upload.previewUrl); } catch {}
+    revokeUploadUrls(state.upload);
     state.upload = null;
   }
 }

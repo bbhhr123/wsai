@@ -17,7 +17,7 @@ import { config, DATA_DIR } from './config.js';
 import * as db from './db.js';
 import { getWaState, listWaStates, getQr, startWa, startAllWa, stopWa, removeAccountAuth, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow, proxyAgentFor } from './wa.js';
 import net from 'node:net';
-import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
+import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
@@ -159,7 +159,7 @@ app.use('*', async (c, next) => {
 });
 app.use('/api/*', async (c, next) => {
   const cl = Number(c.req.header('content-length') || 0);
-  const limit = c.req.path === '/api/send-media' ? 26 * 1024 * 1024 : 1024 * 1024;
+  const limit = c.req.path === '/api/send-media' ? 205 * 1024 * 1024 : 1024 * 1024;
   if (cl > limit) return c.json({ error: '请求内容过大' }, 413);
   return next();
 });
@@ -762,7 +762,9 @@ app.get('/api/contacts/:jid', (c) => {
 app.post('/api/contacts/:jid/media-sync', async (c) => {
   const jid = c.req.param('jid');
   const g1 = guardContact(c, jid); if (g1) return g1;
-  const r = await requestChatHistoryForMedia(jid);
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const r = await requestChatHistoryForMedia(jid, body.force === true || body.force === '1' ? { force: true } : {});
   return c.json(r, r.ok ? 200 : 400);
 });
 
@@ -1048,29 +1050,64 @@ app.post('/api/send', async (c) => {
   }
 });
 
-// ---------- 人工发送媒体（图片/视频/音频/文档） ----------
+// ---------- 人工发送媒体（图片/视频/音频/文档/贴纸，上限对齐 WhatsApp Web） ----------
+const KIND_LABEL = { image: '图片', video: '视频', audio: '音频', document: '文档', sticker: '贴纸' };
 app.post('/api/send-media', async (c) => {
   try {
     const fd = await c.req.formData();
     const f = fd.get('file');
     if (!f || typeof f === 'string') return c.json({ error: '缺少文件' }, 400);
-    if (f.size > 25 * 1024 * 1024) return c.json({ error: '文件过大（最多 25MB）' }, 413);
     if (!contactInScope(c, db.getContact(String(fd.get('jid') || '')))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
-    const buf = Buffer.from(await f.arrayBuffer());
     const mime = String(f.type || '');
     let kind = String(fd.get('kind') || '').trim();
-    if (!['image', 'video', 'audio', 'document'].includes(kind)) {
+    if (!['image', 'video', 'audio', 'document', 'sticker'].includes(kind)) {
       kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : mime.startsWith('audio/') ? 'audio' : 'document';
     }
+    const limit = mediaMaxBytes(kind);
+    if (f.size > limit) {
+      const mb = Math.round(limit / 1048576);
+      return c.json({ error: `${KIND_LABEL[kind] || '文件'}过大（最多 ${mb}MB）` }, 413);
+    }
+    const buf = Buffer.from(await f.arrayBuffer());
     const res = await humanSendMedia(String(fd.get('jid') || ''), {
       buffer: buf, mimetype: mime, fileName: f.name || '', kind,
       caption: String(fd.get('caption') || ''), replyTo: String(fd.get('replyTo') || ''),
       direct: String(fd.get('direct') || '') === '1' || String(fd.get('direct') || '') === 'true',
+      ptt: String(fd.get('ptt') || '') === '1',
     });
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message || '发送失败' }, 400);
   }
+});
+
+// ---------- 人工发送 WhatsApp 原生消息：联系人 / 投票 / 位置 ----------
+app.post('/api/send-contact', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  if (!contactInScope(c, db.getContact(String(body.jid || '')))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
+  try {
+    const res = await humanSendContact(String(body.jid || ''), { name: body.name || '', phone: body.phone || '' });
+    return c.json({ ok: true, ...res });
+  } catch (e) { return c.json({ error: e.message || '发送失败' }, 400); }
+});
+app.post('/api/send-poll', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  if (!contactInScope(c, db.getContact(String(body.jid || '')))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
+  try {
+    const res = await humanSendPoll(String(body.jid || ''), { question: body.question || '', options: body.options || [] });
+    return c.json({ ok: true, ...res });
+  } catch (e) { return c.json({ error: e.message || '发送失败' }, 400); }
+});
+app.post('/api/send-location', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  if (!contactInScope(c, db.getContact(String(body.jid || '')))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
+  try {
+    const res = await humanSendLocation(String(body.jid || ''), { lat: body.lat, lng: body.lng, name: body.name || '', address: body.address || '' });
+    return c.json({ ok: true, ...res });
+  } catch (e) { return c.json({ error: e.message || '发送失败' }, 400); }
 });
 
 // ---------- 消息操作：表情回应 / 星标 / 置顶 / 本地删除 / 转发 / AI 聊天建议 ----------
@@ -1616,13 +1653,14 @@ app.get('/api/avatar/:jid', async (c) => {
 
 // ---------- 媒体文件（需登录） ----------
 const MIME = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-  pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', '3gp': 'video/3gpp',
-  ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml',
+  pdf: 'application/pdf', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', '3gp': 'video/3gpp', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+  ogg: 'audio/ogg', oga: 'audio/ogg', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', amr: 'audio/amr', opus: 'audio/opus',
   doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
   ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', zip: 'application/zip', rar: 'application/vnd.rar',
+  csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', json: 'application/json', xml: 'application/xml', html: 'text/html; charset=utf-8',
+  zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', gz: 'application/gzip', tar: 'application/x-tar',
 };
 app.get('/api/media/:name', async (c) => {
   const name = c.req.param('name');

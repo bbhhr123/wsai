@@ -705,7 +705,18 @@ function mimeExt(mime = '', fallback = 'bin') {
 }
 
 function mediaPlaceholder(type) {
-  return `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type === 'sticker' ? '贴纸' : type}]`;
+  return `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type === 'sticker' ? '贴纸' : type === 'contact' ? '联系人' : type === 'location' ? '位置' : type === 'poll' ? '投票' : type}]`;
+}
+function mediaMessageMeta(ad, media, docName) {
+  let o = {};
+  if (ad) { try { const p = JSON.parse(ad); if (p && typeof p === 'object') o = p; } catch {} }
+  if (docName) o.fileName = docName;
+  if (media) {
+    const n = Number(media.fileLength || 0);
+    if (n > 0) o.fileSize = n;
+    if (media.mimetype) o.mimetype = String(media.mimetype);
+  }
+  return Object.keys(o).length ? JSON.stringify(o) : '';
 }
 
 function extract(msg) {
@@ -723,6 +734,14 @@ function extract(msg) {
   else if (m.documentMessage) { text = m.documentMessage.caption || ''; type = 'document'; media = m.documentMessage; ctx = m.documentMessage.contextInfo; fileName = String(m.documentMessage.fileName || '').slice(0, 120); }
   else if (m.audioMessage) { text = ''; type = 'audio'; media = m.audioMessage; ctx = m.audioMessage.contextInfo; }
   else if (m.stickerMessage) { text = ''; type = 'sticker'; media = m.stickerMessage; ctx = m.stickerMessage.contextInfo; }
+  else if (m.contactMessage) { type = 'contact'; const nm = String(m.contactMessage.displayName || '').trim(); const vc = String(m.contactMessage.vcard || ''); const ph = (vc.match(/waid=(\d+)/) || vc.match(/TEL[^:]*:([+\d\s-]{6,})/) || [])[1] || ''; text = `[联系人] ${nm}${ph ? ` +${String(ph).replace(/\D/g, '')}` : ''}`.trim(); }
+  else if (m.locationMessage) { type = 'location'; const l = m.locationMessage; const nm = String(l.name || '').trim(); const addr = String(l.address || '').trim(); const lat = Number(l.degreesLatitude || 0), lng = Number(l.degreesLongitude || 0); text = `[位置] ${nm}${addr ? ` ${addr}` : ''}${lat && lng ? ` (${lat}, ${lng}) https://maps.google.com/?q=${lat},${lng}` : ''}`.trim(); }
+  else if (m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3) {
+    type = 'poll';
+    const p = m.pollCreationMessage || m.pollCreationMessageV2 || m.pollCreationMessageV3 || {};
+    const opts = (p.options || []).map((o) => String(o.optionName || '').trim()).filter(Boolean);
+    text = `[投票] ${String(p.name || '').trim()}${opts.length ? `\n${opts.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : ''}`.trim();
+  }
   else if (!m.protocolMessage && !m.reactionMessage && !m.senderKeyDistributionMessage) { text = ''; }
   else return null; // 协议/表情回应等忽略
 
@@ -771,7 +790,10 @@ const QUIET_WA_LOGGER = { level: 'silent', trace() {}, debug() {}, info() {}, wa
 
 async function saveMedia(waMsg, media, id, opts = {}) {
   try {
-    const maxBytes = Number(opts.maxBytes || 25 * 1024 * 1024);
+    const mime = String(media?.mimetype || '').toLowerCase();
+    const kind = /^image\//.test(mime) ? (mime === 'image/webp' ? 'sticker' : 'image')
+      : /^video\//.test(mime) ? 'video' : /^audio\//.test(mime) ? 'audio' : 'document';
+    const maxBytes = Number(opts.maxBytes || mediaMaxBytes(kind));
     const size = Number(media?.fileLength || 0);
     if (size > maxBytes) {
       if (!opts.quiet) console.warn(`[media] 跳过超大文件 ${id} (${Math.round(size / 1048576)}MB)`);
@@ -779,10 +801,14 @@ async function saveMedia(waMsg, media, id, opts = {}) {
     }
     const buf = await downloadMediaMessage(waMsg, 'buffer', {}, { logger: QUIET_WA_LOGGER });
     if (!buf || !buf.length) return '';
+    if (Number(buf.length) > maxBytes) {
+      if (!opts.quiet) console.warn(`[media] 实际文件超过上限，取消落盘 ${id} (${Math.round(buf.length / 1048576)}MB > ${Math.round(maxBytes / 1048576)}MB)`);
+      return '';
+    }
     const ext = mimeExt(media?.mimetype || '', opts.fallbackExt || 'bin');
     const name = `${String(opts.prefix || id).replace(/[^A-Za-z0-9_-]/g, '_')}.${ext}`;
     fs.mkdirSync(config.mediaDir, { recursive: true });
-    fs.writeFileSync(path.join(config.mediaDir, name), buf);
+    await fs.promises.writeFile(path.join(config.mediaDir, name), buf);
     return name;
   } catch (e) {
     if (!opts.quiet) console.warn('[media] 下载失败:', e.message);
@@ -792,7 +818,7 @@ async function saveMedia(waMsg, media, id, opts = {}) {
 
 // ---------- 历史媒体回填队列：单并发、低频、带大小上限，避免一次性下载 100+ 图片拖慢 2 核小服务器 ----------
 // 历史消息导入时只拿到 WhatsApp 的历史元数据；这里在后台逐个下载落盘并回写 messages.media，前端轮询自动显示。
-const HIST_MEDIA_CAP = { image: 8 * 1024 * 1024, sticker: 4 * 1024 * 1024, video: 18 * 1024 * 1024, audio: 6 * 1024 * 1024, document: 12 * 1024 * 1024 };
+const HIST_MEDIA_CAP = { image: 30 * 1024 * 1024, sticker: 4 * 1024 * 1024, video: 100 * 1024 * 1024, audio: 32 * 1024 * 1024, document: 200 * 1024 * 1024 };
 const histMediaQueue = [];
 const histMediaQueued = new Set();
 let histMediaBusy = false;
@@ -1012,7 +1038,7 @@ async function handleOne(sock, m, accId = 'main') {
     let mediaName = '';
     if (media) mediaName = await saveMedia(m, media, id);
     const fallbackText = text || (media ? mediaPlaceholder(type) : '');
-    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, ack: ackFromWaStatus(m.status) || 1, ack_ts: Date.now(), meta: docName ? JSON.stringify({ fileName: docName }) : '', reply_to: reply || '' });
+    db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, ack: ackFromWaStatus(m.status) || 1, ack_ts: Date.now(), meta: mediaMessageMeta(ad, media, docName), reply_to: reply || '' });
     if (media && !mediaName) queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
     db.bumpLastTs(jid, Date.now());
     const c = db.getContact(jid);
@@ -1037,7 +1063,7 @@ async function handleOne(sock, m, accId = 'main') {
 
   const pushName = m.pushName || '';
   const { contact, isNew } = db.touchContact(jid, pushName, ad, { accountId: accId });
-  const metaIn = ad || (docName ? JSON.stringify({ fileName: docName }) : '');
+  const metaIn = mediaMessageMeta(ad, media, docName);
   db.addMessage({ id, jid, dir: 'in', sender: 'customer', type, text: text || mediaPlaceholder(type), media: mediaName, ts: Date.now(), wa_ts: waTs, meta: metaIn, reply_to: reply || '' });
   if (media && !mediaName) {
     // 首次下载失败（媒体刚上传还没就绪/网络抖动）：交给低频后台队列重试并回写
@@ -1306,7 +1332,7 @@ export async function importHistory(ev = {}, accId = 'main') {
         id, jid, dir: fromMe ? 'out' : 'in', sender: fromMe ? 'human' : 'customer', type,
         text: text || mediaPlaceholder(type), ts: waTs, wa_ts: waTs,
         ack: fromMe ? ackFromWaStatus(m.status) : 0, ack_ts: 0,
-        meta: ad || (docName ? JSON.stringify({ fileName: docName }) : ''),
+        meta: mediaMessageMeta(ad, media, docName),
       });
       if (media) pushMediaJob(m, id, jid, ex);
       added++; historyImported++;
@@ -1527,36 +1553,53 @@ export async function humanSend(jid, text, opts = {}) {
   return { sent: out, original: t, translated: tr.translated, tgtLang: tr.tgtLang || '', id: mid, reply_to: stored };
 }
 
-const MEDIA_KINDS = ['image', 'video', 'audio', 'document'];
+// 对齐 WhatsApp Web 的文件能力：文档最高 200MB，图片/视频 100MB，音频 32MB（可用环境变量覆盖）
+export const MEDIA_MAX_BYTES = {
+  document: Math.max(25, Number(process.env.MAX_DOC_MB || 200)) * 1024 * 1024,
+  image: Math.max(10, Number(process.env.MAX_MEDIA_MB || 100)) * 1024 * 1024,
+  video: Math.max(10, Number(process.env.MAX_MEDIA_MB || 100)) * 1024 * 1024,
+  audio: Math.max(10, Number(process.env.MAX_AUDIO_MB || 32)) * 1024 * 1024,
+  sticker: 8 * 1024 * 1024,
+};
+export function mediaMaxBytes(kind = 'document') {
+  return MEDIA_MAX_BYTES[kind] || MEDIA_MAX_BYTES.document;
+}
+
+const MEDIA_KINDS = ['image', 'video', 'audio', 'document', 'sticker'];
 export function mimeFromFile(name = '') {
   const ext = String(name || '').toLowerCase().split('.').pop();
   const map = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
-    mp4: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', webm: 'video/webm',
-    mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', heic: 'image/heic', heif: 'image/heif', svg: 'image/svg+xml',
+    mp4: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
+    mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac', amr: 'audio/amr', opus: 'audio/opus',
     pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
     ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    csv: 'text/csv', txt: 'text/plain', zip: 'application/zip', rar: 'application/vnd.rar',
+    csv: 'text/csv; charset=utf-8', txt: 'text/plain; charset=utf-8', md: 'text/markdown; charset=utf-8', json: 'application/json', xml: 'application/xml', html: 'text/html; charset=utf-8',
+    zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed', gz: 'application/gzip', tar: 'application/x-tar',
   };
   return map[ext] || 'application/octet-stream';
 }
 
-/** 网页后台发送媒体（图片/视频/音频/文档）：直接走 Baileys 协议发送，同时本地落盘便于聊天窗回显 */
-export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = '', kind = 'document', caption = '', replyTo = '', direct = false } = {}) {
+/** 网页后台发送媒体（图片/视频/音频/文档/贴纸）：直接走 Baileys 协议发送，同时本地落盘便于聊天窗回显 */
+export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = '', kind = 'document', caption = '', replyTo = '', direct = false, ptt = false } = {}) {
   if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
   const c = db.getContact(jid);
   if (!c) throw new Error('联系人不存在');
   if (!buffer || !buffer.length) throw new Error('文件为空');
-  if (buffer.length > 25 * 1024 * 1024) throw new Error('文件过大（最多 25MB）');
+  const k = MEDIA_KINDS.includes(kind) ? kind : 'document';
+  const maxBytes = mediaMaxBytes(k);
+  if (buffer.length > maxBytes) {
+    const mb = Math.round(maxBytes / 1048576);
+    throw new Error(k === 'document' ? `文件过大（文档最多 ${mb}MB）` : `文件过大（该类型最多 ${mb}MB）`);
+  }
   cancelScheduledAi(jid); // 人工已出手，撤掉尚未触发的 AI 回复定时器
   // 立即落为人工接管：防止正在翻译/发送的几秒内，在途 AI 回复检查到旧状态后抢发
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
-  const k = MEDIA_KINDS.includes(kind) ? kind : 'document';
   let mime = String(mimetype || '').split(';')[0].trim().toLowerCase();
   if (!mime || mime === 'application/octet-stream') mime = mimeFromFile(fileName);
   if (!mime || mime === 'application/octet-stream') {
-    mime = k === 'image' ? 'image/jpeg' : k === 'video' ? 'video/mp4' : k === 'audio' ? 'audio/mpeg' : 'application/octet-stream';
+    mime = k === 'image' ? 'image/jpeg' : k === 'video' ? 'video/mp4' : k === 'audio' ? 'audio/ogg' : k === 'sticker' ? 'image/webp' : 'application/octet-stream';
   }
   const rawCap = String(caption || '').trim().slice(0, 1024);
   const now = Date.now();
@@ -1566,7 +1609,7 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const storedName = `${mid}.${ext}`;
   fs.mkdirSync(config.mediaDir, { recursive: true });
   const filePath = path.join(config.mediaDir, storedName);
-  fs.writeFileSync(filePath, buffer);
+  await fs.promises.writeFile(filePath, buffer);
   const safeFileName = String(fileName || `${k}.${ext}`).replace(/[\\/:*?"<>|\r\n]/g, '_').slice(0, 120) || `${k}.${ext}`;
   // 说明文字：含中文默认翻译成客户语言（失败绝不直出中文），direct=true 才原样发送
   let outCap = rawCap;
@@ -1581,9 +1624,10 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
       throw e;
     }
   }
-  const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap }
-    : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap }
-    : k === 'audio' ? { audio: buffer, mimetype: mime }
+  const content = k === 'image' ? { image: buffer, mimetype: mime, caption: outCap, ...(mime === 'image/gif' ? { gifPlayback: true } : {}) }
+    : k === 'video' ? { video: buffer, mimetype: mime, caption: outCap, ...(/gif/i.test(mime) ? { gifPlayback: true } : {}) }
+    : k === 'audio' ? { audio: buffer, mimetype: mime, ptt: !!ptt }
+    : k === 'sticker' ? { sticker: buffer, mimetype: mime || 'image/webp' }
     : { document: buffer, mimetype: mime, fileName: safeFileName, caption: outCap };
   const { stored, quoted: quotedInfo } = buildReplyTo(jid, replyTo);
   const quoted = protoQuoted(jid, quotedInfo);
@@ -1607,18 +1651,82 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const sentId = sent?.key?.id || mid;
   if (sent?.key?.id) trackSentId(sent.key.id);
   db.bumpOutCount();
-  const metaOut = JSON.stringify({ ...(k === 'document' ? { fileName: safeFileName } : {}), human: 1, orig: !capTranslated, translated: capTranslated ? 1 : 0 });
+  // WhatsApp 贴纸本身不带说明文字：若用户写了 caption，紧跟着补发一条单独的文字消息，避免文字被静默吞掉
+  let extraText = null;
+  if (k === 'sticker' && outCap) {
+    try {
+      const st = await sockFor(jid).sendMessage(jid, { text: outCap });
+      const sid = st?.key?.id || '';
+      if (sid) trackSentId(sid);
+      extraText = { id: sid || `om-text-${now}-${Math.random().toString(36).slice(2, 8)}`, text: outCap };
+    } catch (e) { console.warn('[send-media] 贴纸说明文字补发失败:', e.message); }
+  }
+  const metaOut = JSON.stringify({ fileName: safeFileName, fileSize: buffer.length, mimetype: mime, human: 1, orig: !capTranslated, translated: capTranslated ? 1 : 0 });
   db.addMessage({
     id: sentId, jid, dir: 'out', sender: 'human', type: k,
     text: outCap, translated: capTranslated ? rawCap : '', media: storedName, ts: now, wa_ts: now,
     ack: 1, ack_ts: now,
     meta: metaOut, reply_to: stored,
   });
+  if (extraText) {
+    db.addMessage({
+      id: extraText.id, jid, dir: 'out', sender: 'human', type: 'text',
+      text: extraText.text, translated: capTranslated ? rawCap : '', media: '', ts: now + 1, wa_ts: now + 1,
+      ack: 1, ack_ts: now + 1,
+      meta: JSON.stringify({ human: 1, orig: !capTranslated, translated: capTranslated ? 1 : 0 }),
+    });
+  }
   db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
   db.bumpLastTs(jid, now);
   db.clearUnread(jid);
   pushMsgEvent(jid, sentId, { contactChanged: true });
-  return { id: sentId, type: k, media: storedName, fileName: safeFileName, caption: outCap, originalCaption: rawCap, translated: capTranslated };
+  return { id: sentId, type: k, media: storedName, fileName: safeFileName, fileSize: buffer.length, mimetype: mime, caption: outCap, originalCaption: rawCap, translated: capTranslated };
+}
+
+/** 人工发送特殊消息（联系人 / 投票 / 位置），走 WhatsApp 原生协议并落库回显 */
+async function sendSpecialMessage(jid, content, { type = 'text', text = '', meta = null } = {}) {
+  if (!waReady(jid)) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  const c = db.getContact(jid);
+  if (!c) throw new Error('联系人不存在');
+  if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
+  cancelScheduledAi(jid);
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
+  const now = Date.now();
+  let sent;
+  try { sent = await sockFor(jid).sendMessage(jid, content); } catch (e) { throw e; }
+  const id = sent?.key?.id || `${type}-${now}-${Math.random().toString(36).slice(2, 8)}`;
+  if (sent?.key?.id) trackSentId(sent.key.id);
+  db.bumpOutCount();
+  db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text, translated: '', media: '', ts: now, wa_ts: now, ack: 1, ack_ts: now, meta: meta ? JSON.stringify(meta) : '' });
+  db.updateContact(jid, { status: 'human', needs_human: 0, ai_next_followup_at: 0, ...humanTakeoverHoldPatch(c) });
+  db.bumpLastTs(jid, now);
+  db.clearUnread(jid);
+  pushMsgEvent(jid, id, { contactChanged: true });
+  return { id, type, text };
+}
+export async function humanSendContact(jid, { name = '', phone = '' } = {}) {
+  const nm = String(name || '').replace(/[\r\n;]/g, ' ').trim().slice(0, 80);
+  const ph = String(phone || '').replace(/\D/g, '').slice(0, 18);
+  if (!nm) throw new Error('请填写联系人姓名');
+  if (ph.length < 6) throw new Error('请填写正确的联系人号码（含国家区号）');
+  const vcard = `BEGIN:VCARD\nVERSION:3.0\nFN:${nm}\nTEL;type=CELL;type=VOICE;waid=${ph}:+${ph}\nEND:VCARD`;
+  return sendSpecialMessage(jid, { contacts: { displayName: nm, contacts: [{ vcard }] } }, { type: 'contact', text: `[联系人] ${nm} +${ph}`, meta: { kind: 'contact', name: nm, phone: ph, vcard } });
+}
+export async function humanSendPoll(jid, { question = '', options = [] } = {}) {
+  const q = String(question || '').trim().slice(0, 200);
+  const vals = (Array.isArray(options) ? options : []).map((x) => String(x || '').trim().slice(0, 100)).filter(Boolean).slice(0, 12);
+  if (!q) throw new Error('请填写投票问题');
+  if (vals.length < 2) throw new Error('投票至少需要 2 个选项');
+  const text = `[投票] ${q}\n${vals.map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
+  return sendSpecialMessage(jid, { poll: { name: q, values: vals, selectableCount: 1 } }, { type: 'poll', text, meta: { kind: 'poll', question: q, options: vals } });
+}
+export async function humanSendLocation(jid, { lat, lng, name = '', address = '' } = {}) {
+  const latitude = Number(lat), longitude = Number(lng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('经纬度不合法');
+  const nm = String(name || '').trim().slice(0, 120);
+  const addr = String(address || '').trim().slice(0, 240);
+  const text = `[位置] ${nm}${addr ? ` ${addr}` : ''} (${latitude}, ${longitude}) https://maps.google.com/?q=${latitude},${longitude}`.trim();
+  return sendSpecialMessage(jid, { location: { degreesLatitude: latitude, degreesLongitude: longitude, ...(nm ? { name: nm } : {}), ...(addr ? { address: addr } : {}) } }, { type: 'location', text, meta: { kind: 'location', lat: latitude, lng: longitude, name: nm, address: addr } });
 }
 
 /** 表情回应：给某条消息点/取消 emoji（通过 Baileys react 协议发送，并更新本地记录） */
@@ -1657,8 +1765,11 @@ export async function forwardMessage(messageId, targetJid) {
     if (!buffer || !buffer.length) throw new Error('原媒体文件已过期或不存在，无法转发');
     const rawSrcText = String(src.text || '').trim();
     const srcCaption = /^\[[^\]]{1,20}\]$/.test(rawSrcText) ? '' : rawSrcText; // 去掉 [图片]/[文件] 等媒体占位符
+    let srcMeta = {};
+    try { const p = JSON.parse(src.meta || '{}'); if (p && typeof p === 'object') srcMeta = p; } catch {}
+    const fwdName = String(srcMeta.fileName || `${src.type}.${src.media.split('.').pop() || 'bin'}`).slice(0, 120);
     const res = await humanSendMedia(target.jid, {
-      buffer, mimetype: mimeFromFile(src.media), fileName: `${src.type}.${src.media.split('.').pop() || 'bin'}`,
+      buffer, mimetype: srcMeta.mimetype || mimeFromFile(fwdName), fileName: fwdName,
       kind: src.type, caption: srcCaption, replyTo: '',
     });
     return { ok: true, to: target.jid, type: src.type, id: res.id };

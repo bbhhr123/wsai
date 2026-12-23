@@ -1,0 +1,124 @@
+/* WhatsApp Web 对齐能力：多文件发送 / 文件卡片 / 拖拽 / 联系人 / 投票 / 位置 */
+.chat-body { position: relative; }
+
+/* 图片放大预览 */
+.img-lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(3, 7, 18, .92); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px 18px 18px; }
+.img-lightbox.hidden { display: none; }
+.img-lightbox .il-stage { max-width: 94vw; max-height: calc(100vh - 120px); display: flex; align-items: center; justify-content: center; }
+.img-lightbox .il-stage img { max-width: 94vw; max-height: calc(100vh - 120px); object-fit: contain; border-radius: 10px; box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
+.img-lightbox .il-close { position: absolute; top: 16px; right: 18px; width: 38px; height: 38px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .25); background: rgba(15, 23, 42, .8); color: #fff; font-size: 18px; cursor: pointer; }
+.img-lightbox .il-close:hover { background: rgba(239, 68, 68, .7); }
+.img-lightbox .il-bar { margin-top: 14px; display: flex; gap: 8px; }
+.img-lightbox .il-bar .btn { text-decoration: none; }
+.bubble-media img { cursor: zoom-in; }
+
+/* 附件菜单加宽，容纳说明文字 */
+#attachMenu { width: 262px; }
+#attachMenu button { display: flex; align-items: center; gap: 8px; }
+#attachMenu button small { margin-left: auto; font-size: 11px; color: var(--muted); font-weight: 400; }
+
+/* 拖拽遮罩 */
+.drop-overlay {
+  position: absolute; inset: 10px; z-index: 45; pointer-events: none;
+  display: flex; align-items: center; justify-content: center;
+  border: 2px dashed rgba(96, 165, 250, .75); border-radius: 18px;
+  background: rgba(8, 14, 32, .82);
+}
+.drop-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 34px; border-radius: 16px; background: rgba(17, 30, 59, .96); border: 1px solid var(--line-strong); box-shadow: 0 18px 48px rgba(0, 0, 0, .4); }
+.drop-card .drop-ic { font-size: 34px; line-height: 1; }
+.drop-card b { font-size: 17px; color: var(--txt); }
+.drop-card small { font-size: 12.5px; color: var(--muted); }
+
+/* 多文件发送弹窗 */
+#uploadModal .upload-card, .upload-card { width: 620px; max-width: 96vw; }
+.up-list { display: flex; flex-direction: column; gap: 8px; max-height: 310px; overflow-y: auto; padding-right: 2px; margin-bottom: 10px; }
+.up-item { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, .035); }
+.up-thumb { width: 54px; height: 54px; flex: 0 0 54px; border-radius: 10px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .32); border: 1px solid rgba(255, 255, 255, .08); }
+.up-thumb img, .up-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.up-thumb.audio span { font-size: 22px; }
+.up-thumb.file { flex-direction: column; gap: 1px; }
+.up-thumb.file span { font-size: 22px; line-height: 1; }
+.up-thumb.file small { font-size: 9px; font-weight: 700; letter-spacing: .3px; color: var(--muted); }
+.up-thumb.file.pdf { background: rgba(239, 68, 68, .14); border-color: rgba(239, 68, 68, .35); }
+.up-thumb.file.xls { background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .35); }
+.up-thumb.file.doc { background: rgba(59, 130, 246, .15); border-color: rgba(59, 130, 246, .35); }
+.up-thumb.file.ppt { background: rgba(249, 115, 22, .14); border-color: rgba(249, 115, 22, .35); }
+.up-thumb.file.zip { background: rgba(168, 85, 247, .14); border-color: rgba(168, 85, 247, .35); }
+.up-item-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.up-item-meta b { font-size: 13.5px; font-weight: 600; color: var(--txt); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-item-meta span { font-size: 11.5px; color: var(--muted); }
+.up-rm { flex: 0 0 auto; }
+.up-add-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.up-add-row .muted { font-size: 11.5px; }
+
+/* 聊天里的文件卡片（WhatsApp Web 文档气泡） */
+.file-card {
+  display: flex; align-items: center; gap: 10px; min-width: 210px; max-width: 330px;
+  padding: 9px 10px; margin: 2px 0 4px; border-radius: 11px; text-decoration: none !important;
+  background: rgba(10, 18, 40, .55); border: 1px solid rgba(148, 163, 255, .22); color: inherit;
+}
+.msg-row.out .file-card { background: rgba(9, 16, 40, .38); border-color: rgba(255, 255, 255, .18); }
+.file-card:hover { border-color: rgba(125, 155, 255, .65); background: rgba(30, 50, 96, .55); }
+.file-card .fc-ic { width: 38px; height: 38px; flex: 0 0 38px; display: flex; align-items: center; justify-content: center; font-size: 22px; border-radius: 9px; background: rgba(255, 255, 255, .07); }
+.file-card.pdf .fc-ic { background: rgba(239, 68, 68, .2); }
+.file-card.xls .fc-ic { background: rgba(34, 197, 94, .18); }
+.file-card.doc .fc-ic { background: rgba(59, 130, 246, .2); }
+.file-card.ppt .fc-ic { background: rgba(249, 115, 22, .2); }
+.file-card.zip .fc-ic { background: rgba(168, 85, 247, .2); }
+.file-card .fc-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.file-card .fc-meta b { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-card .fc-meta small { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-row.out .file-card .fc-meta small { color: rgba(255, 255, 255, .75); }
+.file-card .fc-dl { flex: 0 0 auto; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(125, 155, 255, .22); font-size: 13px; }
+
+/* 联系人 / 位置 / 投票卡片 */
+.wa-card { display: flex; align-items: center; gap: 10px; min-width: 200px; max-width: 320px; padding: 9px 11px; margin: 2px 0 4px; border-radius: 11px; background: rgba(10, 18, 40, .5); border: 1px solid rgba(148, 163, 255, .22); }
+.msg-row.out .wa-card { background: rgba(9, 16, 40, .34); border-color: rgba(255, 255, 255, .18); }
+.wa-card-ic { width: 34px; height: 34px; flex: 0 0 34px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: rgba(125, 155, 255, .2); font-size: 17px; }
+.wa-card div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.wa-card b { font-size: 13px; }
+.wa-card small { font-size: 11px; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+.msg-row.out .wa-card small { color: rgba(255, 255, 255, .78); }
+
+/* 原文件未加载时提供“重新获取”按钮 */
+.missing-media { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.media-retry {
+  border: 1px solid rgba(125, 155, 255, .55); background: rgba(125, 155, 255, .16);
+  color: #dbe6ff; border-radius: 999px; padding: 2px 9px; font-size: 11.5px; line-height: 1.5; cursor: pointer;
+}
+.media-retry:hover { background: rgba(125, 155, 255, .3); }
+
+/* 联系人 / 投票 / 位置弹窗表单 */
+#waSendModal .modal-card { width: 500px; max-width: 96vw; }
+#waSendModal .pf-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin-bottom: 10px; }
+#waSendModal .pf-row > span { width: auto !important; min-width: 0; display: block; text-align: left; font-size: 12.5px; color: var(--txt2); }
+.upload-card .pf-check { justify-content: flex-start; text-align: left; }
+#uploadModal .modal-body .pf-check { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 7px; text-align: left; }
+#uploadModal .modal-body .pf-check input[type="checkbox"] { width: auto !important; flex: 0 0 auto; margin: 0; }
+/* WhatsApp Web 风格表情分类面板 */
+#emojiPanel { display: block !important; padding: 8px !important; }
+#emojiPanel.hidden { display: none !important; }
+#emojiPanel .emoji-tabs { display: flex; gap: 4px; padding: 0 2px 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); position: sticky; top: -8px; background: #131c33; z-index: 2; }
+#emojiPanel .emoji-tab { flex: 0 0 auto; padding: 4px 10px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--txt2, #9fb0cf); font-size: 12px; cursor: pointer; }
+#emojiPanel .emoji-tab:hover { background: rgba(99,102,241,.16); color: var(--txt, #e8eeff); }
+#emojiPanel .emoji-tab.active { background: rgba(99,102,241,.28); color: #fff; border-color: rgba(129,140,248,.45); }
+#emojiPanel .emoji-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+@media (max-width: 720px) { #emojiPanel .emoji-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); } }
+#waSendModal input, #waSendModal textarea {
+  width: 100%; background: #0d142a; border: 1px solid var(--line-strong); border-radius: 9px;
+  color: var(--txt); padding: 8px 10px; font-size: 13.5px; outline: none;
+}
+#waSendModal input:focus, #waSendModal textarea:focus { border-color: var(--accent); }
+#waSendModal textarea { resize: vertical; line-height: 1.5; }
+#waSendModal .loc-row { display: flex; gap: 8px; align-items: center; }
+#waSendModal .loc-row input { flex: 1; min-width: 0; }
+#waSendModal .loc-row .btn { flex: 0 0 auto; white-space: nowrap; }
+
+/* 聊天区小图标按钮的按压反馈 */
+.msg-row.out .file-card:hover { border-color: rgba(255, 255, 255, .45); }
+@media (max-width: 760px) {
+  .up-list { max-height: 210px; }
+  .file-card { max-width: 260px; min-width: 170px; }
+  #waSendModal .loc-row { flex-wrap: wrap; }
+  #waSendModal .loc-row input { flex: 1 1 40%; }
+}

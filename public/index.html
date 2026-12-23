@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
   <link rel="stylesheet" href="/workbench.css?v=81040c6e4758c389">
+  <link rel="stylesheet" href="/whatsapp.css?v=20261223c">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='%2360a5fa'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='22' fill='url(%23g)'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -504,6 +505,7 @@
           <div id="pinBar" class="pin-bar hidden"></div>
           <div class="chat-body">
             <div id="messages" class="messages"></div>
+            <div id="dropOverlay" class="drop-overlay hidden"><div class="drop-card"><span class="drop-ic">📎</span><b>松开即可发送文件</b><small>支持 PDF、Excel、Word、图片、视频、压缩包等</small></div></div>
             <button id="btnScrollBottom" class="scroll-bottom hidden" type="button" title="回到最新消息" aria-label="回到最底部">
               <span class="sb-arrow" aria-hidden="true">↓</span><span id="scrollBottomCount" class="sb-count hidden" aria-live="polite"></span>
             </button>
@@ -512,24 +514,32 @@
           <div id="replyBar" class="reply-bar hidden"></div>
           <footer class="composer">
             <div class="composer-main">
-              <button id="btnAttach" class="cmp-btn" title="附件：图片 / 视频 / 文档 / 音频 / 快捷回复">＋</button>
+              <button id="btnAttach" class="cmp-btn" title="附件：照片/视频 / 文档 / 音频 / 贴纸 / 联系人 / 投票 / 位置">＋</button>
               <button id="btnEmoji" class="cmp-btn" title="表情">😊</button>
-              <textarea id="msgInput" rows="1" title="Enter 发送（中文自动翻译成客户语言），Shift+Enter 换行；Ctrl+V 可直接粘贴图片" placeholder="输入消息…"></textarea>
+              <textarea id="msgInput" rows="1" title="Enter 发送（中文自动翻译成客户语言），Shift+Enter 换行；Ctrl+V 可直接粘贴图片或文件" placeholder="输入消息…"></textarea>
               <button id="btnSuggest" class="cmp-btn cmp-suggest" title="AI 聊天建议">✨</button>
               <button id="btnSendDirect" class="cmp-btn send-direct" title="不翻译，原样发送（仅明确要直接发原文时用）">直接发送</button>
               <button id="btnSend" class="btn primary send-btn">发送</button>
             </div>
             <div id="attachMenu" class="pop-menu hidden">
               <button data-attach="media">🖼️ 照片和视频</button>
-              <button data-attach="doc">📄 文档</button>
-              <button data-attach="audio">🎤 音频</button>
+              <button data-attach="gif">🎞️ GIF 动图</button>
+              <button data-attach="doc">📄 文档 <small>PDF / Excel / Word…</small></button>
+              <button data-attach="audio">🎧 音频</button>
+              <button data-attach="sticker">✨ 贴纸</button>
+              <button data-attach="contact">👤 联系人</button>
+              <button data-attach="poll">📊 投票</button>
+              <button data-attach="location">📍 位置</button>
               <button data-attach="quick">⚡ 快捷回复</button>
             </div>
             <div id="emojiPanel" class="emoji-panel hidden"></div>
             <div id="quickPanel" class="quick-panel hidden"></div>
-            <input type="file" id="fileImage" accept="image/*,video/*" class="hidden">
-            <input type="file" id="fileDoc" class="hidden">
-            <input type="file" id="fileAudio" accept="audio/*" class="hidden">
+            <input type="file" id="fileImage" accept="image/*,video/*" class="hidden" multiple>
+            <input type="file" id="fileGif" accept="image/gif,.gif" class="hidden">
+            <input type="file" id="fileDoc" class="hidden" multiple>
+            <input type="file" id="fileAudio" accept="audio/*" class="hidden" multiple>
+            <input type="file" id="fileSticker" accept="image/*" class="hidden">
+<input type="file" id="fileAny" class="hidden" multiple>
           </footer>
         </div>
         <aside id="infoPanel" class="info-drawer hidden"></aside>
@@ -537,6 +547,13 @@
     </main>
       </div>
     </div>
+  </div>
+
+  <!-- 图片放大预览（WhatsApp Web 风格） -->
+  <div id="imgLightbox" class="img-lightbox hidden" role="dialog" aria-label="图片预览">
+    <button class="il-close" id="ilClose" type="button" title="关闭预览">✕</button>
+    <div class="il-stage"><img id="ilImg" alt="图片预览"></div>
+    <div class="il-bar"><a id="ilDownload" class="btn sm" href="#" download>⬇ 下载原图</a></div>
   </div>
 
   <!-- 消息右键/长按菜单 -->
@@ -566,11 +583,19 @@
     </div>
   </div>
 
-  <!-- 发送媒体：预览 + 说明文字 -->
+  <!-- 发送媒体：多文件预览 + 说明文字（支持文档、图片、视频、音频、贴纸） -->
   <div id="uploadModal" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card upload-card">
       <div class="modal-head"><b id="uploadTitle">发送文件</b><button class="icon-btn modal-close" data-close="uploadModal">✕</button></div>
       <div id="uploadBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- WhatsApp 原生消息：联系人 / 投票 / 位置 -->
+  <div id="waSendModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><b id="waSendTitle">发送</b><button class="icon-btn modal-close" data-close="waSendModal">✕</button></div>
+      <div id="waSendBody" class="modal-body"></div>
     </div>
   </div>
 
@@ -854,7 +879,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=dcb589a0f500a6f9"></script>
-  <script src="/app.js?v=62b17c59a99ba3dc"></script>
+  <script src="/app.js?v=20261223c"></script>
   <script src="/workbench.js?v=cf0be84e2a632a46"></script>
 </body>
 </html>
