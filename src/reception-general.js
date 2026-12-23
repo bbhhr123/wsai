@@ -1,6 +1,6 @@
 // Keep method IDs stable across versions. Each entry stores ID, pattern, guidance and operator label.
 export const generalMethods=[
- ['discovery',/more info|details on this|pics?|photos?|pictures?|rates?\b|fotos|صور|图片/i,'首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图或说完品类时，先用热情销售话术问清具体款式/用途/目标市场，等客户回答后的下一轮再发最相关分类链接和 1–2 张实拍图，第一轮不直接甩链接。','广告询盘与图价'],
+ ['discovery',/more info|details on this|pics?|photos?|pictures?|rates?\b|fotos|صور|图片/i,'首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，先用热情销售话术问清想要的大类（未说品类时）；客户已经说了女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道或目标市场等下一步，等客户回应后的下一轮再发最相关分类链接和 1–2 张实拍图，第一轮不直接甩链接。','广告询盘与图价'],
  ['local',/ware\s*house|weahouse|local stock|local pickup|distributor in|仓库|本地提货|海外仓/i,'先区分本地提货和跨境到门。没有核准的仓库或经销商记录，说明待核实并交团队，不猜有无、库存和发货地。客户只提国家不等于要含税到门。','海外仓与自提'],
  ['deadline',/urgent|deadline|in time|before .{1,20}(event|launch)|trade show|wedding|急单|展会|赶时间/i,'先区分必须到货日和发货日。日期已知就问目的地或数量中最关键的缺项。把生产和运输分开核实，可询问是否接受分批，不能承诺赶得上。','急单与到货日'],
  ['reorder',/reorder|repeat order|last order|same as last|restock|补货|复购|上次订单/i,'复购先核对上次单号或已确认的款，询问唯一变化项。不得沿用旧价、库存、旧地址或默认复购量；明确变化后交销售复核。','复购与补货'],
@@ -8,7 +8,7 @@ export const generalMethods=[
  ['assortment',/mix.{0,12}(style|design|model)|test the market|assortment|sell through|混款|测款/i,'试销先降低选款风险，根据使用场景分主推与补充款。只按已确认的每款及整单门槛给可行拆分示例，必须标为建议，不能当已确认数量或承诺颜色配比。','试销与混款'],
  ['packaging',/barcodes?|hang ?tags?|poly ?bags?|private label|packaging|条码|吊牌|包装/i,'先分清零售包装、标签和运输外箱。按客户渠道核实一个关键要求，如条码位置。没有确认前不得承诺平台合规、免费贴标或箱规。','包装与条码'],
  ['greeting',/^(hi|hello|hey|hola|مرحبا|你好)[!?. ]*$/i,'只简单问好并问想找哪类产品。不问数量，不附目录或产品，客户未提出需求时不进入资格审查。','问候'],
- ['catalog',/catalog|catálogo|目录|كتالوج|website|官网/i,'客户明确索目录或官网时，先用热情销售话术问清想要什么种类/具体款式/用途或目标市场，等客户回答后的下一轮再给一条最相关真实分类链接和 1–2 张实拍图；不要第一轮直接甩链接或一次列多条链接，也不要在没发链接时问“看中目录哪款”。','目录与链接'],
+ ['catalog',/catalog|catálogo|目录|كتالوج|website|官网/i,'客户明确索目录或官网时，先用热情销售话术问清想要什么大类（未说品类时）；已说女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道、用途或目标市场，等客户回应后的下一轮再给一条最相关真实分类链接和 1–2 张实拍图；不要第一轮直接甩链接或一次列多条链接，也不要在没发链接时问“看中目录哪款”。','目录与链接'],
  ['retail',/store|shop|retail|online|amazon|e-commerce|店|电商/i,'围绕首批陈列、目标用户、售卖渠道推荐选款思路。没有实绩证据不能说畅销或保证利润。不主动问预算，也不强行扩单。','零售渠道选款'],
  ['distributor',/distribut|wholesal|批发|经销/i,'了解其客户用途与补货方式之一，给适合混款的思路。每款和总单门槛以当前设置为准。不能许诺独家、现货或区域保护。','批发与经销'],
  ['brand',/brand|logo|oem|odm|corporate|品牌|定制/i,'新品牌先选主打产品，已有款式再讨论标志和包装。图稿不代表选款。工艺费用、打样费及色差待团队核验。不要主动寄样。','品牌与定制'],

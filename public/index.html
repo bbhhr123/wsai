@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=97f0bfd0ba0adca9">
+  <link rel="stylesheet" href="/workbench.css?v=81040c6e4758c389">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='%2360a5fa'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='22' fill='url(%23g)'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -363,13 +363,14 @@
         <button id="btnKbBack" class="icon-btn mobile-back" title="返回聊天">←</button>
         <div class="view-title kb-title">
           <span class="view-title-ic vti-amber"><svg class="ic" aria-hidden="true"><use href="#ic-book"></use></svg></span>
-          <div class="view-title-tx"><b>知识库</b><small>接待知识 · 通用销售库 · 行业库 · 补充规则</small></div>
+          <div class="view-title-tx"><b>融合知识库</b><small>当前启用方法 · 通用知识库 · 行业知识库 · 补充资料已融合，统一展示、检索与增删改</small></div>
         </div>
         <div class="kb-lib-tabs" id="kbLibTabs">
-          <button data-kblib="reception" class="chip active">当前接待知识</button>
-          <button data-kblib="general" class="chip">历史通用库</button>
-          <button data-kblib="industry" class="chip">历史行业库</button>
-          <button data-kblib="notes" class="chip">补充资料与提示</button>
+          <button data-kblib="all" class="chip active">全部融合</button>
+          <button data-kblib="method" class="chip">销售方法与政策</button>
+          <button data-kblib="general" class="chip">通用知识</button>
+          <button data-kblib="industry" class="chip">箱包行业</button>
+          <button data-kblib="notes" class="chip">补充资料</button>
         </div>
         <button id="btnKbRefresh" class="btn sm" title="重新读取知识库最新内容">刷新</button>
       </div>
@@ -392,7 +393,7 @@
           <div id="kbItems" class="kb-items"></div>
         </div>
         <div id="kbNotesPane" class="kb-notes-pane hidden">
-          <div class="kb-tip">当前接待使用精选销售方法、核准政策和商品来源证据。历史通用库与行业库里的复盘规则已按低优先级接入自动接待（通用+行业，最多 2 条，未经核准的承诺自动过滤），其中其余历史条目保留供复核、不直接加入自动接待。本页补充资料与提示保存后参与下一轮回复，仍受事实和安全规则限制。知识变更按原设置备份到 GitHub 的 kb-backup 分支。不要填写未经核实的价格、交期、证书、工厂身份或付款承诺。</div>
+          <div class="kb-tip">融合知识库已把当前启用的销售方法与核准政策、历史通用知识库、行业知识库和本页补充资料统一接入自动接待：每轮按客户当前问题本地检索最相关的 3 条方法卡 + 最多 2 条复盘规则 + 最多 2~3 条历史知识参考，全部经过未核准承诺与冲突过滤；优先级为核准经营事实/政策 &gt; 最新方法与复盘规则 &gt; 历史知识参考。所有分类与条目都可以在本页直接新增、修改、删除，保存后下一条回复立即生效，并按原设置自动备份到 GitHub 的 kb-backup 分支。不要填写未经核实的价格、交期、证书、工厂身份或付款承诺。</div>
           <label>补充知识库资料（公司政策 / 服务说明 / 定制流程 / 常问问题；AI 接待与建议都会参考，禁止填价格和交期）<textarea id="setKbNotes" rows="7" maxlength="30000" placeholder="例如：支持 OEM/ODM，可定制 logo、织标、包装；付款方式为 100% before shipment；具体款式与规格以官网产品页为准。"></textarea></label>
           <label>补充规则（追加到 AI 提示词）<textarea id="setExtra" rows="5" maxlength="8000" placeholder="例如：客户问具体价格时先收集款式、数量、目的地，再转人工报价。"></textarea></label>
           <div class="kb-notes-foot">
@@ -787,10 +788,19 @@
       <div class="modal-body">
         <div id="kbEditMeta" class="muted sm"></div>
         <label><span id="kbEditLabel">内容</span><textarea id="kbEditText" rows="8" maxlength="4000"></textarea></label>
+        <div id="kbMethodFields" class="kb-method-fields hidden">
+          <div class="kb-method-grid">
+            <label><span>依据与来源（启用必填）</span><input id="kbMethodSource" maxlength="300" placeholder="例如：客户复盘 / 官网政策 / 团队核准"></label>
+            <label><span>核准人（启用必填）</span><input id="kbMethodReviewer" maxlength="80" placeholder="例如：Gao / 团队"></label>
+          </div>
+          <div class="kb-method-hint muted sm">可先保存草稿（原启用方法继续生效），确认无未经核准的价格、交期、证书或承诺后填写依据与核准人再启用；也可一键恢复基础方法。</div>
+        </div>
         <div id="kbEditHint" class="muted sm"></div>
         <div class="modal-foot">
           <span id="kbEditMsg" class="muted"></span>
           <button id="kbEditCancel" class="btn">取消</button>
+          <button id="kbMethodDraft" class="btn hidden">保存草稿</button>
+          <button id="kbMethodBase" class="btn hidden">恢复基础方法</button>
           <button id="kbEditSave" class="btn primary">保存</button>
         </div>
       </div>
@@ -844,7 +854,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=dcb589a0f500a6f9"></script>
-  <script src="/app.js?v=99cc24a2119bcce0"></script>
+  <script src="/app.js?v=62b17c59a99ba3dc"></script>
   <script src="/workbench.js?v=cf0be84e2a632a46"></script>
 </body>
 </html>

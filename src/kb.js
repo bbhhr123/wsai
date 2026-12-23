@@ -167,10 +167,18 @@ const ASKS_MOQ_RE = /\bmoq\b|minimum\s*(?:order|quantity)|起订量|起订/i;
 const TOTAL_CTX_LIMIT = 5600;
 const REVIEW_CTX_BUDGET = 1500;
 const REVIEW_STOP_WORDS = new Set(['the', 'and', 'for', 'you', 'are', 'can', 'our', 'with', 'this', 'that', 'have', 'your', 'from', 'what', 'how', 'not', 'but', 'please', 'need', 'want', 'about', 'just', 'will', 'would', 'could', 'should', 'they', 'them', 'their', 'there', 'here', 'when', 'then', 'than', 'into', 'also', 'only', 'more', 'most', 'some', 'any', 'all', 'very', 'too', 'out', 'its', 'was', 'were', 'been', 'being', 'has', 'had', 'does', 'did', 'doing', 'one', 'two', 'get', 'got', 'send', 'make']);
+// 产品/渠道类高频泛词：命中只给低权重，避免 "bags" 这类词把真正的意图词（MOQ/replica/catalog）挤掉
+const REVIEW_GENERIC_TOKENS = new Set(['bag', 'bags', 'handbag', 'handbags', 'backpack', 'backpacks', 'purse', 'purses', 'product', 'products', 'item', 'items', 'style', 'styles', 'women', 'woman', 'lady', 'ladies', 'tote', 'totes', 'travel', 'wholesale', 'retail', 'supplier', 'suppliers']);
+function reviewTokenWeight(t) {
+  const s = String(t || '');
+  if (REVIEW_GENERIC_TOKENS.has(s)) return 1;
+  if (/[\u4e00-\u9fff]/.test(s)) return s.length >= 2 ? 2 : 1;
+  return s.length >= 6 ? 5 : (s.length >= 4 ? 4 : 3);
+}
 const REVIEW_SYNONYM_BRIDGES = [
   [/sample|sampling|muestra|échantillon|образец|عينة|样品|打样|寄样|索样/i, ['样品', 'sample', '打样', '寄样']],
-  [/catalog|catalogue|brochure|director|cat[aá]logo|目录|画册|网站|官网/i, ['目录', 'catalog', '画册', '链接']],
-  [/\bmoq\b|minimum\s*(?:order|quantity)|起订|起订量/i, ['moq', '起订', '起订量', '最低订量']],
+  [/catalog|catalogue|brochure|director|cat[aá]logo|目录|画册|网站|官网/i, ['目录', 'catalog', 'catalogue', '画册', '链接', '款式']],
+  [/\bmoq\b|minimum\s*(?:order|quantity)|起订|起订量/i, ['moq', '起订', '起订量', '最低订量', '每款', '整单']],
   [/price|pricing|cost|budget|expensive|cheap|discount|quote|quotation|rate|offer|价格|报价|多少钱|预算|便宜|贵|优惠|折扣|单价/i, ['价格', '报价', '预算', '嫌价格高', '最便宜', '便宜', '单价']],
   [/picture|photo|image|pics?\b|show\s*me|pitcher|图片|照片|产品图|款式图/i, ['图片', '产品卡片', '产品页链接', '款']],
   [/follow.?up|no\s*reply|cold|silent|still\s*waiting|later|跟进|回访|没回|未回复|沉默|明天|晚点/i, ['跟进', '未回复', '沉默', '未来再聊', '回复', '一天']],
@@ -211,7 +219,7 @@ function reviewQueryTokens(text, stage) {
     }
   }
   if (stage === 'followup') for (const w of ['跟进', '未回复', '沉默', '回复', '上限']) tokens.add(w);
-  if (stage === 'new') for (const w of ['hello', '问候', '首轮', '目录']) tokens.add(w);
+  if (stage === 'new') for (const w of ['hello', '问候', '首轮', '开场', '自介', '自我介绍']) tokens.add(w);
   return tokens;
 }
 export function selectReviewRules(pb, ind, queryText, stage, budget = REVIEW_CTX_BUDGET) {
@@ -232,23 +240,24 @@ export function selectReviewRules(pb, ind, queryText, stage, budget = REVIEW_CTX
       const metaText = typeof x === 'object' && x ? `${x.excerpt || ''} ${x.type || ''} ${x.scope || ''}` : '';
       const ruleTokens = reviewTokens(trimmed);
       const metaTokens = reviewTokens(metaText);
-      let score = 0;
+      let score = 0, hits = 0;
       for (const t of qTokens) {
-        if (ruleTokens.has(t)) score += t.length >= 3 ? 3 : 1;
+        if (ruleTokens.has(t)) { score += reviewTokenWeight(t); hits += 1; }
         else if (metaTokens.has(t)) score += 1;
       }
+      // 多词覆盖加分：命中两个以上独立相关词（如 moq+起订、replica+仿牌）的规则优先
+      if (hits >= 2) score += Math.min(4, hits - 1);
       const ts = Number(x?.ts) || 0;
       const sev = String(x?.severity || '').toLowerCase() === 'high' ? 1 : 0;
-      items.push({ text: `${label}${trimmed}`, rule: trimmed, scope, score, ts, sev, order: order++, idx });
+      items.push({ text: `${label}${trimmed}`, rule: trimmed, scope, score, hits, ts, sev, order: order++, idx });
     });
   }
-  // 相关性优先；同分时高风险优先、较新的复盘规则优先
-  items.sort((a, b) => (b.score - a.score) || (b.sev - a.sev) || (b.ts - a.ts) || (b.idx - a.idx));
-  // 若规则总量较小（如历史 QA 的 13 条短规则）则全部保留；否则按排序预算截取
+  // 相关性优先；同分时覆盖词多者优先、高风险优先、较新的规则优先（新增规则在末尾，同分时不被旧规则压住）
+  items.sort((a, b) => (b.score - a.score) || (b.hits - a.hits) || (b.sev - a.sev) || (b.ts - a.ts) || (b.idx - a.idx));
   const picked = [];
   let used = 0;
   for (const it of items) {
-    if (it.score < 3 || picked.length >= 3) continue;
+    if (it.score < 2 || picked.length >= 3) continue;
     if (used + it.text.length + 1 > budget) continue;
     picked.push(it.text);
     used += it.text.length + 1;
@@ -499,9 +508,10 @@ export function categoryDigest() {
 }
 
 /** 按当前客户消息 + 已采集品类 + 客户语言，返回最相关的产品/FAQ/官网链接片段（不含任何价格） */
-export function buildKbContext(text, slots = {}, lang = 'en') {
+export function buildKbContext(text, slots = {}, lang = 'en', opts = {}) {
   const kb = loadKb();
   const links = siteLinks(lang);
+  const allowLinks = opts.allowLinks === true;
   const hay = normalizeColors(`${text || ''} ${slots.product || ''} ${slots.market || ''}`);
   const suppressMoqForSample = SAMPLE_MENTION_RE.test(hay) && !ASKS_MOQ_RE.test(hay);
   const parts = [];
@@ -513,7 +523,7 @@ export function buildKbContext(text, slots = {}, lang = 'en') {
     parts.push('Matched categories from our catalog (real official links — share with customer):');
     for (const c of hitCats.slice(0, 3)) {
       const url = links.category(c.slug);
-      parts.push(`- ${c.name} (${c.count} styles; colors: ${(c.topColors || []).slice(0, 10).join(', ')}); category page: ${url}`);
+      parts.push(`- ${c.name} (${c.count} styles; colors: ${(c.topColors || []).slice(0, 10).join(', ')});${allowLinks ? ` category page: ${url}` : ' category page available after customer names a kind'}`);
     }
   }
   if (matched.length) {
@@ -525,15 +535,18 @@ export function buildKbContext(text, slots = {}, lang = 'en') {
       if (p.sizes?.length) bits.push('published outer size: '+p.sizes.join(', '));
       if (p.weight) bits.push('published weight: '+p.weight);
       if (p.evidence) bits.push('source: '+p.evidence.source+' (catalog listing, not a measured sample or inner sleeve)');
-      parts.push(`- ${p.title} [${p.sku}]${bits.length ? ` (${bits.join('; ')})` : ''}${p.url ? ` — page: ${p.url}` : ''}${p.img ? ` | image: ${p.img}` : ''}`);
+      parts.push(`- ${p.title} [${p.sku}]${bits.length ? ` (${bits.join('; ')})` : ''}${allowLinks && p.url ? ` — page: ${p.url}` : ''}${allowLinks && p.img ? ` | image: ${p.img}` : ''}`);
     }
   }
-  if (wantsCatalog || hitCats.length || matched.length) {
-    parts.push('Official website links (use these exact full URLs when the customer asks for catalog / design / products / photos):');
+  // v0.13.2：只有当前轮政策允许分享链接（客户已说品类/款式且本轮明确要资料，或刚回答了我们的品类提问）才把官网 URL 交给模型；否则模型拿不到链接，就不会在首轮索要目录时乱甩 /products。
+  // 命中具体分类/产品时只给最相关的那一条链接，不再同时塞 Catalog/All categories/custom/quote 四个 URL，避免模型一条消息堆多个链接。
+  if (allowLinks && (wantsCatalog || hitCats.length || matched.length) && !hitCats.length && !matched.length) {
+    parts.push('Official website links (use these exact full URLs only when the customer asks for that page):');
     parts.push(`Catalog: ${links.catalog}`);
     parts.push(`All categories: ${links.categories}`);
     parts.push(`OEM/ODM design & custom logo page: ${links.custom}`);
-    parts.push(`Online quote page: ${links.quote}`);
+  } else if (opts.needsKindFirst || (wantsCatalog && !allowLinks)) {
+    parts.push('Customer asked for catalog/photos/design but has not named a bag kind yet: do NOT include any link or URL. Reply warmly and ask one light question about bag type or use first.');
   }
 
   // Only approved policy answers are eligible for automatic reception.

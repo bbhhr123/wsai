@@ -39,7 +39,7 @@ test('first catalog ask with model link: link stripped, no direct catalog', () =
   assert.ok(out.every(r => !/orientcarry\.com/.test(r.t)));
 });
 
-test('first handbags catalog ask still asks style first', () => {
+test('first handbags catalog ask: no sub-style interrogation, asks next step', () => {
   const h = [{ dir: 'in', text: 'Please send me handbags catalog', translated: '' }];
   const p = sc.buildSalesPolicy(h, { product: 'womens-bags' }, [], 'Please send me handbags catalog', { categorySlug: 'womens-bags' });
   assert.equal(p.consult, true);
@@ -47,7 +47,10 @@ test('first handbags catalog ask still asks style first', () => {
   assert.equal(p.canShare, false);
   assert.equal(p.autoLink, false);
   const ask = sc.catalogKindAsk('en', { known: true, catSlug: 'womens-bags' });
-  assert.match(ask.t, /Which style/i);
+  assert.doesNotMatch(ask.t, /totes|crossbody|shoulder/i);
+  assert.doesNotMatch(ask.t, /which style/i);
+  assert.match(ask.t, /how many pieces/i);
+  assert.match(ask.t, /shop|online|wholesale/i);
   assert.doesNotMatch(ask.t, /orientcarry\.com/);
 });
 
@@ -136,9 +139,10 @@ Thank you.`;
   assert.match(a.t, /100% before shipment/i);
   assert.match(a.t, /ladies’ handbags|handbags/i);
   assert.doesNotMatch(a.t, /orientcarry\.com/);
-  assert.match(b.t, /which 2-3 styles/i);
-  assert.match(b.t, /how many pieces per style/i);
-  assert.match(b.t, /ladies’ handbags/i);
+  assert.doesNotMatch(b.t, /totes|crossbody|shoulder|which 2-3 styles/i);
+  assert.match(b.t, /how many pieces/i);
+  assert.match(b.t, /shop|online|wholesale/i);
+  assert.doesNotMatch(b.t, /ladies’ handbags/i);
   assert.equal(sc.multiTopicAnswer({ text: 'What is the delivery time?', lang: 'en', settings: {}, categorySlug: '' }), null);
 });
 

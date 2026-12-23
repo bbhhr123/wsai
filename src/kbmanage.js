@@ -6,6 +6,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { invalidatePlaybookCache } from './kb.js';
+import { verifiedFaq, cards } from './reception-knowledge.js';
+import { receptionManage } from './reception-manage.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PLAYBOOK_FILE = process.env.WSAI_PLAYBOOK_FILE || path.join(ROOT, 'data', 'kb', 'sales_playbook.json');
@@ -204,7 +206,72 @@ function buildIndustrySections(ind) {
   return sections;
 }
 
-/** 网页知识库页初始数据：通用库 + 当前行业库全部分类与条目 */
+function buildReceptionSections(reception) {
+  const groups = new Map();
+  for (const m of reception.methods || []) {
+    if (!groups.has(m.scope)) groups.set(m.scope, []);
+    groups.get(m.scope).push(m);
+  }
+  const out = [];
+  for (const [scope, rows] of groups) {
+    const scopeLabel = rows[0]?.scopeLabel || scope;
+    const label = `${scopeLabel}${scopeLabel.endsWith('销售') ? '方法' : '销售方法'}`;
+    const items = rows.map((m, i) => {
+      const status = m.status === 'approved' ? 'approved' : (m.status === 'draft' ? 'draft' : 'base');
+      const text = status === 'approved' ? m.text : (m.active?.text || m.base);
+      return {
+        i, format: 'method', text,
+        meta: [m.source ? '依据：' + m.source : '', m.reviewer ? '核准：' + m.reviewer : ''].filter(Boolean).join(' · ') || '可直接编辑调整，启用后下一条回复生效',
+        hash: itemHash({ id: m.id, text, status, source: m.source || '', reviewer: m.reviewer || '' }),
+        method: {
+          id: m.id, label: m.label || m.id, scope: m.scope, scopeLabel: m.scopeLabel || '',
+          status, text: m.text || '', base: m.base || '', activeText: m.active?.text || '',
+          source: m.source || '', reviewer: m.reviewer || '', updatedAt: m.updatedAt || '',
+          currentText: text,
+        },
+      };
+    });
+    out.push({
+      id: `method.${scope}`, library: 'method', section: scope, source: 'method', sourceLabel: '销售方法',
+      group: `method.${scope}`, label, count: items.length, items, editable: true,
+    });
+  }
+  return out;
+}
+
+function buildUnifiedData(pb, ind, generalSections, industrySections) {
+  let reception = { methods: [], faq: [], hash: '' };
+  try { reception = receptionManage(cards, verifiedFaq('MOQ sample price deliver payment logo factory catalog', true)); } catch {}
+  const methodSections = buildReceptionSections(reception);
+  const policyItems = (reception.faq || []).map((f, i) => ({ i, format: 'policy', text: f.a, meta: `核准政策 · ${f.id}`, hash: itemHash(f) }));
+  const policySection = {
+    id: 'policy.policies', library: 'policy', section: 'policies', source: 'method', sourceLabel: '核准政策',
+    group: 'policy', label: '核准政策（只读）', count: policyItems.length, items: policyItems, readonly: true,
+  };
+  const gSections = generalSections.map((s) => ({
+    ...s, id: `general.${s.id}`, library: 'general', section: s.id, source: 'general', sourceLabel: '通用知识库', group: 'general',
+  }));
+  const iSections = industrySections.map((s) => ({
+    ...s, id: `industry.${s.id}`, library: 'industry', section: s.id, source: 'industry', sourceLabel: `${ind.name || '箱包'}行业库`, group: 'industry',
+  }));
+  const notesSection = {
+    id: 'notes.supplement', library: 'notes', section: 'notes', source: 'notes', sourceLabel: '补充资料',
+    group: 'notes', label: '补充资料与提示词', count: 2, items: [], special: 'notes',
+  };
+  const sections = [...methodSections, policySection, ...gSections, ...iSections, notesSection];
+  const updatedAt = [pb.updatedAt, ind.updatedAt].filter(Boolean).sort().pop() || '';
+  return {
+    id: 'unified', name: '融合知识库', version: [pb.version, ind.version].filter(Boolean).join(' / '),
+    updatedAt, count: sections.reduce((n, s) => n + (s.special === 'notes' ? 0 : s.count || 0), 0),
+    methodCount: methodSections.reduce((n, s) => n + s.count, 0),
+    policyCount: policySection.count,
+    generalCount: gSections.reduce((n, s) => n + s.count, 0),
+    industryCount: iSections.reduce((n, s) => n + s.count, 0),
+    receptionHash: reception.hash || '', sections,
+  };
+}
+
+/** 网页知识库页初始数据：通用库 + 当前行业库全部分类与条目；unified 为融合后的单一知识库视图 */
 export function getKbManageData() {
   const pb = loadGeneralRaw();
   const ind = loadIndustryRaw();
@@ -223,6 +290,7 @@ export function getKbManageData() {
       key: ind.industry || activeIndustryKey(), version: ind.version || '', updatedAt: ind.updatedAt || '',
       sections: industrySections, count: industrySections.reduce((n, s) => n + s.count, 0),
     },
+    unified: buildUnifiedData(pb, ind, generalSections, industrySections),
   };
 }
 
@@ -587,6 +655,46 @@ export function exportKbDownload(library, section = '') {
   const sec = String(section || '').trim();
   const stamp = bjMinute().replace(/[-: ]/g, '').slice(0, 12) || String(Date.now());
   const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\s/]+/g, '_').slice(0, 60) || '分类';
+  if (lib === 'unified') {
+    const pb = loadGeneralRaw();
+    const ind = loadIndustryRaw();
+    const unified = buildUnifiedData(pb, ind, buildGeneralSections(pb), buildIndustrySections(ind));
+    if (!sec) {
+      let reception = null;
+      try { reception = receptionManage(cards, verifiedFaq('MOQ sample price deliver payment logo factory catalog', true)); } catch {}
+      return {
+        filename: `融合知识库_${stamp}.json`,
+        data: {
+          library: 'unified', libraryName: '融合知识库', exportedAt: new Date().toISOString(),
+          versions: { general: pb.version || '', industry: ind.version || '' },
+          general: { id: 'general', name: '通用知识库', sections: buildGeneralSections(pb), raw: pb },
+          industry: { id: 'industry', name: `行业知识库（${ind.name || ind.industry || activeIndustryKey()}）`, sections: buildIndustrySections(ind), raw: ind },
+          methods: (reception?.methods || []).map((m) => ({ id: m.id, label: m.label, scope: m.scope, scopeLabel: m.scopeLabel, status: m.status || 'base', text: m.status === 'approved' ? m.text : (m.active?.text || m.base), source: m.source || '', reviewer: m.reviewer || '', updatedAt: m.updatedAt || '' })),
+          policies: reception?.faq || [],
+          unified: { count: unified.count, sections: unified.sections.map((s) => ({ id: s.id, label: s.label, sourceLabel: s.sourceLabel, count: s.count })) },
+        },
+      };
+    }
+    const dot = sec.indexOf('.');
+    const src = dot > 0 ? sec.slice(0, dot) : '';
+    const sub = dot > 0 ? sec.slice(dot + 1) : '';
+    if (src === 'general' || src === 'industry') return exportKbDownload(src, sub);
+    if (src === 'method') {
+      let reception = { methods: [] };
+      try { reception = receptionManage(cards, verifiedFaq('MOQ sample price deliver payment logo factory catalog', true)); } catch {}
+      const rows = (reception.methods || []).filter((m) => m.scope === sub);
+      return {
+        filename: `销售方法_${safeName(sub)}_${rows.length}条_${stamp}.json`,
+        data: { library: 'method', scope: sub, exportedAt: new Date().toISOString(), items: rows.map((m) => ({ id: m.id, label: m.label, status: m.status || 'base', text: m.status === 'approved' ? m.text : (m.active?.text || m.base), base: m.base, source: m.source || '', reviewer: m.reviewer || '' })) },
+      };
+    }
+    if (src === 'policy') {
+      let reception = { faq: [] };
+      try { reception = receptionManage(cards, verifiedFaq('MOQ sample price deliver payment logo factory catalog', true)); } catch {}
+      return { filename: `核准政策_${reception.faq?.length || 0}条_${stamp}.json`, data: { library: 'policy', exportedAt: new Date().toISOString(), items: reception.faq || [] } };
+    }
+    throw new Error('知识库分类不存在');
+  }
   if (lib === 'general') {
     const pb = loadGeneralRaw();
     const libName = '通用销售谈判库';

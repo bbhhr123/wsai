@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {ROOT} from './config.js';
 import {readReceptionMethods} from './reception-manage.js';
-import {reviewRulesContext, isSafeRuleLine} from './reception-review.js';
+import {reviewRulesContext, fusedHistoryContext, isSafeRuleLine} from './reception-review.js';
 import {loadSalesPlaybook, loadIndustryPlaybook} from './kb.js';
 import {scoreRuleCards} from './rulecards.js';
 
@@ -93,17 +93,22 @@ export function curatedSalesContext(text='',slots={},stage=''){
  if(stage==='followup')return '跟进只补与客户需求相关且尚未告知的确凿信息。无新增价值就replies=[]。不催回复，不重问，不自行改变系统跟进次数与时刻。';
  let overrides={};try{overrides=readReceptionMethods().items}catch(e){console.warn('[reception] 接待方法读取失败，使用基础方法',e.message)}
  const methods=selected.map(([id,,method,,scope])=>'['+scope+':'+id+'] '+(overrides[id]?.status==='approved'?overrides[id].text:overrides[id]?.active?.text||method)).join('\n');
- // 批次1：旧库复盘规则按相关性低优先级接入，与方法卡共用同一条生效链路。
+ // 批次1：旧库复盘规则按相关性低优先级接入；知识库融合：通用历史库+行业库全部章节统一检索、低优先级参考沟通方法。
  const review=reviewRulesContext(t,stage);
- if(!methods&&!review)return '';
- const base=[methods,review?'复盘补充规则（优先级低于核准事实与政策，仅借鉴沟通方法，样例数字不能当政策）：\n'+review:''].filter(Boolean).join('\n');
- // v0.7.45：技能方法论 56 条（规则卡评分）+ 行业库术语/对话技巧/产品卡片纪律 低优先级补充。
- // 严格沿用原有 3 行方法预算：3 张方法卡已占满时不再注入；未占满时用剩余空间补 1 行补充参考，绝不挤占方法卡与复盘规则（复盘规则按原逻辑独立追加）。
+ const fused=fusedHistoryContext(t,stage,{maxLines:review?2:3,budget:460});
+ if(!methods&&!review&&!fused)return '';
+ const base=[
+  methods,
+  review?'复盘补充规则（优先级低于核准事实与政策，仅借鉴沟通方法，样例数字不能当政策）：\n'+review:'',
+  fused?'融合知识库参考（历史通用库+行业库，优先级低于核准政策与最新复盘规则，仅借鉴沟通方法与表达，样例数字不能当政策）：\n'+fused:'',
+ ].filter(Boolean).join('\n');
+ // v0.7.45：技能方法论 56 条（规则卡评分）按相关性补充；行业术语/技巧在融合检索未命中时兜底。
+ // 严格沿用原有 3 行方法预算：3 张方法卡已占满时不再注入；未占满时用剩余空间补 1 行补充参考，绝不挤占方法卡与复盘规则。
  const methodLines=methods?methods.split('\n').filter(Boolean).length:0;
  if(methodLines>=3)return base;
  const extra=[];
  const skill=extraMethodologyContext(t,slots,stage,1); if(skill)extra.push(skill);
- const notes=industryNotesContext(t,1); if(notes)extra.push(notes);
+ if(!fused){const notes=industryNotesContext(t,1); if(notes)extra.push(notes);}
  if(!extra.length)return base;
  return base+'\n补充参考（低优先级，仅借鉴沟通方法与行业表达，样例数字不能当政策）：'+extra.join('；');
 }
@@ -116,7 +121,7 @@ export function verifiedFaq(text='',all=false){
  add('DELIVERY',/ship|deliver|freight|交期|运费|env[ií]o|شحن/i,'Production schedule, dispatch date, freight and customs arrangements must be checked for the actual order. Never guarantee a date or delivered cost.');
  add('PAYMENT',/\bpay(?:ment)?\b|deposit|t\/t|付款|定金|pago|دفع/i,'Payment timing is 100% before shipment. Accepted methods, accounts, credit terms and deposits require team confirmation. Never provide an unverified account.');
  add('CUSTOM',/logo|oem|odm|custom|定制|贴牌|personaliz|تصميم/i,'Custom requirements can be passed to the team. Confirm selected style and requested change. Artwork, method, feasibility, fees and any special MOQ require confirmation.');
- add('IDENTITY',/factory|manufactur|trading company|工厂|贸易商|fábrica|مصنع/i,'Orient Carry is the company name used for this service, located in China. Factory ownership and certifications are unverified. The AI must disclose its automated role if asked.');
- add('CATALOG',/catalog|catálogo|website|目录|官网|كتالوج/i,'Share the exact official catalog, category or selected product link available in the evidence. Do not claim attachments or photos have been sent before delivery succeeds.');
+ add('IDENTITY',/factory|manufactur|trading company|工厂|贸易商|fábrica|مصنع/i,'Orient Carry is the company name used for this service, located in China. It is a bag supplier and export partner working with partner factories; do not claim own factory ownership. Certifications, client cases, capacity and factory visits require team verification. If asked whether you are AI/robot, disclose the automated assistant role and offer human takeover.');
+ add('CATALOG',/catalog|catálogo|website|目录|官网|كتالوج/i,'Do not send catalog/category links before the customer says what kind of bag they want. If the customer asks for catalog/photos/design without naming a kind, ask one light question about bag type or use first (never ask which catalog style they like before a link was sent). After the customer answers the kind, share the single best matching official category link and 1-2 real photos, then ask one light question (quantity/style/use). Never repeat the same link or send links when the customer only says thanks/ok.');
  return all?out:out.slice(0,3);
 }

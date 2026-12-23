@@ -71,7 +71,7 @@ const checks = [
   ['第一条包含样品收费说明', /Samples are chargeable/i.test(all)],
   ['第一条包含运费与关税核实说明', /shipping and total cost/i.test(all) && /Customs duty & taxes/i.test(all)],
   ['第一条包含交期与 100% 付款', /Delivery time/i.test(all) && /100% before shipment/i.test(all)],
-  ['第二条按女包问具体款式和数量', /which 2[-–]3 styles within ladies’ handbags/i.test(sent[1] || '') && /how many pieces per style/i.test(sent[1] || '')],
+  ['第二条按女包问数量/销售渠道，不追问托特/斜挎细分款式', /how many pieces/i.test(sent[1] || '') && /shop|online|wholesale/i.test(sent[1] || '') && !/totes|crossbody|shoulder/i.test(sent[1] || '')],
   ['没有直接发链接', !/https?:\/\/orientcarry\.com/i.test(all)],
   ['不再只回一句干巴的交期追问', !/whether we can meet your target date before confirming, when exactly/i.test(all)],
   ['调用了模型但被确定性多问题守卫正确接管', llmCalls === 1 && res && res.action !== 'close'],
