@@ -2012,10 +2012,14 @@ function lockOuterScroll() {
     if (document.body && document.body.scrollTop) document.body.scrollTop = 0;
   } catch {}
 }
-window.addEventListener('scroll', lockOuterScroll, { passive: true });
+// 只处理文档层滚动；会话列表/聊天记录/客户表等内部滚动容器的 scroll 会冒泡到 window，直接忽略，避免每次滚动都读布局
+window.addEventListener('scroll', (e) => {
+  const t = e.target;
+  if (t && t !== document && t !== document.documentElement && t !== document.body) return;
+  lockOuterScroll();
+}, { passive: true });
 if (window.visualViewport) window.visualViewport.addEventListener('scroll', lockOuterScroll, { passive: true });
 window.addEventListener('focusin', () => { requestAnimationFrame(lockOuterScroll); }, true);
-document.addEventListener('focusin', () => { requestAnimationFrame(lockOuterScroll); }, true);
 
 // 贴底滚动：AI 建议条 / 输入区 / 图片加载导致消息区高度变化时，仍保持看到最新消息；用户上滑查看历史时不打扰
 let stickBottom = true;
@@ -2040,28 +2044,31 @@ function pinToBottom(box) {
   el.style.scrollBehavior = prev;
 }
 function resetScrollBottomBtn() {
+  lastScrollBtnKey = '';
   const btn = $('#btnScrollBottom');
   if (btn) btn.classList.add('hidden');
   const cnt = $('#scrollBottomCount');
   if (cnt) { cnt.textContent = ''; cnt.classList.add('hidden'); }
 }
+let lastScrollBtnKey = '';
 function updateScrollBottomBtn() {
   const box = $('#messages');
   const btn = $('#btnScrollBottom');
   if (!box || !btn) return;
   const dist = scrollBottomDistance(box);
   const show = dist > SCROLL_BOTTOM_SHOW_PX && box.scrollHeight > box.clientHeight + 80;
-  if (!show) {
-    state.scrollUnread = 0;
-    btn.classList.add('hidden');
-  } else {
-    btn.classList.remove('hidden');
-  }
+  if (!show) state.scrollUnread = 0;
   const n = Math.max(0, Number(state.scrollUnread) || 0);
+  // 滚动每帧都会调用：只有显示状态/未读数/容器高度真正变化时才碰 DOM，避免每帧写 class/title 触发重绘
+  const uiKey = `${show ? 1 : 0}|${n}|${box.clientHeight}`;
+  if (uiKey === lastScrollBtnKey) return;
+  lastScrollBtnKey = uiKey;
+  if (!show) btn.classList.add('hidden');
+  else btn.classList.remove('hidden');
   const cnt = $('#scrollBottomCount');
   if (cnt) {
-    if (n > 0) { cnt.textContent = n > 99 ? '99+' : String(n); cnt.classList.remove('hidden'); }
-    else { cnt.textContent = ''; cnt.classList.add('hidden'); }
+    if (show && n > 0) { const nt = n > 99 ? '99+' : String(n); if (cnt.textContent !== nt) cnt.textContent = nt; cnt.classList.remove('hidden'); }
+    else { if (cnt.textContent) cnt.textContent = ''; cnt.classList.add('hidden'); }
   }
   btn.title = n > 0 ? `${n} 条新消息，点击回到底部` : '回到最新消息';
   btn.setAttribute('aria-label', n > 0 ? `回到底部，有 ${n} 条新消息` : '回到最底部');
@@ -2095,16 +2102,20 @@ function jumpToBottom() {
   const box = $('#messages');
   if (!box) return;
   box.addEventListener('scroll', () => {
-    const dist = scrollBottomDistance(box);
-    if (jumpingBottom) {
-      if (dist <= 2) { jumpingBottom = false; stickBottom = true; state.scrollUnread = 0; updateScrollBottomBtn(); }
-      return;
-    }
-    stickBottom = dist < 140;
-    if (stickBottom) state.scrollUnread = 0;
-    if (!scrollBottomRaf) {
-      scrollBottomRaf = requestAnimationFrame(() => { scrollBottomRaf = 0; updateScrollBottomBtn(); });
-    }
+    // 滚动事件可能一帧触发多次：合并到下一帧只读一次布局、只更新一次按钮
+    if (scrollBottomRaf) return;
+    scrollBottomRaf = requestAnimationFrame(() => {
+      scrollBottomRaf = 0;
+      const dist = scrollBottomDistance(box);
+      if (jumpingBottom) {
+        if (dist <= 2) { jumpingBottom = false; stickBottom = true; state.scrollUnread = 0; }
+        updateScrollBottomBtn();
+        return;
+      }
+      stickBottom = dist < 140;
+      if (stickBottom) state.scrollUnread = 0;
+      updateScrollBottomBtn();
+    });
   }, { passive: true });
   $('#btnScrollBottom')?.addEventListener('click', jumpToBottom);
   if (window.ResizeObserver) {
@@ -2969,8 +2980,10 @@ function renderMessages() {
   const box = $('#messages');
   if (!box) return;
   const prevRenderJid = lastRenderedJid;
-  const nearBottom = stickBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
   const curJid = state.currentJid || '';
+  const sameConvo = prevRenderJid === curJid;
+  // 切会话/首次打开一律贴底；同一会话内按真实滚动位置判断，避免滚动事件尚未处理时把上滑的用户拽回底部
+  const nearBottom = !sameConvo || (box.scrollHeight - box.scrollTop - box.clientHeight) < 140;
   const lastMsg = state.messages[state.messages.length - 1];
   const lastId = lastMsg ? String(lastMsg.id) : '';
   // 用户上拉看历史期间来了新消息：累计未读数显示在「回到底部」按钮上，不打扰阅读
@@ -3085,7 +3098,6 @@ function renderMessages() {
   state.msgSig = htmlSig;
   // Keyed DOM 复用：只追加新消息/替换真正变化的单条消息，未变化的消息节点（图片、视频、滚动位置）原样保留；
   // 仅新追加的消息加 msg-new 播放一次气泡动画，避免回执/翻译/SSE 触发整屏气泡重播导致闪动。
-  const sameConvo = prevRenderJid === curJid;
   const existing = new Map();
   for (const ch of Array.from(box.children)) { const k = ch.dataset && ch.dataset.mkey; if (k) existing.set(k, ch); }
   const wantNodes = [];
@@ -3101,10 +3113,7 @@ function renderMessages() {
     if (!fresh) continue;
     fresh._wsaiHtml = it.html;
     fresh.dataset.mkey = it.key;
-    if (!node && it.isMsg && sameConvo) {
-      fresh.classList.add('msg-new');
-      setTimeout(() => { try { fresh.classList.remove('msg-new'); } catch {} }, 300);
-    }
+    // 气泡不做入场动画（避免长会话滚动时任何额外动画/合成开销）
     if (node) node.replaceWith(fresh);
     wantNodes.push(fresh);
   }
@@ -3125,7 +3134,12 @@ function renderMessages() {
     state.scrollUnread = 0;
     resetScrollBottomBtn();
     lockOuterScroll();
-    requestAnimationFrame(() => { pinToBottom(box); lockOuterScroll(); updateScrollBottomBtn(); });
+    requestAnimationFrame(() => {
+      // 下一帧再确认一次：如果用户刚在同一帧内上滑，不能把列表拽回底部
+      if (stickBottom && scrollBottomDistance(box) < 140) pinToBottom(box);
+      lockOuterScroll();
+      updateScrollBottomBtn();
+    });
   } else {
     updateScrollBottomBtn();
   }
@@ -3135,11 +3149,12 @@ function renderMessages() {
     el.dataset.pinBound = '1';
     const keepBottom = () => {
       if (state.currentJid !== curJid) return;
-      if (stickBottom || nearBottom) { stickBottom = true; pinToBottom(box); lockOuterScroll(); }
+      // 只在用户仍停在底部时贴底；上滑看历史期间图片加载不得把列表拽回底部
+      if (stickBottom) pinToBottom(box);
       requestAnimationFrame(updateScrollBottomBtn);
     };
     if (el.tagName === 'IMG') {
-      if (el.complete) { if (nearBottom && stickBottom) keepBottom(); }
+      if (el.complete) { if (stickBottom) keepBottom(); }
       else el.addEventListener('load', keepBottom, { once: true });
     } else {
       el.addEventListener('loadedmetadata', keepBottom, { once: true });
@@ -3495,7 +3510,7 @@ document.addEventListener('keydown', (e) => {
   }
   hideModal(top.id);
 });
-window.addEventListener('scroll', () => closeMsgMenu(), true);
+window.addEventListener('scroll', () => { if (!$('#msgMenu')?.classList.contains('hidden')) closeMsgMenu(); }, { passive: true, capture: true });
 
 // ---------- AI 聊天建议 ----------
 function renderSuggestBar() {
@@ -3657,11 +3672,11 @@ if (!window.__wsaiZoomLock) {
   document.addEventListener('dblclick', (e) => { if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && e.target && e.target.closest && e.target.closest('button, .chip')) e.preventDefault(); }, { passive: false });
 }
 for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, repositionOpenComposerPops, { passive: true });
+// 弹出菜单挂载在 body 且 fixed 定位，聊天记录/会话列表滚动不会移动输入区与触发按钮，无需监听内部滚动
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', repositionOpenComposerPops, { passive: true });
   window.visualViewport.addEventListener('scroll', repositionOpenComposerPops, { passive: true });
 }
-window.addEventListener('scroll', repositionOpenComposerPops, { passive: true, capture: true });
 if (window.ResizeObserver) {
   const cm = document.querySelector('#chatView .composer-main');
   if (cm) new ResizeObserver(repositionOpenComposerPops).observe(cm);

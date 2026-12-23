@@ -4482,3 +4482,37 @@ html, body { overscroll-behavior-y: none; }
 .prod-send-cust { min-height: 190px; padding: 4px !important; }
 .prod-send-cust option { padding: 7px 8px; border-radius: 6px; color: #dbe4ff; background: #0f1a33; }
 .prod-send-cust option:checked { background: linear-gradient(90deg, rgba(59, 130, 246, .45), rgba(99, 102, 241, .38)); color: #fff; }
+
+/* ===== v0.15.1 全局滚动流畅性优化：取消常驻动画/重绘，所有列表滑动更丝滑 ===== */
+/* 1. 去掉全页背景光斑的无限动画与常驻合成层（这是所有滚动区域共同卡顿的根因） */
+#appView .w-main { background: radial-gradient(900px 520px at 85% -10%, rgba(67, 56, 202, .14), transparent 62%), #070b15 !important; }
+#appView .w-main::before, #appView .w-main::after { display: none !important; animation: none !important; will-change: auto !important; }
+/* 2. 未读会话保持红底+红圆标+左侧红条，但改成静态高亮，取消每帧重绘的 background/box-shadow 无限动画 */
+#appView #contactList .contact-item.has-unread:not(.quote-waiting) {
+  animation: none !important;
+  background: rgba(239, 68, 68, .15) !important;
+  border-color: rgba(248, 113, 113, .72) !important;
+  box-shadow: inset 3px 0 0 #ef4444 !important;
+}
+#appView #contactList .contact-item.has-unread:not(.quote-waiting):hover { background: rgba(239, 68, 68, .22) !important; }
+#appView #contactList .contact-item .unread-badge { animation: none !important; box-shadow: 0 1px 4px rgba(239, 68, 68, .4) !important; }
+/* 3. 气泡彻底取消入场动画，改为纯色扁平气泡+无大阴影，长会话滚动不再持续合成/重绘 */
+.msg-row.msg-new .bubble, #chatView .msg-row.msg-new .bubble { animation: none !important; }
+#chatView .bubble, .msg-row .bubble { box-shadow: none !important; transition: none !important; }
+#chatView .msg-row.in .bubble { background: #1a2742 !important; border-color: #2f4163 !important; box-shadow: none !important; }
+#chatView .msg-row.out .bubble { background: #3f46d9 !important; border-color: #6672ee !important; box-shadow: none !important; }
+#chatView .msg-row.out .bubble.from-ai { background: #4b45e0 !important; }
+.msg-row .reaction-chip, .msg-day span { box-shadow: none !important; }
+/* 4. 聊天背景去掉点阵纹理，滚动容器独立布局/绘制，缩小重绘范围 */
+#chatView .messages { background-image: none !important; background-color: #090f26 !important; contain: layout style paint; }
+/* 5. 所有主要滚动容器统一：滚动不穿透、禁用平滑滚动干扰、移动端触控惯性 */
+.contact-list, .messages, .info-scroll, .cust-table-wrap, .docs-pane, .kb-main, #docsListPane, .modal-body, .settings-body, #teamModalBody, .trade-scroll, .kb-cats, .prod-list {
+  overscroll-behavior: contain; scroll-behavior: auto !important; -webkit-overflow-scrolling: touch;
+}
+/* 6. 列表悬停/选中去掉 transform 与多余过渡，减少滚动经过时的样式计算和图层创建 */
+#appView .contact-item { transition: background-color .1s linear, border-color .1s linear !important; }
+#appView .contact-item:hover, #appView .contact-item:active { transform: none !important; }
+#appView .contact-item .avatar { transition: none !important; box-shadow: none !important; }
+#appView .contact-item::before { transition: none !important; }
+#appView .contact-item .tag, #appView .contact-item .stage-tag { box-shadow: none !important; }
+#custBody tr, .cust-table tbody tr { transition: none !important; }
