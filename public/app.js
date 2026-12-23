@@ -1608,7 +1608,8 @@ function contactCardHtml(c, due) {
   if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
   else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
   else tags.push('<span class="tag closed">结束</span>');
-  const unread = c.unread ? `<span class="unread">${c.unread}</span>` : '';
+  const unreadCount = Math.max(0, Number(c.unread) || 0);
+  const unreadBadge = unreadCount ? `<span class="unread-badge" title="${unreadCount} 条未读消息" aria-label="${unreadCount} 条未读消息">${unreadCount > 99 ? '99+' : unreadCount}</span>` : '';
   const lt = localTimeStr(c.tz);
   const countryHtml = countryChip(c);
   const phone = c.phone ? fmtPhone(c.phone) : '';
@@ -1629,8 +1630,9 @@ function contactCardHtml(c, due) {
   const snippetTitle = c.note ? `备注：${c.note}` : (c.summary ? `✦ ${c.summary}` : (c.follow_up_at ? `跟进 ${fmtDateTime(c.follow_up_at)}${c.follow_up_note ? ' · ' + c.follow_up_note : ''}` : aliasId));
   const subTitle = subParts.map((x) => x.replace(/<[^>]+>/g, '')).join(' · ');
   // 姓名独占整行，国家/编号/当地时间/语言放到副信息行；标签独立一行小号展示，避免挤压姓名与备注
-  const html = `<div class="contact-item${quoteAlert ? ' quote-waiting' : ''}" data-seen="${Number(c.alert_clicks || 0)}" data-jid="${esc(c.jid)}">
+  const html = `<div class="contact-item${quoteAlert ? ' quote-waiting' : ''}${unreadCount ? ' has-unread' : ''}" data-seen="${Number(c.alert_clicks || 0)}" data-jid="${esc(c.jid)}">
     ${avatarHtml(c, 'clickable')}
+    ${unreadBadge}
     <div class="ci-main">
       <div class="ci-top">
         <span class="ci-name" title="${esc(displayName(c))}">${esc(displayName(c))}</span>
@@ -1638,7 +1640,7 @@ function contactCardHtml(c, due) {
       </div>
       ${subParts.length ? `<div class="ci-sub" title="${esc(subTitle)}">${subParts.join('<span class="ci-dot">·</span>')}</div>` : ''}
       ${snippetHtml ? `<div class="ci-snippet" title="${esc(snippetTitle || '')}">${snippetHtml}</div>` : ''}
-      <div class="ci-tags-row">${unread}${badge}${stage}${tags.join('')}</div>
+      <div class="ci-tags-row">${badge}${stage}${tags.join('')}</div>
     </div>
   </div>`;
   contactCardCache.set(c.jid, { sig, html });
@@ -1757,6 +1759,13 @@ async function openChat(jid) {
   lastRenderedLastId = '';
   resetScrollBottomBtn();
   state.currentJid = jid;
+  // 打开会话即视为已读：立即清掉左侧红点与闪烁，避免等待接口返回期间仍显示未读
+  let unreadCleared = false;
+  const hitC = state.contacts.find((x) => x.jid === jid);
+  if (hitC && Number(hitC.unread)) { hitC.unread = 0; unreadCleared = true; }
+  const hitCust = state.customers.find((x) => x.jid === jid);
+  if (hitCust && Number(hitCust.unread)) { hitCust.unread = 0; unreadCleared = true; }
+  if (state.contact && state.contact.jid === jid && Number(state.contact.unread)) { state.contact = { ...state.contact, unread: 0 }; unreadCleared = true; }
   const mySeq = ++state.threadSeq;
   state.infoDirty = false;
   state.infoRenderSig = '';
@@ -1790,6 +1799,7 @@ async function openChat(jid) {
     state.threadMsgSig = cached.threadMsgSig || '';
     state.infoSig = cached.infoSig || '';
     state.threadLoading = false;
+    if (Number(cached.contact?.unread)) { cached.contact = { ...cached.contact, unread: 0 }; state.contact = cached.contact; unreadCleared = true; }
   } else {
     const stub = state.contacts.find((c) => c.jid === jid) || state.customers.find((c) => c.jid === jid)
       || { jid, name: '', phone: '', status: 'ai', stage: 'new' };
@@ -1807,6 +1817,7 @@ async function openChat(jid) {
   state.msgSig = '';
   state.headerSig = '';
   state.pinSig = '';
+  if (unreadCleared) { renderContacts(); scheduleSaveContactsCache(); }
   syncActiveContact();
   if (window.matchMedia('(max-width: 900px)').matches) pushUi();
   renderChatHeader();
@@ -4903,7 +4914,8 @@ function connectEvents() {
     const d = handleSsePayload(e); if (!d || !d.jid) return;
     const isCurrent = state.currentJid === d.jid;
     const m = d.message || {};
-    if (d.contact) mergeSseContact(d.contact);
+    // 正在看的会话不显示未读：服务端稍后会随线程加载清零，这里先把推送中的 unread 视为 0
+    if (d.contact) mergeSseContact(isCurrent ? { ...d.contact, unread: 0 } : d.contact);
     if (isCurrent && m.id) {
       mergeSseMessage(m, d.jid);
       scheduleRenderMessages();
