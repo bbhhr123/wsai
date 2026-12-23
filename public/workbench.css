@@ -4620,3 +4620,6 @@ html, body { overscroll-behavior-y: none; }
 .media-retry:disabled { opacity: .5; cursor: default; }
 #btnOlderHistory:disabled { opacity: .45; cursor: default; transform: none !important; box-shadow: none !important; }
 #btnOlderHistory { font-size: 14px; }
+/* 会话列表“回到顶部”：与聊天区“回到底部”同款圆形悬浮按钮，锚定在左侧会话栏右下角 */
+.scroll-bottom.sidebar-top { top: auto; right: 26px; bottom: 18px; left: auto; }
+@media (max-width: 860px) { .scroll-bottom.sidebar-top { right: 14px; bottom: 14px; } }

@@ -625,6 +625,7 @@ function setView(v, fromPop = false) {
   }
   if (v === 'kb') openKbView();
   if (v === 'products') openProductsView();
+  if (v === 'chats') requestAnimationFrame(updateContactScrollTopBtn);
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
 $('#tabCustomers').addEventListener('click', () => setView('customers'));
@@ -1805,6 +1806,40 @@ function contactCardHtml(c, due) {
   contactCardCache.set(c.jid, { sig, html });
   return { sig, html };
 }
+let contactTopRaf = 0;
+let contactTopShown = false;
+function updateContactScrollTopBtn() {
+  const box = $('#contactList');
+  const btn = $('#btnContactScrollTop');
+  if (!box || !btn) return;
+  const canScroll = box.scrollHeight > box.clientHeight + 80;
+  const show = canScroll && box.scrollTop > 200;
+  if (show === contactTopShown) return;
+  contactTopShown = show;
+  btn.classList.toggle('hidden', !show);
+}
+function jumpContactToTop() {
+  const box = $('#contactList');
+  if (!box) return;
+  // 瞬时回到列表顶部，避免长列表平滑滚动耗时
+  box.scrollTop = 0;
+  updateContactScrollTopBtn();
+}
+(function initContactScrollTop() {
+  const box = $('#contactList');
+  if (!box) return;
+  box.addEventListener('scroll', () => {
+    if (contactTopRaf) return;
+    contactTopRaf = requestAnimationFrame(() => {
+      contactTopRaf = 0;
+      updateContactScrollTopBtn();
+    });
+  }, { passive: true });
+  $('#btnContactScrollTop')?.addEventListener('click', jumpContactToTop);
+  if (window.ResizeObserver) new ResizeObserver(updateContactScrollTopBtn).observe(box);
+  window.addEventListener('resize', updateContactScrollTopBtn, { passive: true });
+})();
+
 function renderContacts() {
   renderStats();
   const list = $('#contactList');
@@ -1817,6 +1852,7 @@ function renderContacts() {
       contactCardNodes.clear();
       contactCardOrder = [];
     }
+    updateContactScrollTopBtn();
     return;
   }
   // 列表签名：数据没变化不碰 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
@@ -1867,6 +1903,7 @@ function renderContacts() {
     for (const k of contactCardCache.keys()) if (!aliveSet.has(k)) contactCardCache.delete(k);
   }
   syncActiveContact();
+  updateContactScrollTopBtn();
 }
 
 // 鼠标滑过会话卡片 80ms 即预取；触摸/按下立即预取，点击时直接命中内存或复用同一请求
