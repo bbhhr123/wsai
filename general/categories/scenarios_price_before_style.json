@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "scenarios.price_before_style",
     "label": "客户场景话术 / price_before_style",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "客户直接问价但款式未确认：先请客户发款式图片/链接，或问用途类型并提出推荐几款；不进入报价、不说马上做报价单。"
   ]

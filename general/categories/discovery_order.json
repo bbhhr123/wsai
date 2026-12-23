@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "discovery.order",
     "label": "需求诊断 / 提问顺序",
@@ -12,7 +12,7 @@
     ],
     "count": 7
   },
-  "exportedAt": "2026-12-23T06:13:02.472Z",
+  "exportedAt": "2026-12-23T06:54:20.273Z",
   "items": [
     "品类与用途（背包/手提包/旅行包/女包/学生包/钱包等）",
     "款式确认（客户发图/发链接，或由我们推荐几款对应类型）",

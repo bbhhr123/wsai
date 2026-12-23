@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "scenarios.quote_all_ready",
     "label": "客户场景话术 / quote_all_ready",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "款式已确认、数量+真实地址+邮编齐全：回复“好的稍等，我给你制作报价单”（客户语言自然表达），标记待人工出正式报价单，不擅自报价。"
   ]

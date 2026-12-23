@@ -1,8 +1,8 @@
 {
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
-  "libraryVersion": "2026-12-23-v5",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v6",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（箱包行业）",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-23T06:13:02.474Z",
+  "exportedAt": "2026-12-23T06:54:20.275Z",
   "items": [
     {
       "id": "rv_v080_industry_1",
@@ -31,7 +31,7 @@
       "reviewer": "MainAgent",
       "scope": "industry",
       "industry": "bags",
-      "rule": "箱包推荐先问清用途和目标客群，再给 1–2 款有依据的款式方向，不堆一堆款式让客户自己挑。"
+      "rule": "箱包客户明确品类或要目录后，先给对应分类链接与实拍图，再根据用途/目标客群给 1–2 个具体款式方向，不堆一堆款式让客户自己挑，也不要在没发链接时问“看中目录哪款”。"
     },
     {
       "id": "rv_v080_industry_3",

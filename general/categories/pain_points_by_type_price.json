@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "pain_points.by_type.price",
     "label": "痛点分析 / 按买家类型 / 嫌贵 / 价格",
@@ -13,7 +13,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "价格异议先问对比基础：是否同款材质、尺寸、五金、数量、包装和贸易条款；不贬低同行、不跟价、不承诺折扣。",
     "客户嫌贵时可能担心不值/被坑：把话题拉到材质工艺、结构耐用性、定制配合和售后风险，再由业务员按完整需求出正式报价。"

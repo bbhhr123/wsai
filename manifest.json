@@ -3,16 +3,16 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-23 14:13",
-  "reason": "review",
-  "reasonLabel": "天贸复盘回灌",
+  "generatedAt": "2026-12-23 14:54",
+  "reason": "kb-edit",
+  "reasonLabel": "网页知识库增删改",
   "libraries": [
     {
       "id": "general",
       "name": "通用销售谈判库",
-      "version": "2026-12-23-v14",
-      "updatedAt": "2026-12-23 14:13",
-      "count": 589,
+      "version": "2026-12-23-v15",
+      "updatedAt": "2026-12-23T06:14:18.753Z",
+      "count": 593,
       "rawFile": "general/sales_playbook.json",
       "categories": [
         {
@@ -1080,7 +1080,7 @@
           "path": [
             "ai_tone_guard_v8"
           ],
-          "count": 12,
+          "count": 16,
           "file": "general/categories/ai_tone_guard_v8.json"
         },
         {
@@ -1147,8 +1147,8 @@
     {
       "id": "industry",
       "name": "行业技能库（箱包）",
-      "version": "2026-12-23-v5",
-      "updatedAt": "2026-12-23 14:13",
+      "version": "2026-12-23-v6",
+      "updatedAt": "2026-12-23T06:14:18.753Z",
       "count": 46,
       "rawFile": "industry/bags.json",
       "categories": [
@@ -1225,7 +1225,7 @@
     "files": [
       {
         "file": "reception/methods-general.json",
-        "sha256": "5859f874d135ae83b3f51be33947cef6966db06fcae2c98c2936021586001de1"
+        "sha256": "352e087c4166bcc60d0b12c3274a59a145dc71d7fa6fe31afdc1f30d17c3c491"
       },
       {
         "file": "reception/methods-bags.json",
@@ -1241,7 +1241,7 @@
       },
       {
         "file": "reception/curated.json",
-        "sha256": "7956d3e76cc37b7a4c751107f302b71bc65383a1abcfd37594de2e5fb2c47baa"
+        "sha256": "81356b9a6c3ae0fae891562236e84aabcfbece531f7ac878123fd12931b3ea27"
       }
     ]
   }

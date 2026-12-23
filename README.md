@@ -1,8 +1,8 @@
 # wsai 知识库自动备份（GitHub 专用分支）
 接待知识位于 reception 目录，包含商品规格、销售方法草稿及核准历史、精选基础方法与政策快照。通用与行业基础方法按 methods- 文件分别保存。草稿及核准记录以 reception-methods.json 为准。恢复基础方法时应配合同版本的项目代码，文件校验值见 manifest.json。
 
-- 最近备份时间（北京时间）：2026-12-23 14:13
-- 本次触发原因：天贸复盘回灌
+- 最近备份时间（北京时间）：2026-12-23 14:54
+- 本次触发原因：网页知识库增删改
 - 备份位置：GitHub 仓库 `bbhhr123/wsai` 的 `kb-backup` 分支（与代码分支分开，互不干扰）
 - 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，服务器自动重新生成本目录并直接推送到 GitHub；每次提交都保留历史版本。
 - 项目代码仓库每次发布同步双备份到 Gitee 与 GitHub（同一版本号、同一标签、同一更新说明）；知识库只备份到 GitHub。
@@ -14,14 +14,15 @@
   - `industry/categories/`：行业技能库按分类拆分的文件
   - `notes/kb_notes.md`：知识库「补充知识库资料」原文
   - `notes/extra_prompt.md`：知识库「补充规则（追加 AI 提示词）」原文
+  - `products/products.json`：产品库（按行业维护的网页推荐与图片推荐资料）
 
 ## 分类清单与下载
 
 ### 通用销售谈判库
 
-- 版本：2026-12-23-v14
-- 更新时间（北京时间）：2026-12-23 14:13
-- 条目总数：589 条（116 个分类）
+- 版本：2026-12-23-v15
+- 更新时间（北京时间）：2026-12-23T06:14:18.753Z
+- 条目总数：593 条（116 个分类）
 - 整库文件：[general/sales_playbook.json](general/sales_playbook.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -135,7 +136,7 @@
 | 渠道商 / 品牌商 v8 | `distributor_brand_v8` | 10 | [general/categories/distributor_brand_v8.json](general/categories/distributor_brand_v8.json) |
 | 买家心理与跨文化 v8 | `buyer_psychology_culture_v8` | 10 | [general/categories/buyer_psychology_culture_v8.json](general/categories/buyer_psychology_culture_v8.json) |
 | 售后复购增长 v8 | `after_sales_growth_v8` | 8 | [general/categories/after_sales_growth_v8.json](general/categories/after_sales_growth_v8.json) |
-| AI 语气红线 v8 | `ai_tone_guard_v8` | 12 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
+| AI 语气红线 v8 | `ai_tone_guard_v8` | 16 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
 | 复盘规则（通用销售 / 谈判） | `review_rules` | 17 | [general/categories/review_rules.json](general/categories/review_rules.json) |
 | 销售方法论技能包 v9（精炼） / 需求与商机判断 | `skill_methodology_v9.discovery` | 12 | [general/categories/skill_methodology_v9_discovery.json](general/categories/skill_methodology_v9_discovery.json) |
 | 销售方法论技能包 v9（精炼） / 重点商机赢单策略 | `skill_methodology_v9.deal_strategy` | 11 | [general/categories/skill_methodology_v9_deal_strategy.json](general/categories/skill_methodology_v9_deal_strategy.json) |
@@ -145,8 +146,8 @@
 
 ### 行业技能库（箱包）
 
-- 版本：2026-12-23-v5
-- 更新时间（北京时间）：2026-12-23 14:13
+- 版本：2026-12-23-v6
+- 更新时间（北京时间）：2026-12-23T06:14:18.753Z
 - 条目总数：46 条（4 个分类）
 - 整库文件：[industry/bags.json](industry/bags.json)
 

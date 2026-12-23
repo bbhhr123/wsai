@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "scenarios.catalog_qualified",
     "label": "客户场景话术 / catalog_qualified",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "需求已清晰且客户要资料：确认需求，给最相关分类链接或 1~2 款匹配产品链接，必要时配图；保持 1~2 条短消息。"
   ]

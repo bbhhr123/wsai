@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（通用销售 / 谈判）",
@@ -11,7 +11,7 @@
     ],
     "count": 17
   },
-  "exportedAt": "2026-12-23T06:13:02.474Z",
+  "exportedAt": "2026-12-23T06:54:20.275Z",
   "items": [
     {
       "id": "rv_v080_general_1",
@@ -29,7 +29,7 @@
       "source": "v080_core_rules",
       "reviewer": "MainAgent",
       "scope": "general",
-      "rule": "首次来消息先接住问候和来意，用 1 个自然的问题了解用途/市场/数量方向，再给建议或资料，不要一上来就甩目录。"
+      "rule": "首次来消息先用有温度的人设自我介绍（如 Hi! This is Gao from Orient Carry 👋）接住问候和来意，再问一个自然的问题；但客户一旦明确索要目录/画册/官网/设计/实拍图，或说出具体品类，就直接给最相关真实链接并配实拍图，不先反问、不设问题门槛。"
     },
     {
       "id": "rv_v080_general_3",

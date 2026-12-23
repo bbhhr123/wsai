@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "pain_points.by_type.trust",
     "label": "痛点分析 / 按买家类型 / 信任",
@@ -13,7 +13,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "信任担忧先不急着自证：认可客户谨慎是正常的；用具体的沟通流程、规格确认、检查步骤和打样配合来建立信任；不编造工厂规模、客户名单或认证。",
     "可问：What would make you feel comfortable working with a new supplier? 找到客户最需要的安全感。"

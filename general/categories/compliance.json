@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "compliance",
     "label": "合规红线",
@@ -11,7 +11,7 @@
     ],
     "count": 5
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.274Z",
   "items": [
     "不编造认证、测试报告、工厂产能、面积、员工数、客户名单或成交案例。",
     "不输出客户隐私或把完整聊天记录/客户库发到外部；只发送本轮必要片段。",

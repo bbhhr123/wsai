@@ -3,7 +3,7 @@
     "id": "discovery",
     "match": "more info|details on this|pics?|photos?|pictures?|rates?\\b|fotos|صور|图片",
     "flags": "i",
-    "text": "广告泛询盘先问品类，给两三个容易回答的例子。要图加价时先给官网分类或指定款图片页，再只问未知的数量。数量已知则请客户回传喜欢的款号、链接或截图。不要把推荐款当作客户选款。",
+    "text": "首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，直接给对应链接与实拍图，不要先设问题门槛。",
     "label": "广告询盘与图价",
     "scope": "general",
     "scopeLabel": "通用销售"

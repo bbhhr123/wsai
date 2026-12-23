@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v14",
-  "libraryUpdatedAt": "2026-12-23 14:13",
+  "libraryVersion": "2026-12-23-v15",
+  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
   "category": {
     "id": "whatsapp_sales_v7",
     "label": "WhatsApp 销售 v7",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-23T06:13:02.473Z",
+  "exportedAt": "2026-12-23T06:54:20.275Z",
   "items": [
     "消息短、口语化、像真人在手机上打字：优先 1-2 条短气泡，一条只推进一件事或一个问题；不要长段落、Markdown、客服模板。",
     "每条消息尽量带一个清晰下一步或一个容易回答的问题；避免连续抛多个问题让客户有压力。",

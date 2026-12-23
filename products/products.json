@@ -1,0 +1,619 @@
+{
+  "version": "2026-12-23-v1",
+  "updatedAt": "2026-12-23 14:54",
+  "activeIndustry": "bags",
+  "industries": [
+    {
+      "id": "bags",
+      "name": "Orient Carry（bags）",
+      "mode": "image",
+      "desc": "网页目录 + 实拍图片双推荐资料；可自由切换当前推荐方式",
+      "web": [
+        {
+          "id": "w_mxzpy63s_2bb988",
+          "title": "官网产品总目录",
+          "url": "https://orientcarry.com/en/products",
+          "desc": "全品类目录入口，适合首次发目录/客户自己逛",
+          "tags": "目录"
+        },
+        {
+          "id": "w_mxzpy63s_719d0e",
+          "title": "Backpacks 分类页",
+          "url": "https://orientcarry.com/en/c/backpacks",
+          "desc": "541 款产品 · 官网分类页，可直接发客户",
+          "tags": "backpacks"
+        },
+        {
+          "id": "w_mxzpy63s_55b036",
+          "title": "Women's Bags 分类页",
+          "url": "https://orientcarry.com/en/c/womens-bags",
+          "desc": "290 款产品 · 官网分类页，可直接发客户",
+          "tags": "womens-bags"
+        },
+        {
+          "id": "w_mxzpy63s_374130",
+          "title": "Kids Bags 分类页",
+          "url": "https://orientcarry.com/en/c/kids",
+          "desc": "217 款产品 · 官网分类页，可直接发客户",
+          "tags": "kids"
+        },
+        {
+          "id": "w_mxzpy63s_49e17f",
+          "title": "Travel & Duffels 分类页",
+          "url": "https://orientcarry.com/en/c/travel",
+          "desc": "102 款产品 · 官网分类页，可直接发客户",
+          "tags": "travel"
+        },
+        {
+          "id": "w_mxzpy63s_bad10e",
+          "title": "Crossbody & Shoulder 分类页",
+          "url": "https://orientcarry.com/en/c/crossbody",
+          "desc": "83 款产品 · 官网分类页，可直接发客户",
+          "tags": "crossbody"
+        },
+        {
+          "id": "w_mxzpy63s_3fbe85",
+          "title": "Laptop & Business 分类页",
+          "url": "https://orientcarry.com/en/c/laptop",
+          "desc": "58 款产品 · 官网分类页，可直接发客户",
+          "tags": "laptop"
+        },
+        {
+          "id": "w_mxzpy63s_b8d5a9",
+          "title": "Mummy & Baby Bags 分类页",
+          "url": "https://orientcarry.com/en/c/mummy",
+          "desc": "54 款产品 · 官网分类页，可直接发客户",
+          "tags": "mummy"
+        },
+        {
+          "id": "w_mxzpy63s_b9d2e4",
+          "title": "Chest & Waist Bags 分类页",
+          "url": "https://orientcarry.com/en/c/chest",
+          "desc": "37 款产品 · 官网分类页，可直接发客户",
+          "tags": "chest"
+        },
+        {
+          "id": "w_mxzpy63s_c590b8",
+          "title": "School Bags 分类页",
+          "url": "https://orientcarry.com/en/c/school",
+          "desc": "32 款产品 · 官网分类页，可直接发客户",
+          "tags": "school"
+        },
+        {
+          "id": "w_mxzpy63s_9e1252",
+          "title": "Men's Bags 分类页",
+          "url": "https://orientcarry.com/en/c/mens",
+          "desc": "31 款产品 · 官网分类页，可直接发客户",
+          "tags": "mens"
+        },
+        {
+          "id": "w_mxzpy63t_9095a7",
+          "title": "Totes & Shoppers 分类页",
+          "url": "https://orientcarry.com/en/c/totes",
+          "desc": "28 款产品 · 官网分类页，可直接发客户",
+          "tags": "totes"
+        },
+        {
+          "id": "w_mxzpy63t_900ec1",
+          "title": "Clutches & Evening Bags 分类页",
+          "url": "https://orientcarry.com/en/c/clutches",
+          "desc": "5 款产品 · 官网分类页，可直接发客户",
+          "tags": "clutches"
+        },
+        {
+          "id": "w_mxzpy63t_7580aa",
+          "title": "Other Bags & Accessories 分类页",
+          "url": "https://orientcarry.com/en/c/other-bags",
+          "desc": "1 款产品 · 官网分类页，可直接发客户",
+          "tags": "other-bags"
+        }
+      ],
+      "images": [
+        {
+          "id": "m_mxzpy63s_557454",
+          "title": "Structured Backpack with Zip Pockets and Reinforced Top Handle in Nylon",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-8622-main-01.jpg",
+          "desc": "XINYUFEI-8622 · Backpacks · Beige/Black/Grey",
+          "tags": "backpacks XINYUFEI-8622"
+        },
+        {
+          "id": "m_mxzpy63s_e6cd6b",
+          "title": "Weekender Backpack — W 28 × H 39 × D 14 cm",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-2282-main-01.jpg",
+          "desc": "XINYUFEI-2282 · Backpacks · Black/Purple/White",
+          "tags": "backpacks XINYUFEI-2282"
+        },
+        {
+          "id": "m_mxzpy63s_ab4c31",
+          "title": "Weekender Backpack with Flap Front and Zip Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-309-main-01.jpg",
+          "desc": "XINYUFEI-309 · Backpacks · Beige/Black/Purple",
+          "tags": "backpacks XINYUFEI-309"
+        },
+        {
+          "id": "m_mxzpy63s_0d1fa0",
+          "title": "City Backpack with Textured Surface",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-8100-main-01.jpg",
+          "desc": "XINYUFEI-8100 · Backpacks · Beige/Grey",
+          "tags": "backpacks XINYUFEI-8100"
+        },
+        {
+          "id": "m_mxzpy63s_c68638",
+          "title": "Structured Backpack with Zip Pockets in PU Leather",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-305-main-01.jpg",
+          "desc": "XINYUFEI-305 · Backpacks · Black/Grey/Red",
+          "tags": "backpacks XINYUFEI-305"
+        },
+        {
+          "id": "m_mxzpy63s_2e2b04",
+          "title": "Lightweight Backpack with USB Port",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-603-main-01.jpg",
+          "desc": "XINYUFEI-603 · Backpacks · Black/Blue/Grey",
+          "tags": "backpacks XINYUFEI-603"
+        },
+        {
+          "id": "m_mxzpy63s_f70ac1",
+          "title": "Everyday Tote Bag in Nylon for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-W65062-featured-01.jpg",
+          "desc": "SS-W65062 · Women's Bags · Black/Blue/Pink",
+          "tags": "womens-bags SS-W65062"
+        },
+        {
+          "id": "m_mxzpy63s_943807",
+          "title": "Soft Bag in Nylon for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-27137-featured-01.jpg",
+          "desc": "SS-27137 · Women's Bags · Black/Blue",
+          "tags": "womens-bags SS-27137"
+        },
+        {
+          "id": "m_mxzpy63s_738ef5",
+          "title": "City Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-7593-featured-01.jpg",
+          "desc": "SS-7593 · Women's Bags · Coffee/Purple/Red",
+          "tags": "womens-bags SS-7593"
+        },
+        {
+          "id": "m_mxzpy63s_8f43af",
+          "title": "Practical Handbag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-SS1744-featured-01.jpg",
+          "desc": "SS-SS1744 · Women's Bags · Black/Coffee",
+          "tags": "womens-bags SS-SS1744"
+        },
+        {
+          "id": "m_mxzpy63s_61dc3c",
+          "title": "City Tote Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-28109-featured-01.jpg",
+          "desc": "SS-28109 · Women's Bags · Black/Khaki/Red",
+          "tags": "womens-bags SS-28109"
+        },
+        {
+          "id": "m_mxzpy63s_13ed9e",
+          "title": "Evening Tote Bag in Oxford Fabric for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-8010-featured-01.jpg",
+          "desc": "SS-8010 · Women's Bags · Black",
+          "tags": "womens-bags SS-8010"
+        },
+        {
+          "id": "m_mxzpy63s_c2fb9c",
+          "title": "Hard-Shell Kids Backpack with Princess Print and Charm",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-1179-main-01.jpg",
+          "desc": "XINYUFEI-1179 · Kids Bags · Hero Blue/Hero Orange/Mermaid Pink",
+          "tags": "kids XINYUFEI-1179"
+        },
+        {
+          "id": "m_mxzpy63s_753eee",
+          "title": "Pink Clear-Front Backpack with Bunny Print and Heart Zips",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-1181-main-01.jpg",
+          "desc": "XINYUFEI-1181 · Kids Bags · Ice Cream Pink/Ice Cream Purple/Magic Pink",
+          "tags": "kids XINYUFEI-1181"
+        },
+        {
+          "id": "m_mxzpy63s_e5d131",
+          "title": "Clear Front Backpack with Princess Print and Twin Zips",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-1664-main-01.jpg",
+          "desc": "XINYUFEI-1664 · Kids Bags · Berry Pink/Berry Purple/Blossom Pink",
+          "tags": "kids XINYUFEI-1664"
+        },
+        {
+          "id": "m_mxzpy63s_ae585b",
+          "title": "Purple Backpack with Bow Flap and Jester Patch",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-1690-main-01.jpg",
+          "desc": "XINYUFEI-1690 · Kids Bags · Blue/Cream/Pink",
+          "tags": "kids XINYUFEI-1690"
+        },
+        {
+          "id": "m_mxzpy63s_d8ac10",
+          "title": "Pink Princess Backpack with Printed Front and Side Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-1199-main-01.jpg",
+          "desc": "XINYUFEI-1199 · Kids Bags · Pink/Purple",
+          "tags": "kids XINYUFEI-1199"
+        },
+        {
+          "id": "m_mxzpy63s_2f7ec8",
+          "title": "Cream Kids Backpack with Panda Patch and Colourful Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-2281-main-01.jpg",
+          "desc": "XINYUFEI-2281 · Kids Bags · Cream/Pink/Purple",
+          "tags": "kids XINYUFEI-2281"
+        },
+        {
+          "id": "m_mxzpy63s_72dba7",
+          "title": "Utility Duffel Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9897-main-01.jpg",
+          "desc": "JIUYI-9897 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9897"
+        },
+        {
+          "id": "m_mxzpy63s_489981",
+          "title": "Durable Duffel Bag with Zip Pockets and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9881-main-01.jpg",
+          "desc": "JIUYI-9881 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9881"
+        },
+        {
+          "id": "m_mxzpy63s_4a7e8c",
+          "title": "Utility Duffel Bag with Reinforced Top Handle in Nylon",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9603-main-01.jpg",
+          "desc": "JIUYI-9603 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9603"
+        },
+        {
+          "id": "m_mxzpy63s_0616dd",
+          "title": "Utility Duffel Bag with Twin Buckle Straps and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9888-main-01.jpg",
+          "desc": "JIUYI-9888 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9888"
+        },
+        {
+          "id": "m_mxzpy63s_cd2c89",
+          "title": "Commuter Duffel Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9634-main-01.jpg",
+          "desc": "JIUYI-9634 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9634"
+        },
+        {
+          "id": "m_mxzpy63s_2ee090",
+          "title": "Practical Duffel Bag with Zip Pockets and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9601-main-01.jpg",
+          "desc": "JIUYI-9601 · Travel & Duffels · Black/Green/Grey",
+          "tags": "travel JIUYI-9601"
+        },
+        {
+          "id": "m_mxzpy63s_92d7fc",
+          "title": "Minimal Crossbody Bag in Oxford Fabric for Travel",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-69855-featured-01.jpg",
+          "desc": "SS-69855 · Crossbody & Shoulder · Black/Gold/Pink",
+          "tags": "crossbody SS-69855"
+        },
+        {
+          "id": "m_mxzpy63s_3bf0d2",
+          "title": "Structured Crossbody Bag in PU Leather for Travel",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-85169-featured-01.jpg",
+          "desc": "SS-85169 · Crossbody & Shoulder · Black/Blue/Pink",
+          "tags": "crossbody SS-85169"
+        },
+        {
+          "id": "m_mxzpy63s_aab5c7",
+          "title": "Compact Crossbody Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-SS9567-featured-01.jpg",
+          "desc": "SS-SS9567 · Crossbody & Shoulder · Black/Coffee/Khaki",
+          "tags": "crossbody SS-SS9567"
+        },
+        {
+          "id": "m_mxzpy63s_da4b48",
+          "title": "Minimal Crossbody Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-3301-featured-01.jpg",
+          "desc": "SS-3301 · Crossbody & Shoulder · Black",
+          "tags": "crossbody SS-3301"
+        },
+        {
+          "id": "m_mxzpy63s_a101d2",
+          "title": "Soft Crossbody Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-8048-featured-01.jpg",
+          "desc": "SS-8048 · Crossbody & Shoulder · Black/Brown/Coffee",
+          "tags": "crossbody SS-8048"
+        },
+        {
+          "id": "m_mxzpy63s_5c8332",
+          "title": "Structured Crossbody Bag in PU Leather for Weekends",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-9345-featured-01.jpg",
+          "desc": "SS-9345 · Crossbody & Shoulder · Black/Green/White",
+          "tags": "crossbody SS-9345"
+        },
+        {
+          "id": "m_mxzpy63s_31d3ce",
+          "title": "Refined Laptop Backpack with Trolley Sleeve and Padded Laptop Sleeve",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-0820-gallery-01.jpg",
+          "desc": "ZYX-0820 · Laptop & Business · Black/Blue/Grey",
+          "tags": "laptop ZYX-0820"
+        },
+        {
+          "id": "m_mxzpy63s_7055da",
+          "title": "Structured Laptop Backpack with Zip Pockets and Padded Laptop Sleeve",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-9011-gallery-01.jpg",
+          "desc": "ZYX-9011 · Laptop & Business · Black/Blue/Grey",
+          "tags": "laptop ZYX-9011"
+        },
+        {
+          "id": "m_mxzpy63s_b48af0",
+          "title": "Balanced Laptop Backpack with Padded Laptop Sleeve and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-M9926-gallery-01.jpg",
+          "desc": "ZYX-M9926 · Laptop & Business · Black/Grey",
+          "tags": "laptop ZYX-M9926"
+        },
+        {
+          "id": "m_mxzpy63s_e7e075",
+          "title": "Commuter Laptop Backpack with Trolley Sleeve and Padded Laptop Sleeve",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-0822-gallery-01.jpg",
+          "desc": "ZYX-0822 · Laptop & Business · Black/Grey/Red",
+          "tags": "laptop ZYX-0822"
+        },
+        {
+          "id": "m_mxzpy63s_e4d1b5",
+          "title": "Slim Laptop Backpack with Trolley Sleeve and Padded Laptop Sleeve",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-9010-gallery-01.jpg",
+          "desc": "ZYX-9010 · Laptop & Business · Black/Blue/Grey",
+          "tags": "laptop ZYX-9010"
+        },
+        {
+          "id": "m_mxzpy63s_e2be4b",
+          "title": "Trim Laptop Backpack with Zip Pockets and Padded Laptop Sleeve",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-9008-gallery-01.jpg",
+          "desc": "ZYX-9008 · Laptop & Business · Grey",
+          "tags": "laptop ZYX-9008"
+        },
+        {
+          "id": "m_mxzpy63s_7762e5",
+          "title": "Practical Mummy Bag with Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-1988-gallery-01.jpg",
+          "desc": "ZYX-1988 · Mummy & Baby Bags · Black/Green/Grey",
+          "tags": "mummy ZYX-1988"
+        },
+        {
+          "id": "m_mxzpy63s_8d8f3d",
+          "title": "Balanced Backpack with Zip Pockets and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-19633-1-gallery-01.jpg",
+          "desc": "ZYX-19633-1 · Mummy & Baby Bags · Black/Blue/Green",
+          "tags": "mummy ZYX-19633-1"
+        },
+        {
+          "id": "m_mxzpy63s_c2a065",
+          "title": "Compact Mummy Bag with Quilted Panels and Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-H26-gallery-01.jpg",
+          "desc": "ZYX-H26 · Mummy & Baby Bags · Black/Blue/Green",
+          "tags": "mummy ZYX-H26"
+        },
+        {
+          "id": "m_mxzpy63s_3765c4",
+          "title": "Reliable Mummy Bag with Flap Front and Twin Buckle Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-9992-gallery-01.jpg",
+          "desc": "ZYX-9992 · Mummy & Baby Bags · Black/Blue/Green",
+          "tags": "mummy ZYX-9992"
+        },
+        {
+          "id": "m_mxzpy63s_6935d9",
+          "title": "Refined Mummy Bag with Flap Front and Twin Buckle Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-B59-color-02.jpg",
+          "desc": "ZYX-B59 · Mummy & Baby Bags · Black/Blue/Green",
+          "tags": "mummy ZYX-B59"
+        },
+        {
+          "id": "m_mxzpy63s_15030a",
+          "title": "Weekender Backpack with Stroller Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-1948-gallery-01.jpg",
+          "desc": "ZYX-1948 · Mummy & Baby Bags · Black/Blue/Green",
+          "tags": "mummy ZYX-1948"
+        },
+        {
+          "id": "m_mxzpy63s_82aef4",
+          "title": "Refined Chest Bag with Zip Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9527-main-01.jpg",
+          "desc": "JIUYI-9527 · Chest & Waist Bags · Black/Grey",
+          "tags": "chest JIUYI-9527"
+        },
+        {
+          "id": "m_mxzpy63s_2bb2ca",
+          "title": "Slim Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-3116-main-01.jpg",
+          "desc": "JIUYI-3116 · Chest & Waist Bags · Black/Blue/Grey",
+          "tags": "chest JIUYI-3116"
+        },
+        {
+          "id": "m_mxzpy63s_f7389f",
+          "title": "Compact Bag with Twin Buckle Straps and Zip Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-3110-main-01.jpg",
+          "desc": "JIUYI-3110 · Chest & Waist Bags · Beige/Black/Grey",
+          "tags": "chest JIUYI-3110"
+        },
+        {
+          "id": "m_mxzpy63s_e633a5",
+          "title": "Travel Chest Bag with Zip Pockets and Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-2313-main-01.jpg",
+          "desc": "JIUYI-2313 · Chest & Waist Bags · Black/Grey",
+          "tags": "chest JIUYI-2313"
+        },
+        {
+          "id": "m_mxzpy63s_dfb4c6",
+          "title": "Compact Bag with Twin Buckle Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5613-main-01.jpg",
+          "desc": "JIUYI-5613 · Chest & Waist Bags · Black/Orange/White",
+          "tags": "chest JIUYI-5613"
+        },
+        {
+          "id": "m_mxzpy63s_64ce00",
+          "title": "Utility Chest Bag with Twin Buckle Straps and Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5638-main-01.jpg",
+          "desc": "JIUYI-5638 · Chest & Waist Bags · Black/Grey",
+          "tags": "chest JIUYI-5638"
+        },
+        {
+          "id": "m_mxzpy63s_a4e19a",
+          "title": "Weekender Backpack with Flap Front and Twin Buckle Straps in Polyester",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/XINYUFEI-301-main-01.jpg",
+          "desc": "XINYUFEI-301 · School Bags · Black/Pink/Purple",
+          "tags": "school XINYUFEI-301"
+        },
+        {
+          "id": "m_mxzpy63s_743bdb",
+          "title": "Campus Backpack with Flap Front in PU Leather for Work",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-8860-main-01.jpg",
+          "desc": "JIUYI-8860 · School Bags · Black/Green/Grey",
+          "tags": "school JIUYI-8860"
+        },
+        {
+          "id": "m_mxzpy63s_683fd0",
+          "title": "Campus Backpack with Flap Front and Twin Buckle Straps in PU leather",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-2705-main-01.jpg",
+          "desc": "JIUYI-2705 · School Bags · Black/Green/Grey",
+          "tags": "school JIUYI-2705"
+        },
+        {
+          "id": "m_mxzpy63s_ff9d64",
+          "title": "Campus Tote Bag with Flap Front and Twin Buckle Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-8857-main-01.jpg",
+          "desc": "JIUYI-8857 · School Bags · Black/Coffee/Green",
+          "tags": "school JIUYI-8857"
+        },
+        {
+          "id": "m_mxzpy63s_0c1cbf",
+          "title": "Campus Backpack with Detachable Shoulder Strap for Work",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-8112-main-01.jpg",
+          "desc": "JIUYI-8112 · School Bags · Black/Green/Grey",
+          "tags": "school JIUYI-8112"
+        },
+        {
+          "id": "m_mxzpy63s_a78985",
+          "title": "Campus Backpack with Flap Front — W 32 × H 42 × D 15 cm",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-8332-main-01.jpg",
+          "desc": "JIUYI-8332 · School Bags · Black/Green/Grey",
+          "tags": "school JIUYI-8332"
+        },
+        {
+          "id": "m_mxzpy63s_4b58e3",
+          "title": "Commuter Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5624-main-01.jpg",
+          "desc": "JIUYI-5624 · Men's Bags · Black/Grey/Khaki",
+          "tags": "mens JIUYI-5624"
+        },
+        {
+          "id": "m_mxzpy63s_4328ea",
+          "title": "Trim Bag with Flap Front and Twin Buckle Straps",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5620-main-01.jpg",
+          "desc": "JIUYI-5620 · Men's Bags · Black/Green/Grey",
+          "tags": "mens JIUYI-5620"
+        },
+        {
+          "id": "m_mxzpy63s_442e03",
+          "title": "Structured Bag with Flap Front and Zip Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5678-main-01.jpg",
+          "desc": "JIUYI-5678 · Men's Bags · Black/Green/Grey",
+          "tags": "mens JIUYI-5678"
+        },
+        {
+          "id": "m_mxzpy63s_7c81c4",
+          "title": "Minimal Bag with Reinforced Top Handle",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5670-main-01.jpg",
+          "desc": "JIUYI-5670 · Men's Bags · Black/Grey",
+          "tags": "mens JIUYI-5670"
+        },
+        {
+          "id": "m_mxzpy63s_f60a92",
+          "title": "Utility Bag with Reinforced Top Handle and Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-5667-main-01.jpg",
+          "desc": "JIUYI-5667 · Men's Bags · Black/Green/Grey",
+          "tags": "mens JIUYI-5667"
+        },
+        {
+          "id": "m_mxzpy63s_8bbeeb",
+          "title": "Commuter Bag with Reinforced Top Handle and Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/JIUYI-9896-main-01.jpg",
+          "desc": "JIUYI-9896 · Men's Bags · Black/Green/Grey",
+          "tags": "mens JIUYI-9896"
+        },
+        {
+          "id": "m_mxzpy63t_2140fd",
+          "title": "Tailored Tote Bag in PU Leather for Commuting",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-28150-featured-01.jpg",
+          "desc": "SS-28150 · Totes & Shoppers · Black/Pink",
+          "tags": "totes SS-28150"
+        },
+        {
+          "id": "m_mxzpy63t_f63e92",
+          "title": "Durable Tote Bag in Oxford Fabric for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-SS6517-featured-01.jpg",
+          "desc": "SS-SS6517 · Totes & Shoppers · Black",
+          "tags": "totes SS-SS6517"
+        },
+        {
+          "id": "m_mxzpy63t_917501",
+          "title": "Tailored Tote Bag in PU Leather for Weekends",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-8376-featured-01.jpg",
+          "desc": "SS-8376 · Totes & Shoppers · Black/Pink/Yellow",
+          "tags": "totes SS-8376"
+        },
+        {
+          "id": "m_mxzpy63t_db6f38",
+          "title": "Structured Tote Bag in PU Leather for Commuting",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-65017-featured-01.jpg",
+          "desc": "SS-65017 · Totes & Shoppers · Pink/Yellow",
+          "tags": "totes SS-65017"
+        },
+        {
+          "id": "m_mxzpy63t_d3f89b",
+          "title": "Soft Tote Bag with Woven Detail",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-23166-featured-01.jpg",
+          "desc": "SS-23166 · Totes & Shoppers · Brown",
+          "tags": "totes SS-23166"
+        },
+        {
+          "id": "m_mxzpy63t_b0551e",
+          "title": "Compact Tote Bag with Twin Buckle Straps and Zip Pockets",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-23192-gallery-01.jpg",
+          "desc": "SS-23192 · Totes & Shoppers · Black/Brown",
+          "tags": "totes SS-23192"
+        },
+        {
+          "id": "m_mxzpy63t_8ba811",
+          "title": "Evening Bag in PU Leather for Daily Carry",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-28111-featured-01.jpg",
+          "desc": "SS-28111 · Clutches & Evening Bags · Black/Coffee",
+          "tags": "clutches SS-28111"
+        },
+        {
+          "id": "m_mxzpy63t_7e8c92",
+          "title": "Evening Bag in PU Leather for Commuting",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-28108-featured-01.jpg",
+          "desc": "SS-28108 · Clutches & Evening Bags · Black/Khaki/Red",
+          "tags": "clutches SS-28108"
+        },
+        {
+          "id": "m_mxzpy63t_08c138",
+          "title": "Evening Bag in PU Leather for Weekends",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-9819-featured-01.jpg",
+          "desc": "SS-9819 · Clutches & Evening Bags · Black/Khaki/Red",
+          "tags": "clutches SS-9819"
+        },
+        {
+          "id": "m_mxzpy63t_57bb09",
+          "title": "Evening Bag in PU Leather for Travel",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/WG-8050-1-featured-01.jpg",
+          "desc": "SS-8050-1 · Clutches & Evening Bags · Black/Brown/Coffee",
+          "tags": "clutches SS-8050-1"
+        },
+        {
+          "id": "m_mxzpy63t_9378a3",
+          "title": "Evening Shoulder Bag with Zip Pockets and Chain Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/SS-85015-1-gallery-01.jpg",
+          "desc": "SS-85015-1 · Clutches & Evening Bags · Black/Brown/Coffee",
+          "tags": "clutches SS-85015-1"
+        },
+        {
+          "id": "m_mxzpy63t_f23722",
+          "title": "Balanced Bag with Detachable Shoulder Strap",
+          "url": "https://orientcarry.com/wp/wp-content/uploads/2026/12/ZYX-NB01-gallery-01-1.jpg",
+          "desc": "ZYX-NB01 · Other Bags & Accessories · Green/Grey",
+          "tags": "other-bags ZYX-NB01"
+        }
+      ]
+    }
+  ]
+}
