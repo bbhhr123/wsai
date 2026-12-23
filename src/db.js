@@ -146,6 +146,14 @@ CREATE TABLE IF NOT EXISTS users (
   created_ts INTEGER,
   last_login_ts INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  exp INTEGER NOT NULL,
+  created_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_exp ON auth_sessions(exp);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
 CREATE TABLE IF NOT EXISTS wa_accounts (
   id TEXT PRIMARY KEY,
   workspace_id TEXT DEFAULT 'default',
@@ -222,6 +230,15 @@ for (const [col, def] of NEW_CONTACT_COLS) {
     try { db.exec(`ALTER TABLE contacts ADD COLUMN ${col} ${def}`); } catch (e) { console.warn('[db] 迁移列失败', col, e.message); }
   }
 }
+// 总开关语义迁移（一次性）：老对话的沉默跟进开关默认清零；
+// 之后只有「打开总开关后新产生的对话」才按全局设置默认开启，老对话保持关闭。
+try {
+  const _masterMig = db.prepare("SELECT value FROM kv WHERE key = 'master_switch_semantics_v1'").get();
+  if (!_masterMig) {
+    db.prepare('UPDATE contacts SET ai_followup_on = 0, ai_next_followup_at = 0').run();
+    db.prepare("INSERT INTO kv(key, value) VALUES('master_switch_semantics_v1', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+  }
+} catch (e) { console.warn('[db] 总开关语义迁移失败:', e.message); }
 // messages 表补列（老库升级；幂等）
 const msgCols = new Set(db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name));
 const NEW_MSG_COLS = [
@@ -517,10 +534,15 @@ export function touchContact(jid, pushName, sourceAd, opts = {}) {
     let wsId = String(opts.workspaceId || '');
     if (!wsId) { try { wsId = getWaAccount(sourceAcc)?.workspace_id || 'default'; } catch { wsId = 'default'; } }
     const ownerId = pickAssignee(wsId);
+    // 总开关语义：只有总开关当前为开时，新对话才默认开启 AI 接待 / 沉默跟进；总开关关时新对话默认关（人工待跟进）
+    const aiOn = String(getSetting('ai_global') ?? '0') === '1';
+    const followOn = String(getSetting('ai_followup_enabled') ?? '0') === '1';
+    const initStatus = aiOn ? 'ai' : 'human';
+    const initFollow = followOn ? 1 : 0;
     db.prepare(
-      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, source_ad, created_ts, last_ts, saved, tags, workspace_id, owner_user_id, source_account_id)
-       VALUES(?, ?, ?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, '', ?, ?, ?)`
-    ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, sourceAd || '', now, 0,
+      `INSERT INTO contacts(jid, code, phone, name, country, country_code, tz, status, needs_human, ai_followup_on, source_ad, created_ts, last_ts, saved, tags, workspace_id, owner_user_id, source_account_id)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, '', ?, ?, ?)`
+    ).run(jid, nextContactCode(), phone, realName || phone || '', geo.country, geo.country_code, geo.tz, initStatus, initFollow, sourceAd || '', now, 0,
       autoSaved, wsId, ownerId, sourceAcc);
     return { contact: getContact(jid), isNew: true };
   }
@@ -846,8 +868,8 @@ export function listContacts({ filter = 'all', q = '', limit = 500, workspaceId 
   if (filter === 'quote') where.push("a.kind='quote' AND c.status<>'closed' AND COALESCE(c.ai_followup_hold_reason,'')<>'customer_stop'");
   else if (filter === 'todo') where.push('(needs_human = 1 OR a.task_id IS NOT NULL)');
   else if (filter === 'A' || filter === 'B' || filter === 'C') { where.push('grade = ?'); args.push(filter); }
-  else if (filter === 'human') where.push("status = 'human'");
-  else if (filter === 'ai') where.push("status = 'ai'");
+  else if (filter === 'human') where.push(String(getSetting('ai_global') ?? '0') === '1' ? "status = 'human'" : "status <> 'closed'");
+  else if (filter === 'ai') where.push(String(getSetting('ai_global') ?? '0') === '1' ? "status = 'ai'" : '1 = 0');
   else if (filter === 'closed') where.push("status = 'closed'");
   else if (filter === 'followup') { where.push("follow_up_at > 0 AND follow_up_at <= ? AND c.status<>'closed' AND coalesce(c.ai_followup_hold_reason,'')<>'customer_stop'"); args.push(now); }
   else if (filter === 'saved') where.push('wa_confirmed = 1');
@@ -1089,7 +1111,7 @@ export function listAiFollowupCandidates(now = Date.now(), limit = 30, maxFollow
     return db.prepare(
       `SELECT jid, ai_followups, ai_next_followup_at, last_ts FROM contacts
        WHERE status = 'ai'
-         AND COALESCE(ai_followup_on, 1) = 1
+         AND COALESCE(ai_followup_on, 0) = 1
          AND COALESCE(ai_followup_done, 0) = 0
          AND COALESCE(ai_followup_hold, 0) = 0
          AND COALESCE(needs_human, 0) = 0
@@ -1607,6 +1629,7 @@ export function deleteUser(id) {
   if (u.role === 'owner' && owners <= 1) throw new Error('至少保留一个老板账号');
   db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   db.prepare('DELETE FROM user_wa_accounts WHERE user_id = ?').run(u.id);
+  deleteUserAuthSessions(u.id);
   return true;
 }
 export function touchUserLogin(id) {
@@ -1629,6 +1652,45 @@ export function setUserWaAccounts(userId, accountIds = []) {
     const ins = db.prepare('INSERT OR IGNORE INTO user_wa_accounts(user_id, account_id) VALUES(?, ?)');
     for (const a of accountIds) ins.run(Number(userId) || 0, String(a));
   } catch {}
+}
+
+// ----- 登录会话持久化（服务重启/发版不再把全部用户踢下线） -----
+export function saveAuthSession(token, userId, exp) {
+  try {
+    db.prepare('INSERT INTO auth_sessions(token, user_id, exp, created_ts) VALUES(?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, exp = excluded.exp')
+      .run(String(token), Number(userId) || 0, Number(exp) || 0, Date.now());
+  } catch (e) { console.warn('[db] saveAuthSession:', e.message); }
+}
+export function getAuthSession(token) {
+  try { return db.prepare('SELECT token, user_id, exp, created_ts FROM auth_sessions WHERE token = ?').get(String(token || '')) || null; }
+  catch { return null; }
+}
+export function listAuthSessions() {
+  try { return db.prepare('SELECT token, user_id, exp, created_ts FROM auth_sessions WHERE exp > ?').all(Date.now()); }
+  catch { return []; }
+}
+export function deleteAuthSession(token) {
+  try { db.prepare('DELETE FROM auth_sessions WHERE token = ?').run(String(token || '')); } catch {}
+}
+export function deleteUserAuthSessions(userId) {
+  try { db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(Number(userId) || 0); } catch {}
+}
+export function purgeExpiredAuthSessions(now = Date.now()) {
+  try { db.prepare('DELETE FROM auth_sessions WHERE exp <= ?').run(Number(now) || Date.now()); } catch {}
+}
+
+// ----- 总开关批量语义：关闭/打开总开关时，所有已有对话都回到「关」；只有之后新产生的对话才按新总开关初始化 -----
+export function resetAllContactsAiMasterOff() {
+  try {
+    return db.prepare(
+      "UPDATE contacts SET status = CASE WHEN status = 'closed' THEN 'closed' ELSE 'human' END, needs_human = 0, ai_followup_on = 0, ai_next_followup_at = 0 WHERE COALESCE(status, '') != 'closed' OR COALESCE(ai_followup_on, 0) != 0 OR COALESCE(ai_next_followup_at, 0) != 0"
+    ).run().changes || 0;
+  } catch { return 0; }
+}
+export function resetAllContactsFollowupMasterOff() {
+  try {
+    return db.prepare('UPDATE contacts SET ai_followup_on = 0, ai_next_followup_at = 0 WHERE COALESCE(ai_followup_on, 0) != 0 OR COALESCE(ai_next_followup_at, 0) != 0').run().changes || 0;
+  } catch { return 0; }
 }
 
 // ----- WhatsApp 账号（每账号独立登录态 + 独立代理） -----

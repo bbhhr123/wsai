@@ -105,6 +105,10 @@ function cancelScheduledAi(jid) {
   const t = aiReplyTimers.get(jid);
   if (t) { clearTimeout(t); aiReplyTimers.delete(jid); }
 }
+export function cancelAllScheduledAi() {
+  for (const t of aiReplyTimers.values()) { try { clearTimeout(t); } catch {} }
+  aiReplyTimers.clear();
+}
 function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
   cancelScheduledAi(jid);
   // 合并客户连发消息的防抖窗口：1.5 秒足够合并连续短句，又不会让客户觉得 AI 迟迟不回
@@ -184,8 +188,10 @@ let sockRef = null;
 // 多 WhatsApp 账号：accId -> socket；jid -> 最近一次收发该客户的账号（回复必须从同一账号发回）
 const accountSockets = new Map();
 const jidAccount = new Map();
-/** 是否处于已连接可用状态（socket 对象存在但尚未登录/断开时 user 为空） */
-function waReady(jid = '') { const s = sockFor(jid); return !!(s && s.user && (s.user.id || s.user.lid)); }
+/** socket 是否处于已连接可用状态（socket 存在但尚未登录/断开时 user 为空） */
+function sockReady(s) { return !!(s && s.user && (s.user.id || s.user.lid)); }
+/** 是否处于已连接可用状态（可选指定 WhatsApp 账号） */
+function waReady(jid = '', accountId = '') { const s = accountId ? accountSockets.get(String(accountId)) : sockFor(jid); return sockReady(s); }
 export function bindSocket(sock, accId = 'main') {
   accountSockets.set(accId, sock);
   if (accId === 'main' || !sockRef) sockRef = sock;
@@ -204,6 +210,19 @@ export function getSocketForJid(jid = '') {
   return sockRef;
 }
 const sockFor = (jid) => getSocketForJid(jid);
+/** 人工发送选择指定 WhatsApp 账号：显式选了账号就必须用该账号且已连接，绝不静默换号发出 */
+function resolveSendSock(jid, accountId = '') {
+  if (accountId) {
+    const id = String(accountId);
+    const s = accountSockets.get(id);
+    if (!sockReady(s)) throw new Error(`WhatsApp 账号（${id}）未连接或未登录，请先在团队与权限中连接该账号`);
+    return s;
+  }
+  const s = sockFor(jid);
+  if (!sockReady(s)) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+  return s;
+}
+export function hasReadySock(accountId = '') { return !!(accountId && sockReady(accountSockets.get(String(accountId)))); }
 
 // ---------- 消息回执（已发送 ✓ → 已送达 ✓✓ → 已读 蓝色✓✓） ----------
 // Baileys/WhatsApp 状态：0 ERROR, 1 PENDING, 2 SERVER_ACK(已发送), 3 DELIVERY_ACK(已送达), 4 READ(已读), 5 PLAYED
@@ -976,8 +995,7 @@ function protoQuoted(jid, info) {
   };
 }
 export async function sendNow(jid, text, opts = {}) {
-  if (!waReady(jid)) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
-  const sock = sockFor(jid);
+  const sock = resolveSendSock(jid, opts.accountId || '');
   if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
   const quoted = protoQuoted(jid, opts.quoted);
   let sent;
@@ -1094,8 +1112,8 @@ async function handleOne(sock, m, accId = 'main') {
     log(`[follow-up] ${turnIntent.stop ? '客户明确拒绝' : '客户约定未来再聊'}，已暂停自动跟进: ${jid}`);
   }
 
-  // 之前是 closed（C类）但客户又主动来了 → 重新交给 AI 接待一轮
-  if (!stopped && contact.status === 'closed' && (!contact.alert_kind||contact.alert_kind==='verification')) {
+  // 之前是 closed（C类）但客户又主动来了 → 仅在 AI 接待总开关打开时重新交给 AI 接待一轮
+  if (!stopped && contact.status === 'closed' && (!contact.alert_kind||contact.alert_kind==='verification') && String(db.getSetting('ai_global') || '0') === '1') {
     db.updateContact(jid, { status: 'ai', bot_turns: 0 });
     log(`[reopen] 已关闭客户再次来信，重新启用 AI: ${jid}`);
   }
@@ -1139,7 +1157,7 @@ async function handleOne(sock, m, accId = 'main') {
     });
   }
   const cAfter = db.getContact(jid);
-  if (cAfter && cAfter.status === 'ai') scheduleAiReply(jid);
+  if (cAfter && cAfter.status === 'ai' && String(db.getSetting('ai_global') || '0') === '1') scheduleAiReply(jid);
 }
 
 export async function handleMessages(sock, msgs, accId = 'main') {
@@ -1325,7 +1343,7 @@ export async function importHistory(ev = {}, accId = 'main') {
       // 历史会话不自动保存，留到用户在对话页点击「添加联系人」确认；实时新会话才自动保存
       const { isNew } = db.touchContact(jid, fromMe ? '' : name, ad || '', { autoSaved: false, accountId: accId });
       if (isNew) {
-        db.updateContact(jid, { status: 'human', needs_human: 0, unread: 0, last_ts: waTs });
+        db.updateContact(jid, { status: 'human', needs_human: 0, unread: 0, last_ts: waTs, ai_followup_on: 0, ai_next_followup_at: 0 });
         historyNewContacts.push(jid);
       }
       db.addMessage({
@@ -1534,7 +1552,7 @@ export async function humanSend(jid, text, opts = {}) {
   const tr = await translateOutgoingText(jid, t, { direct: !!opts.direct });
   const out = tr.out;
   const { stored, quoted } = buildReplyTo(jid, opts.replyTo);
-  const sentId = await sendNow(jid, out, { quoted });
+  const sentId = await sendNow(jid, out, { quoted, accountId: opts.accountId || '' });
   const now = Date.now();
   // 翻译发送：气泡主文本=发给客户的译文，翻译行直接展示我输入的中文原文（不再二次调模型，省 token）
   // 直接发送：meta=orig，气泡主文本与原文行都是我输入的内容
@@ -1582,8 +1600,8 @@ export function mimeFromFile(name = '') {
 }
 
 /** 网页后台发送媒体（图片/视频/音频/文档/贴纸）：直接走 Baileys 协议发送，同时本地落盘便于聊天窗回显 */
-export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = '', kind = 'document', caption = '', replyTo = '', direct = false, ptt = false } = {}) {
-  if (!waReady()) throw new Error('WhatsApp 未连接，请先在设置里扫码连接');
+export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = '', kind = 'document', caption = '', replyTo = '', direct = false, ptt = false, accountId = '' } = {}) {
+  if (!waReady(jid, accountId)) throw new Error(accountId ? `WhatsApp 账号（${accountId}）未连接或未登录` : 'WhatsApp 未连接，请先在设置里扫码连接');
   const c = db.getContact(jid);
   if (!c) throw new Error('联系人不存在');
   if (!buffer || !buffer.length) throw new Error('文件为空');
@@ -1632,10 +1650,10 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   const { stored, quoted: quotedInfo } = buildReplyTo(jid, replyTo);
   const quoted = protoQuoted(jid, quotedInfo);
   let sent;
+  let sock = null;
   try {
     if (db.getOutCountToday() >= config.ai.maxOutPerDay) throw new Error('今日出站已达上限');
-    const sock = sockFor(jid);
-    if (!sock) throw new Error('WhatsApp 未连接');
+    sock = resolveSendSock(jid, accountId);
     try {
       sent = await sock.sendMessage(jid, content, quoted ? { quoted } : undefined);
     } catch (e) {
@@ -1655,7 +1673,7 @@ export async function humanSendMedia(jid, { buffer, mimetype = '', fileName = ''
   let extraText = null;
   if (k === 'sticker' && outCap) {
     try {
-      const st = await sockFor(jid).sendMessage(jid, { text: outCap });
+      const st = await sock.sendMessage(jid, { text: outCap });
       const sid = st?.key?.id || '';
       if (sid) trackSentId(sid);
       extraText = { id: sid || `om-text-${now}-${Math.random().toString(36).slice(2, 8)}`, text: outCap };

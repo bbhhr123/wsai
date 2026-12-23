@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=20261223e">
+  <link rel="stylesheet" href="/workbench.css?v=20261224a">
   <link rel="stylesheet" href="/whatsapp.css?v=20261223e">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='%2360a5fa'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='22' fill='url(%23g)'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
@@ -189,8 +189,8 @@
               <button data-filter="B" class="chip">B 类</button>
               <button data-filter="C" class="chip">C 类</button>
             </div>
-            <div class="ai-row">
-              <span>AI 自动接待 · 人工核价</span>
+            <div class="ai-row" id="aiMainRow">
+              <span class="ai-row-tx"><span>AI 自动接待 · 人工核价</span><small id="aiGlobalHint" class="ai-global-hint">总开关：关 · 全部对话 AI 接待关</small></span>
               <label class="switch"><input type="checkbox" id="aiGlobal"><i></i></label>
             </div>
             <div id="statsRow" class="stats-row"></div>
@@ -746,7 +746,7 @@
                   <label>沉默间隔（分钟）<input id="setFollowAfter" type="number" min="15" max="1440" placeholder="15-1440"></label>
                   <label>每客户最多跟进次数<input id="setFollowMax" type="number" min="1" max="10" placeholder="1-10"></label>
                 </div>
-                <p class="muted set-tip">按设置严格生效（沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次）：① 只有「打开 AI 接待 + 整体开关开 + 该客户聊天框上方沉默跟进开关开」才检测自动跟进；② 每次严格等够设置的分钟数，次数严格不超过设置上限；③ 累计达到上限后，该客户永久不再自动沉默跟进（客户主动来消息时 AI 仍会正常接待回复）；④ 客户约定“明天/晚点/看完再聊”、明确拒绝或人工接管期间不跟进。</p>
+                <p class="muted set-tip">总开关语义：① 关闭总开关时，所有新老对话的沉默跟进一律显示为关并停止执行；② 打开总开关后，只有「打开之后新产生的对话」才默认开启沉默跟进，之前已有的老对话保持关闭（需要时可单独手动打开）；③ 运行中仍须同时满足「AI 接待总开关开 + 当前客户 AI 接待开 + 该客户沉默跟进开关开」；④ 沉默间隔 15~1440 分钟，每位客户最多跟进 1~10 次，达到上限永久停止；⑤ 客户约定晚点再聊、明确拒绝或人工接管期间不跟进。</p>
               </div>
             </div>
           </section>
@@ -876,10 +876,30 @@
     </div>
   </div>
 
+  <!-- 产品库：选择 WhatsApp 账号与客户，直接发送该条产品资料 -->
+  <div id="productSendModal" class="modal hidden">
+    <div class="modal-card prod-send-card">
+      <div class="modal-head"><b>发送产品资料</b><button class="icon-btn modal-close" data-close="productSendModal" type="button">✕</button></div>
+      <div class="modal-body prod-send-body">
+        <div id="prodSendPreview" class="prod-send-preview"></div>
+        <div class="prod-send-grid">
+          <label class="prod-send-field"><span>发送账号（WhatsApp）<em>*</em></span><select id="prodSendAcc"></select><small id="prodSendAccHint" class="muted sm"></small></label>
+          <label class="prod-send-field"><span>搜索客户</span><input id="prodSendSearch" maxlength="80" placeholder="姓名 / 手机号 / 国家 / 编号" autocomplete="off"></label>
+        </div>
+        <label class="prod-send-field"><span>选择客户（会话）<em>*</em></span><select id="prodSendCust" class="prod-send-cust" size="9"></select></label>
+        <div class="modal-foot">
+          <span id="prodSendMsg" class="muted"></span>
+          <button id="prodSendCancel" class="btn" type="button">取消</button>
+          <button id="prodSendGo" class="btn primary" type="button">发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=dcb589a0f500a6f9"></script>
-  <script src="/app.js?v=20261223e"></script>
+  <script src="/app.js?v=20261224a"></script>
   <script src="/workbench.js?v=cf0be84e2a632a46"></script>
 </body>
 </html>

@@ -17,9 +17,10 @@ import { config, DATA_DIR } from './config.js';
 import * as db from './db.js';
 import { getWaState, listWaStates, getQr, startWa, startAllWa, stopWa, removeAccountAuth, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow, proxyAgentFor } from './wa.js';
 import net from 'node:net';
-import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh } from './pipeline.js';
+import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, translateOutgoingText, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh, cancelAllScheduledAi } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
-import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
+import { primeTranslateCache, chatDirect, chat, translateToLang } from './llm.js';
+import { fullTranscriptWithStats } from './sales-history.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { getKbManageData, mutateKb, exportKbDownload, getProductLibraryData, mutateProductLibrary } from './kbmanage.js';
 import { getKbBackupStatus, scheduleKbBackup } from './kbbackup.js';
@@ -54,6 +55,8 @@ async function englishDocContext(doc) {
 function publicSettings() {
   const s = db.allSettings();
   delete s.llm_keys;
+  // 内部迁移标记不暴露给前端
+  for (const k of Object.keys(s)) if (/^master_.*_v\d+$/.test(k) || k === 'master_switch_semantics_v1') delete s[k];
   return s;
 }
 
@@ -61,9 +64,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 process.chdir(ROOT);
 
-const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
-const tokens = new Map(); // token -> { userId, exp }（服务端 30 天过期；按用户查库取最新角色）
+const TOKEN_TTL_MS = 90 * 24 * 3600 * 1000;
+const tokens = new Map(); // token -> { userId, exp }（90 天过期；持久化在 SQLite auth_sessions，重启/发版不再掉登录）
 const loginFails = new Map(); // ip -> { n, until } 登录失败限速
+// 启动时恢复未过期会话，并清理过期记录
+try {
+  db.purgeExpiredAuthSessions();
+  for (const s of db.listAuthSessions()) {
+    if (s && s.token && s.exp > Date.now()) tokens.set(s.token, { userId: Number(s.user_id) || 0, exp: Number(s.exp) || 0 });
+  }
+} catch (e) { console.warn('[auth] 恢复登录会话失败:', e.message); }
 const app = new Hono();
 
 // 当前登录用户（鉴权中间件写入 c.set('user', ...)）
@@ -124,6 +134,7 @@ function docInScope(c, doc) {
 /** 让某用户的旧登录会话全部失效（停用/改密/删除时调用） */
 function purgeUserSessions(userId) {
   for (const [t, s] of tokens) { if (s && Number(s.userId) === Number(userId)) tokens.delete(t); }
+  try { db.deleteUserAuthSessions(userId); } catch {}
 }
 /** 路由级权限守卫 */
 function need(perm) {
@@ -169,8 +180,10 @@ app.get('/health', (c) => c.json({ ok: true, ts: Date.now() }));
 // ---------- 登录（用户名 + 密码；不填用户名默认 admin，兼容旧版只填密码） ----------
 function issueSession(c, user) {
   const token = crypto.randomBytes(24).toString('hex');
-  tokens.set(token, { userId: user.id, exp: Date.now() + TOKEN_TTL_MS });
-  if (tokens.size > 500) { const now = Date.now(); for (const [t, s] of tokens) if (!s || s.exp <= now) tokens.delete(t); }
+  const exp = Date.now() + TOKEN_TTL_MS;
+  tokens.set(token, { userId: user.id, exp });
+  try { db.saveAuthSession(token, user.id, exp); } catch (e) { console.warn('[auth] 保存会话失败:', e.message); }
+  if (tokens.size > 500) { const now = Date.now(); for (const [t, s] of tokens) if (!s || s.exp <= now) { tokens.delete(t); try { db.deleteAuthSession(t); } catch {} } }
   setCookie(c, 'wsai_token', token, {
     httpOnly: true, sameSite: 'Lax', path: '/', maxAge: Math.floor(TOKEN_TTL_MS / 1000),
     secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
@@ -217,7 +230,7 @@ app.post('/api/login', async (c) => {
 
 app.post('/api/logout', (c) => {
   const t = getCookie(c, 'wsai_token');
-  if (t) tokens.delete(t);
+  if (t) { tokens.delete(t); try { db.deleteAuthSession(t); } catch {} }
   deleteCookie(c, 'wsai_token', {
     path: '/', httpOnly: true, sameSite: 'Lax',
     secure: String(c.req.header('x-forwarded-proto') || '').split(',')[0].trim() === 'https',
@@ -243,10 +256,18 @@ const PATH_PERMS = [
 app.use('/api/*', async (c, next) => {
   if (c.req.path === '/api/login') return next();
   const t = getCookie(c, 'wsai_token');
-  const s = t ? tokens.get(t) : null;
-  if (!t || !s || !s.exp || s.exp <= Date.now()) { if (t) tokens.delete(t); return c.json({ error: '未登录' }, 401); }
+  let s = t ? tokens.get(t) : null;
+  if (t && !s) {
+    // 进程重启/发版后内存 Map 为空时，从 SQLite 持久化会话恢复，避免已登录用户被强制退出
+    try {
+      const row = db.getAuthSession(t);
+      if (row && Number(row.exp) > Date.now()) { s = { userId: Number(row.user_id) || 0, exp: Number(row.exp) || 0 }; tokens.set(t, s); }
+      else if (row) { try { db.deleteAuthSession(t); } catch {} }
+    } catch {}
+  }
+  if (!t || !s || !s.exp || s.exp <= Date.now()) { if (t) { tokens.delete(t); try { db.deleteAuthSession(t); } catch {} } return c.json({ error: '未登录' }, 401); }
   const user = db.getUserById(s.userId);
-  if (!user || Number(user.status) !== 1) { tokens.delete(t); return c.json({ error: '账号已停用，请重新登录' }, 401); }
+  if (!user || Number(user.status) !== 1) { tokens.delete(t); try { db.deleteAuthSession(t); } catch {} return c.json({ error: '账号已停用，请重新登录' }, 401); }
   c.set('user', user);
   c.set('sessionToken', t);
   const p = c.req.path;
@@ -937,6 +958,47 @@ app.post('/api/contacts/:jid/profile', async (c) => {
   return c.json({ ok: true, contact: db.getContact(jid), events: db.listEvents(jid, 80) });
 });
 
+// ---------- 一键提炼客户备注：读取该客户全部来回对话，交给 AI 汇总成可直接使用的备注 ----------
+app.post('/api/contacts/:jid/note/summarize', async (c) => {
+  const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
+  const contact = db.getContact(jid);
+  if (!contact) return c.json({ error: '联系人不存在' }, 404);
+  try {
+    const history = db.getConversationMessages ? db.getConversationMessages(jid, 20000) : db.getRecentMessages(jid, 400);
+    if (!history || !history.length) return c.json({ error: '该客户还没有对话记录，无法提炼备注' }, 400);
+    const { text, total, included, truncated } = fullTranscriptWithStats(history, { jid, maxChars: 120000 });
+    if (!text || !text.trim()) return c.json({ error: '该客户还没有可提炼的文字对话' }, 400);
+    const sys = [
+      '你是一名资深外贸销售助理。请阅读业务员与客户的完整 WhatsApp 来回对话，提炼一段供业务员快速接手的中文客户备注。',
+      '要求：',
+      '1. 只输出备注正文，不要标题、不要 Markdown、不要列表符号、不要“备注：”前缀；总字数控制在 120–260 个汉字。',
+      '2. 按商机重点写：客户是谁/所在市场（若对话提到）、明确要的产品款式/材质/数量、价格/预算/报价反馈、交期或目的地、当前卡点、已经答应客户的事项、下一步跟进动作。',
+      '3. 必须严格基于对话原文，不要编造；没有提到的信息直接省略，不要写“未知/未提到/unknown”。',
+      '4. 用简洁的连续句子或分号分句，口吻像业务员自己写的备注，方便直接复制跟进。',
+      `5. 本次提供 ${included}/${total} 条对话${truncated ? '（超长会话已省略中间部分）' : '（完整对话）'}；如对话中存在多轮改口、取消或最终确认，以最新明确表述为准。`,
+    ].join('\n');
+    let reply = '';
+    try {
+      reply = await chat([
+        { role: 'system', content: sys },
+        { role: 'user', content: `客户当前备注：${contact.note || '（无）'}\n\n完整对话记录：\n${text}` },
+      ], { purpose: 'chat', temperature: 0.2, maxTokens: 700, timeoutMs: 60000 });
+    } catch (e) {
+      return c.json({ error: `模型提炼失败：${e.message || '请稍后重试'}` }, 502);
+    }
+    let note = String(reply || '').replace(/^[\s#*\-•]+/, '').replace(/^(备注|客户备注|Note|Summary)\s*[:：]\s*/i, '').replace(/\*\*/g, '').trim();
+    note = note.replace(/\s*\n+\s*/g, '；').replace(/[；;]{2,}/g, '；').slice(0, 1200);
+    if (!note) return c.json({ error: '模型未返回有效备注，请重试' }, 502);
+    db.updateContact(jid, { note, note_manual: 1 });
+    db.addEvent(jid, 'note', 'AI 根据全部对话提炼生成备注');
+    pushContact(jid);
+    return c.json({ ok: true, note, contact: db.getContact(jid), total, included, truncated });
+  } catch (e) {
+    return c.json({ error: e.message || '提炼备注失败' }, 500);
+  }
+});
+
 // 追加一条跟进/沟通记录（人工跟踪）
 app.post('/api/contacts/:jid/event', async (c) => {
   const jid = c.req.param('jid');
@@ -966,6 +1028,8 @@ app.post('/api/contacts/:jid/status', async (c) => {
   try { body = await c.req.json(); } catch {}
   const status = ['ai', 'human', 'closed'].includes(body.status) ? body.status : null;
   if (!status) return c.json({ error: 'status 不合法' }, 400);
+  // 总开关语义：AI 接待总开关关闭时，不允许把单个客户交还 AI（所有对话都显示 AI 接待关）
+  if (status === 'ai' && String(db.getSetting('ai_global')) !== '1') return c.json({ error: 'AI 接待总开关已关闭，请先在设置中打开总开关' }, 409);
   const patch = { status };
   if (status === 'ai') {
     if(curContact.alert_kind&&curContact.alert_kind!=='verification')return c.json({error:'请先在外贸业务中处理本次人工接管待办，再交还 AI。'},409);
@@ -1007,6 +1071,8 @@ app.post('/api/contacts/:jid/followup', async (c) => {
   try { body = await c.req.json(); } catch {}
   if (body.enabled === undefined) return c.json({ error: '缺少 enabled' }, 400);
   const enabled = body.enabled === true || body.enabled === 1 || body.enabled === '1';
+  if (enabled && String(db.getSetting('ai_followup_enabled')) !== '1') return c.json({ error: '沉默跟进总开关已关闭，请先在设置中打开总开关' }, 409);
+  if (enabled && String(db.getSetting('ai_global')) !== '1') return c.json({ error: 'AI 接待总开关已关闭，请先打开 AI 接待总开关' }, 409);
   const maxF = Math.max(1, Math.min(10, Number(db.allSettings().ai_max_followups) || 3));
   if(enabled&&(cur.ai_followup_hold_reason==='customer_stop'||(cur.alert_kind&&cur.alert_kind!=='verification')))return c.json({error:'停联或人工接管任务未完成，不能开启沉默跟进。'},409);
   if (enabled && (Number(cur.ai_followup_done || 0) === 1 || (Number(cur.ai_followups) || 0) >= maxF)) {
@@ -1043,7 +1109,7 @@ app.post('/api/send', async (c) => {
   try { body = await c.req.json(); } catch {}
   if (!contactInScope(c, db.getContact(body.jid))) return c.json({ error: '联系人不存在或不在你的客户范围内' }, 404);
   try {
-    const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '', direct: body.direct === true || body.direct === '1' });
+    const res = await humanSend(body.jid, body.text, { replyTo: body.replyTo || '', direct: body.direct === true || body.direct === '1', accountId: String(body.accountId || '').trim() });
     return c.json({ ok: true, ...res });
   } catch (e) {
     return c.json({ error: e.message }, 400);
@@ -1074,8 +1140,59 @@ app.post('/api/send-media', async (c) => {
       caption: String(fd.get('caption') || ''), replyTo: String(fd.get('replyTo') || ''),
       direct: String(fd.get('direct') || '') === '1' || String(fd.get('direct') || '') === 'true',
       ptt: String(fd.get('ptt') || '') === '1',
+      accountId: String(fd.get('accountId') || '').trim(),
     });
     return c.json({ ok: true, ...res });
+  } catch (e) {
+    return c.json({ error: e.message || '发送失败' }, 400);
+  }
+});
+
+// ---------- 产品库资料发送：选择 WhatsApp 账号 + 客户，网页资料发链接卡片、图片资料发实拍图 ----------
+app.post('/api/products/send', async (c) => {
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const jid = String(body.jid || '').trim();
+  if (!jid || !contactInScope(c, db.getContact(jid))) return c.json({ error: '请选择客户（联系人不存在或不在你的客户范围内）' }, 404);
+  const accountId = String(body.accountId || '').trim();
+  if (accountId && !waAccInScope(c, accountId)) return c.json({ error: '所选 WhatsApp 账号不在你的可用范围内' }, 403);
+  if (!accountId) return c.json({ error: '请选择要发送的 WhatsApp 账号' }, 400);
+  const type = body.type === 'image' ? 'image' : 'web';
+  const data = getProductLibraryData();
+  const ind = (data.industries || []).find((x) => x.id === String(body.industryId || ''));
+  if (!ind) return c.json({ error: '产品库行业不存在，请刷新后重试' }, 404);
+  const item = (type === 'image' ? ind.images : ind.web || []).find((x) => x.id === String(body.itemId || ''));
+  if (!item) return c.json({ error: '产品资料不存在，请刷新后重试' }, 404);
+  try {
+    const rawCap = [item.title || '', type === 'web' ? '' : (item.desc || '')].filter(Boolean).join('\n').trim();
+    let cap = '';
+    if (rawCap) {
+      try { const tr = await translateOutgoingText(jid, rawCap, { direct: false }); cap = String(tr.out || '').trim(); } catch (e) { console.warn('[product-send] 文案翻译失败，改为仅发链接/图片:', e.message); }
+    }
+    if (type === 'web') {
+      const url = String(item.url || '').trim();
+      if (!/^https?:\/\//i.test(url)) return c.json({ error: '该网页资料链接无效' }, 400);
+      const text = cap ? `${cap}\n${url}` : url;
+      const res = await humanSend(jid, text, { direct: true, accountId });
+      return c.json({ ok: true, type: 'web', ...res });
+    }
+    const url = String(item.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) return c.json({ error: '该图片资料链接无效' }, 400);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    let resp;
+    try { resp = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': 'Mozilla/5.0 WSAI-ProductSender' } }); }
+    finally { clearTimeout(timer); }
+    if (!resp.ok) return c.json({ error: `产品图片下载失败（HTTP ${resp.status}）` }, 400);
+    const mime = String(resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!mime.startsWith('image/')) return c.json({ error: '该图片资料地址返回的不是图片，无法发送' }, 400);
+    const len = Number(resp.headers.get('content-length') || 0);
+    if (len > 15 * 1024 * 1024) return c.json({ error: '产品图片超过 15MB，无法发送' }, 413);
+    const buffer = Buffer.from(await resp.arrayBuffer());
+    if (buffer.length > 15 * 1024 * 1024) return c.json({ error: '产品图片超过 15MB，无法发送' }, 413);
+    const ext = mime.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'jpg';
+    const res = await humanSendMedia(jid, { buffer, mimetype: mime, fileName: `product-${item.id || Date.now()}.${ext}`, kind: 'image', caption: cap, direct: true, accountId });
+    return c.json({ ok: true, type: 'image', ...res });
   } catch (e) {
     return c.json({ error: e.message || '发送失败' }, 400);
   }
@@ -1356,6 +1473,8 @@ app.post('/api/settings', async (c) => {
     }
   }
   const allow = ['ai_global', 'moq', 'moq_style', 'moq_order', 'a_min_score', 'company', 'extra_prompt', 'kb_notes', 'sample_policy', 'ai_followup_enabled', 'ai_followup_after_min', 'ai_max_followups', 'llm_model_chat', 'llm_model_translate', 'llm_model_chat_fallback', 'llm_model_translate_fallback', 'llm_thinking', 'wechat_id', 'agent_name', 'agent_name_en'];
+  const prevAiGlobal = String(db.getSetting('ai_global') ?? '0') === '1';
+  const prevFollowEnabled = String(db.getSetting('ai_followup_enabled') ?? '0') === '1';
   for (const k of allow) {
     if (body[k] === undefined) continue;
     let v = typeof body[k] === 'object' ? JSON.stringify(body[k]) : String(body[k]);
@@ -1401,6 +1520,28 @@ app.post('/api/settings', async (c) => {
     }
     db.setSetting(k, v);
   }
+  // 总开关语义：总开关只要发生切换，所有已有对话一律回到「关」；
+  // 之后新产生的对话才按当前总开关初始化（总开→新对话默认开；总关→新对话默认关），绝不批量重开老对话。
+  const nextAiGlobal = String(db.getSetting('ai_global') ?? '0') === '1';
+  const nextFollowEnabled = String(db.getSetting('ai_followup_enabled') ?? '0') === '1';
+  let masterResetCount = 0;
+  let masterChanged = false;
+  if (body.ai_global !== undefined && prevAiGlobal !== nextAiGlobal) {
+    masterResetCount = db.resetAllContactsAiMasterOff();
+    cancelAllScheduledAi();
+    masterChanged = true;
+  }
+  if (body.ai_followup_enabled !== undefined && prevFollowEnabled !== nextFollowEnabled) {
+    masterResetCount += db.resetAllContactsFollowupMasterOff();
+    masterChanged = true;
+  }
+  if (masterChanged && masterResetCount > 0) {
+    const fresh = publicSettings();
+    ssePublish('settings', { ai_global: fresh.ai_global, ai_followup_enabled: fresh.ai_followup_enabled, masterResetCount });
+  } else if (body.ai_global !== undefined || body.ai_followup_enabled !== undefined) {
+    const fresh = publicSettings();
+    ssePublish('settings', { ai_global: fresh.ai_global, ai_followup_enabled: fresh.ai_followup_enabled, masterResetCount: 0 });
+  }
   // 兼容新旧字段：moq 始终同步 moq_style（每款起订量）
   if (body.moq_style !== undefined) db.setSetting('moq', db.getSetting('moq_style'));
   else if (body.moq !== undefined) db.setSetting('moq_style', db.getSetting('moq'));
@@ -1409,7 +1550,7 @@ app.post('/api/settings', async (c) => {
   const kbNotesChanged = body.kb_notes !== undefined || body.extra_prompt !== undefined;
   if (kbNotesChanged) scheduleKbBackup('kb-notes');
   const kbBackup = kbNotesChanged ? getKbBackupStatus() : null;
-  return c.json({ ok: true, settings: publicSettings(), ...(kbBackup ? { kbBackupQueued: !!kbBackup.enabled, kbBackup, giteeBackupQueued: !!kbBackup.enabled, giteeBackup: kbBackup } : {}) });
+  return c.json({ ok: true, settings: publicSettings(), masterResetCount, ...(kbBackup ? { kbBackupQueued: !!kbBackup.enabled, kbBackup, giteeBackupQueued: !!kbBackup.enabled, giteeBackup: kbBackup } : {}) });
 });
 
 // ---------- 模型服务：目录 / 测试 ----------

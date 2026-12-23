@@ -168,7 +168,22 @@ function knownVal(v) {
 function knownRole(s) { const v = knownVal(s?.role); return v ? (ROLE_LABEL[v] || '') : ''; }
 function knownTimeline(s) { const v = knownVal(s?.timeline); return v ? (TL_LABEL[v] || '') : ''; }
 function langLabel(c) { const v = knownVal(c?.lang); return v ? v.toUpperCase() : ''; }
-function statusLabel(c) { const v = knownVal(c?.status); return STATUS_LABEL[v] || (v ? v : '待跟进'); }
+function aiGlobalOn() { return String(state.settings?.ai_global ?? '1') === '1'; }
+function followupGlobalOn() { return String(state.settings?.ai_followup_enabled ?? '1') === '1'; }
+/** 总开关语义：AI 接待总开关关闭时，任何客户的 AI 接待都视为关；总开关打开时按单个客户状态显示 */
+function effectiveAiOn(c) { return aiGlobalOn() && c?.status === 'ai'; }
+/** 总开关语义：沉默跟进必须同时满足总开关开、AI 接待生效、单客开关开且未跟满 */
+function effectiveFollowupOn(c) {
+  return followupGlobalOn() && effectiveAiOn(c) && Number(c?.ai_followup_on ?? 0) === 1 && Number(c?.ai_followup_done || 0) !== 1;
+}
+function statusLabel(c) {
+  const v = knownVal(c?.status);
+  const base = STATUS_LABEL[v] || (v ? v : '待跟进');
+  if (!aiGlobalOn()) return 'AI 接待关（总开关关）';
+  if (v === 'ai') return base;
+  if (v === 'human') return 'AI 接待关（人工跟进）';
+  return base;
+}
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const EMOJIS = ['😀','😁','😂','🤣','😊','😇','🙂','😉','😍','🥰','😘','😜','🤝','👍','👎','👏','🙏','💪','🔥','✨','🎉','✅','❌','⏰','📌','📝','📎','📄','🖼️','🎥','🎤','💰','💵','🛒','📦','🚚','✈️','🌍','📱','💬','❤️','🧡','💛','💚','💙','💜','🤍','😮','😢','😭','😡','🤔','😴','🤗','🤩','😎','🙌','👌','🤙'];
 const EMOJI_GROUPS = {
@@ -529,6 +544,14 @@ async function loadContacts(force = false) {
     state.contactsEtag = data.etag || '';
     state.contacts = data.contacts || [];
     state.stats = data.stats || {};
+    // 联系人列表刷新后同步当前打开的会话（总开关重置/状态变更后，header 与侧栏必须立即一致）
+    if (state.currentJid) {
+      const cur = state.contacts.find((x) => x.jid === state.currentJid);
+      if (cur) applyCurrentContactSnapshot(cur);
+      else if (force) api(`/api/contacts/${encodeURIComponent(state.currentJid)}`).then((r) => {
+        if (r?.contact && state.currentJid === r.contact.jid) applyCurrentContactSnapshot(r.contact);
+      }).catch(() => {});
+    }
     renderContacts();
     saveContactsCache();
     if (state.view === 'customers') loadCustomers();
@@ -1102,6 +1125,7 @@ function renderProducts() {
       <div class="prod-card-foot">
         <span class="prod-tags">${esc(it.tags || '网页推荐')}</span>
         <div class="prod-ops">
+          <button type="button" class="btn sm primary" data-prodsend="web" data-id="${esc(it.id)}">发送</button>
           <button type="button" class="btn sm" data-prodedit="web" data-id="${esc(it.id)}">编辑</button>
           <button type="button" class="btn sm kb-del" data-proddel="web" data-id="${esc(it.id)}">删除</button>
         </div>
@@ -1120,6 +1144,7 @@ function renderProducts() {
         <div class="prod-card-foot">
           <span class="prod-tags">${esc(it.tags || '图片推荐')}</span>
           <div class="prod-ops">
+            <button type="button" class="btn sm primary" data-prodsend="image" data-id="${esc(it.id)}">发送</button>
             <button type="button" class="btn sm" data-prodedit="image" data-id="${esc(it.id)}">编辑</button>
             <button type="button" class="btn sm kb-del" data-proddel="image" data-id="${esc(it.id)}">删除</button>
           </div>
@@ -1230,6 +1255,107 @@ async function setProductMode(mode) {
   } catch (e) { toast('切换失败：' + e.message); }
   finally { state.products.busy = false; }
 }
+
+// ---------- 产品库：选择 WhatsApp 账号 + 客户发送产品资料 ----------
+function fillProductSendCustomers() {
+  const sel = $('#prodSendCust');
+  if (!sel) return;
+  const q = String($('#prodSendSearch')?.value || '').trim().toLowerCase();
+  const prev = sel.value || state.currentJid || '';
+  const list = (state.contacts || []).filter((c) => {
+    if (!q) return true;
+    const hay = [displayName(c), c.phone, c.country, c.code, c.name, c.first_name, c.last_name, c.jid].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  }).sort((a, b) => Number(b.last_ts || 0) - Number(a.last_ts || 0));
+  sel.innerHTML = list.length ? list.map((c) => {
+    const sub = [c.code, c.country, c.phone].filter(Boolean).join(' · ');
+    return `<option value="${esc(c.jid)}">${esc(displayName(c))}${sub ? ' — ' + esc(sub) : ''}</option>`;
+  }).join('') : '<option value="" disabled>没有匹配的客户</option>';
+  if (list.some((c) => c.jid === prev)) sel.value = prev;
+  else if (state.currentJid && list.some((c) => c.jid === state.currentJid)) sel.value = state.currentJid;
+  else if (list[0]) sel.value = list[0].jid;
+}
+function fillProductSendAccounts() {
+  const sel = $('#prodSendAcc');
+  const hint = $('#prodSendAccHint');
+  if (!sel) return;
+  const accs = Array.isArray(state.waAccounts) ? state.waAccounts : [];
+  const prev = sel.value || state.accFilter || '';
+  if (!accs.length) {
+    sel.innerHTML = '<option value="">暂无可用 WhatsApp 账号</option>';
+    if (hint) hint.textContent = '当前账号没有绑定任何 WhatsApp 账号，请先在「团队与权限」中配置';
+    return;
+  }
+  sel.innerHTML = '<option value="">请选择发送账号…</option>' + accs.map((a) => {
+    const st = a.wa?.state === 'connected' ? '已连接' : (WA_STATE_TXT[a.wa?.state]?.[0] || '未连接');
+    const me = a.wa?.me ? ` · ${String(a.wa.me).split(':')[0]}` : '';
+    return `<option value="${esc(a.id)}">${esc(a.name || a.id)}（${st}${me}）</option>`;
+  }).join('');
+  const cur = state.contacts?.find((x) => x.jid === (state.currentJid || ''));
+  const wanted = [prev, cur?.source_account_id || '', accs.find((a) => a.wa?.state === 'connected')?.id || '', accs[0].id].find((id) => id && accs.some((a) => a.id === id));
+  sel.value = wanted || '';
+  if (hint) hint.textContent = accs.length > 1 ? '可指定任意已连接的 WhatsApp 账号发送（未连接账号无法发送）' : '当前仅配置了一个 WhatsApp 账号';
+  const cust = $('#prodSendCust');
+  if (cust && cust.value && !sel.value) {
+    const cc = state.contacts?.find((x) => x.jid === cust.value);
+    if (cc?.source_account_id && accs.some((a) => a.id === cc.source_account_id)) sel.value = cc.source_account_id;
+  }
+}
+function openProductSendModal(type, id) {
+  const ind = prodIndustry();
+  const item = ind && prodItemById(ind, type, id);
+  if (!ind || !item) { toast('产品资料不存在，请刷新后重试'); return; }
+  state.products.sending = { industryId: ind.id, type: type === 'image' ? 'image' : 'web', itemId: item.id, item };
+  const preview = $('#prodSendPreview');
+  if (preview) {
+    const kind = type === 'image' ? '图片资料' : '网页资料';
+    preview.innerHTML = type === 'image'
+      ? `<img src="${esc(item.url)}" alt="${esc(item.title || '产品图片')}" referrerpolicy="no-referrer" loading="lazy"><div><span class="prod-send-kind">${kind}</span><b>${esc(item.title || '未命名图片')}</b><p>${esc(item.desc || '实拍 / 款式推荐图')}</p><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a></div>`
+      : `<span class="prod-send-ic">🔗</span><div><span class="prod-send-kind">${kind}</span><b>${esc(item.title || '未命名网页')}</b><p>${esc(item.desc || '暂无说明')}</p><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.url)}</a></div>`;
+  }
+  const msg = $('#prodSendMsg'); if (msg) msg.textContent = '';
+  const go = $('#prodSendGo'); if (go) { go.disabled = false; go.textContent = '发送'; }
+  const search = $('#prodSendSearch'); if (search) search.value = '';
+  const accSel = $('#prodSendAcc'); if (accSel) accSel.value = '';
+  const custSel = $('#prodSendCust'); if (custSel) custSel.value = state.currentJid || '';
+  fillProductSendAccounts();
+  fillProductSendCustomers();
+  if (state.currentJid) {
+    const cc = state.contacts?.find((x) => x.jid === state.currentJid);
+    if (cc?.source_account_id && accSel && state.waAccounts?.some((a) => a.id === cc.source_account_id)) accSel.value = cc.source_account_id;
+  }
+  showModal('productSendModal');
+  setTimeout(() => { try { $('#prodSendSearch')?.focus(); } catch {} }, 30);
+}
+async function submitProductSend() {
+  const snd = state.products.sending;
+  if (!snd || state.products.busy) return;
+  const jid = String($('#prodSendCust')?.value || '');
+  const accountId = String($('#prodSendAcc')?.value || '');
+  const msg = $('#prodSendMsg');
+  if (!accountId) { if (msg) msg.textContent = '请选择要发送的 WhatsApp 账号'; return; }
+  if (!jid) { if (msg) msg.textContent = '请选择要发送的客户'; return; }
+  const btn = $('#prodSendGo');
+  state.products.busy = true; if (btn) { btn.disabled = true; btn.textContent = '发送中…'; }
+  try {
+    await api('/api/products/send', { method: 'POST', body: { industryId: snd.industryId, type: snd.type, itemId: snd.itemId, jid, accountId } });
+    const cust = state.contacts?.find((x) => x.jid === jid);
+    const acc = state.waAccounts?.find((a) => a.id === accountId);
+    hideModal('productSendModal');
+    state.products.sending = null;
+    toast(`已通过「${acc?.name || accountId}」发送给 ${cust ? displayName(cust) : '客户'}`, 4200);
+    if (state.currentJid === jid) {
+      state.threadSig = '';
+      fastPollThread(30000);
+      loadThread(true);
+    }
+    loadContacts(true);
+  } catch (e) {
+    if (msg) msg.textContent = e.message || '发送失败';
+    toast(e.message || '发送失败', 4600);
+    if (btn) { btn.disabled = false; btn.textContent = '发送'; }
+  } finally { state.products.busy = false; }
+}
 function openIndustryEditor(action) {
   const ind = prodIndustry();
   if (action === 'update' && !ind) return;
@@ -1323,16 +1449,30 @@ $('#prodIndustries')?.addEventListener('click', (e) => {
   api('/api/kb/products', { method: 'POST', body: { action: 'active', id } }).then((r) => { if (state.products.data) state.products.data.activeIndustry = id; }).catch(() => {});
 });
 $('#prodWebList')?.addEventListener('click', (e) => {
+  const send = e.target.closest('[data-prodsend]'); if (send) { openProductSendModal(send.dataset.prodsend, send.dataset.id); return; }
   const edit = e.target.closest('[data-prodedit]'); if (edit) { openProductEditor('update', edit.dataset.prodedit, edit.dataset.id); return; }
   const del = e.target.closest('[data-proddel]'); if (del) deleteProductItem(del.dataset.proddel, del.dataset.id);
 });
 $('#prodImageList')?.addEventListener('click', (e) => {
+  const send = e.target.closest('[data-prodsend]'); if (send) { openProductSendModal(send.dataset.prodsend, send.dataset.id); return; }
   const edit = e.target.closest('[data-prodedit]'); if (edit) { openProductEditor('update', edit.dataset.prodedit, edit.dataset.id); return; }
   const del = e.target.closest('[data-proddel]'); if (del) deleteProductItem(del.dataset.proddel, del.dataset.id); return;
   const view = e.target.closest('[data-prodview]');
   if (view) { const ind = prodIndustry(); const it = ind && prodItemById(ind, 'image', view.dataset.prodview); if (it?.url) window.open(it.url, '_blank', 'noopener'); }
 });
 $('#prodUrl')?.addEventListener('input', prodModalSetPreview);
+$('#prodSendSearch')?.addEventListener('input', fillProductSendCustomers);
+$('#prodSendCust')?.addEventListener('change', () => {
+  const jid = $('#prodSendCust')?.value || '';
+  const cc = state.contacts?.find((x) => x.jid === jid);
+  const accSel = $('#prodSendAcc');
+  if (accSel && !accSel.value && cc?.source_account_id && state.waAccounts?.some((a) => a.id === cc.source_account_id)) accSel.value = cc.source_account_id;
+});
+$('#prodSendGo')?.addEventListener('click', submitProductSend);
+$('#prodSendCancel')?.addEventListener('click', () => { state.products.sending = null; hideModal('productSendModal'); });
+$('#productSendModal')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget || e.target.closest('[data-close="productSendModal"]')) { state.products.sending = null; hideModal('productSendModal'); }
+});
 $('#prodEditSave')?.addEventListener('click', saveProductItem);
 $('#prodEditCancel')?.addEventListener('click', () => { state.products.editing = null; hideModal('productEditModal'); });
 $('#productEditModal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) { state.products.editing = null; hideModal('productEditModal'); } });
@@ -1350,7 +1490,9 @@ function renderCustomers() {
     if (f === 'tagged' && !tagsOf(c).length) return false;
     if (f === 'saved' && !isWaAdded(c)) return false;
     if (['A', 'B', 'C'].includes(f) && c.grade !== f) return false;
-    if (['ai', 'human', 'closed'].includes(f) && c.status !== f) return false;
+    if (f === 'ai') { if (!effectiveAiOn(c)) return false; }
+    else if (f === 'human') { if (c.status === 'closed' || effectiveAiOn(c)) return false; }
+    else if (f === 'closed') { if (c.status !== 'closed') return false; }
     if (stage && (c.stage || 'new') !== stage) return false;
     if (q) {
       const hay = `${c.code || ''} ${c.name || ''} ${c.first_name || ''} ${c.last_name || ''} ${c.phone || ''} ${c.country || ''} ${c.summary || ''} ${c.note || ''} ${c.tags || ''} ${c.country_code || ''}`.toLowerCase();
@@ -1386,7 +1528,9 @@ function renderCustomers() {
   body.innerHTML = list.map((c) => {
     const lt = localTimeStr(c.tz);
     const tg = customerTagsCell(c);
-    const stLabel = c.status === 'ai' ? '<span class="tag ai">AI 代聊中</span>' : c.status === 'human' ? '<span class="tag human">人工跟进</span>' : '<span class="tag closed">已结束</span>';
+    const stLabel = !aiGlobalOn()
+          ? (c.status === 'closed' ? '<span class="tag closed">已结束</span>' : '<span class="tag closed">AI 接待关</span>')
+          : (c.status === 'ai' ? '<span class="tag ai">AI 代聊中</span>' : c.status === 'human' ? '<span class="tag human">AI 接待关 · 人工跟进</span>' : '<span class="tag closed">已结束</span>');
     const stageKey = c.stage || 'new';
     const stageTag = `<span class="stage-tag st-${stageKey}">${esc(STAGE_LABEL[stageKey] || stageKey)}</span>`;
     const fu = c.follow_up_at
@@ -1589,7 +1733,7 @@ const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没
 const contactCardNodes = new Map(); // jid -> { sig, el }，按 jid 增量更新 DOM：只替换真正变化的卡片
 let contactCardOrder = [];
 function contactCardSig(c, due) {
-  return [state.hideCountry ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+  return [state.hideCountry ? 1 : 0, due ? 1 : 0, aiGlobalOn() ? 1 : 0, followupGlobalOn() ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.ai_followup_on ?? 0, c.ai_followup_done || 0, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
 }
 function contactCardHtml(c, due) {
   const sig = contactCardSig(c, due);
@@ -1605,9 +1749,11 @@ function contactCardHtml(c, due) {
   else if (c.needs_human) tags.push('<span class="tag todo">待处理</span>');
   if (isWaAdded(c)) tags.push('<span class="tag saved">已添加联系人</span>');
   if (c.source_ad) tags.push('<span class="tag ad">广告</span>');
-  if (c.status === 'ai') tags.push('<span class="tag ai">AI</span>');
-  else if (c.status === 'human') tags.push('<span class="tag human">人工</span>');
-  else tags.push('<span class="tag closed">结束</span>');
+  if (effectiveAiOn(c)) tags.push('<span class="tag ai">AI</span>');
+  else tags.push('<span class="tag closed">AI接待关</span>');
+  tags.push(effectiveFollowupOn(c) ? '<span class="tag ai">沉默跟进开</span>' : '<span class="tag closed">沉默跟进关</span>');
+  if (c.status === 'closed') tags.push('<span class="tag closed">结束</span>');
+  else if (aiGlobalOn() && c.status === 'human') tags.push('<span class="tag human">人工</span>');
   const unreadCount = Math.max(0, Number(c.unread) || 0);
   const unreadBadge = unreadCount ? `<span class="unread-badge" title="${unreadCount} 条未读消息" aria-label="${unreadCount} 条未读消息">${unreadCount > 99 ? '99+' : unreadCount}</span>` : '';
   const lt = localTimeStr(c.tz);
@@ -2022,7 +2168,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
-    const psig = `${state.hideCountry ? 1 : 0}|${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.lost_reason || ''}|${c.profile_ts || 0}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
+    const psig = `${state.hideCountry ? 1 : 0}|${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 0}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.lost_reason || ''}|${c.profile_ts || 0}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${aiGlobalOn() ? 1 : 0}|${followupGlobalOn() ? 1 : 0}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -2087,12 +2233,13 @@ function renderChatHeader() {
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
-  const hsig = `${state.hideCountry ? 1 : 0}|${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}`;
+  const hsig = `${state.hideCountry ? 1 : 0}|${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 0}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${aiGlobalOn() ? 1 : 0}|${followupGlobalOn() ? 1 : 0}`;
   salesCue(c);
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
   const av = $('#chatAvatar');
-  if (av) av.innerHTML = avatarHtml(c, 'lg');
+  const avSig = `${c.jid}|${displayName(c)}|${c.code || ''}`;
+  if (av && state.avatarSig !== avSig) { state.avatarSig = avSig; av.innerHTML = avatarHtml(c, 'lg'); }
   $('#chatName').textContent = displayName(c);
   const b = $('#chatBadge');
   if (b && b.tagName === 'SELECT') {
@@ -2108,19 +2255,26 @@ function renderChatHeader() {
     b.style.display = c.grade ? 'inline-block' : 'none';
   }
   $('#chatSub').textContent = sub;
-  $('#btnTakeover').classList.toggle('hidden', c.status === 'human');
-  $('#btnResume').classList.toggle('hidden', c.status === 'ai');
+  const gAi = aiGlobalOn();
+  const aiOn = effectiveAiOn(c);
+  $('#btnTakeover')?.classList.toggle('hidden', !aiOn);
+  $('#btnResume')?.classList.toggle('hidden', !gAi || aiOn);
   const fbtn = $('#btnFollowToggle');
   if (fbtn) {
-    const on = Number(c.ai_followup_on ?? 1) !== 0;
+    const gFollow = followupGlobalOn();
+    const rawOn = Number(c.ai_followup_on ?? 0) === 1;
+    const on = effectiveFollowupOn(c);
     const done = Number(c.ai_followup_done || 0) === 1;
     fbtn.textContent = done ? '沉默跟进: 已满' : (on ? '沉默跟进: 开' : '沉默跟进: 关');
     fbtn.classList.toggle('primary-ghost', on && !done);
     fbtn.classList.toggle('off', !on || done);
-    fbtn.disabled = done;
+    fbtn.disabled = done || !gAi || !gFollow || c.status !== 'ai';
     fbtn.title = done
       ? '该客户累计自动跟进已达设置上限，永久不再自动沉默跟进（客户来消息时 AI 仍正常回复）'
-      : (c.status !== 'ai' ? '当前未处于 AI 接待状态，开关将在交还 AI 后生效' : '点击切换该客户的自动沉默跟进开关');
+      : !gAi ? 'AI 接待总开关已关闭，所有对话的 AI 接待和沉默跟进均为关；只有之后的新对话才默认开启'
+      : !gFollow ? '沉默跟进总开关已关闭，所有对话均为关；请先到设置中打开总开关'
+      : c.status !== 'ai' ? '当前 AI 接待为关，沉默跟进不生效；请先点「交还 AI」'
+      : (rawOn ? '点击关闭该客户的自动沉默跟进开关' : '点击开启该客户的自动沉默跟进开关');
   }
 }
 
@@ -2249,8 +2403,11 @@ function adCardHtml(ad) {
 
 function followupInfoText(c) {
   let s = `${c.ai_followups || 0} 次`;
+  if (!followupGlobalOn()) return s + ' · 总开关已关闭（所有对话均为关）';
   if (Number(c.ai_followup_done || 0) === 1) return s + ' · 已达上限（永久停止）';
-  if (Number(c.ai_followup_on ?? 1) === 0) return s + ' · 单客开关已关闭';
+  if (!aiGlobalOn()) return s + ' · AI 接待总开关已关闭';
+  if (c.status !== 'ai') return s + ' · AI 接待关（人工跟进）';
+  if (Number(c.ai_followup_on ?? 0) !== 1) return s + ' · 单客开关已关闭';
   if (c.ai_followup_hold) {
     const reason = { future_appointment: '客户约定以后再聊', customer_stop: '客户明确拒绝', human_takeover: '人工接管中', no_new_value:'无新增信息，等客户来信', unsafe_followup:'内容待人工复核' }[c.ai_followup_hold_reason] || '等待中';
     return `${s} · 已暂停（${reason}）`;
@@ -2271,7 +2428,8 @@ function renderInfoPanel() {
     state.hideCountry ? 1 : 0,
     c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
     c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
-    c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at, c.ai_followup_on ?? 1, c.ai_followup_done || 0, c.ai_followup_hold || 0, c.ai_followup_hold_reason || '',
+    c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at, c.ai_followup_on ?? 0, c.ai_followup_done || 0, c.ai_followup_hold || 0, c.ai_followup_hold_reason || '',
+    aiGlobalOn() ? 1 : 0, followupGlobalOn() ? 1 : 0,
     c.lost_reason || '', c.lost_ts || 0, c.profile_ts || 0,
     c.phone, s, (state.events || []).length, (state.events || [])[0]?.id || '', (state.events || []).map((ev) => `${ev.id}:${ev.ts}`).slice(0, 3).join(','),
     (state.starred || []).map((m) => m.id).join(','),
@@ -2334,7 +2492,7 @@ function renderInfoPanel() {
     ${(c.note || can('chat')) ? `<div class="wb-note-card">
       <div class="wb-note-title"><span>客户备注（业务员跟进）</span><span>${c.note ? (c.note_manual ? '人工备注' : 'AI 备注') : '快速记录'}</span></div>
       <textarea id="wbQuickNote" maxlength="1500" ${can('chat') ? '' : 'disabled'} placeholder="客户背景、偏好款式、预算、报价要点、注意事项…">${esc(c.note || '')}</textarea>
-      <div class="wb-note-foot"><span id="wbQuickNoteMsg" class="muted">保存后同步到客户列表，人工保存后 AI 不再覆盖</span>${can('chat') ? `<button type="button" id="wbQuickNoteSave" class="wb-note-save">保存备注</button>` : ''}</div>
+      <div class="wb-note-foot"><span id="wbQuickNoteMsg" class="muted">保存后同步到客户列表，人工保存后 AI 不再覆盖</span><span class="wb-note-acts">${can('chat') ? `<button type="button" id="wbQuickNoteAI" class="wb-note-ai" title="读取该客户全部来回对话，让 AI 提炼重点并一键生成备注">✨ 提炼对话重点</button><button type="button" id="wbQuickNoteSave" class="wb-note-save">保存备注</button>` : ''}</span></div>
     </div>` : ''}
     ${ad ? `<div class="info-sec">客户来源广告</div>${adCardHtml(ad)}` : ''}
 
@@ -2408,8 +2566,10 @@ function renderInfoPanel() {
     </label>
     <label class="pf-row"><span>标签</span><input id="pfTags" maxlength="200" placeholder="多个标签用逗号分隔" value="${esc(c.tags || '')}"></label>
     <div class="pf-tag-presets">${TAGS_PRESET.map((t) => `<button type="button" class="mini-tag pf-tag-btn" data-tag="${esc(t)}">+ ${esc(t)}</button>`).join('')}</div>
-    <label class="pf-row col"><span>客户备注 <span class="muted sm">${c.note_manual ? '人工编辑，AI 不再覆盖' : '由 AI 自动维护，手动修改后锁定'}</span></span>
-      <textarea id="pfNote" rows="3" maxlength="1500" placeholder="客户背景、需求细节、报价记录、注意事项…">${esc(c.note || '')}</textarea></label>
+    <div class="pf-row col">
+      <span class="pf-note-head"><span>客户备注 <span class="muted sm">${c.note_manual ? '人工编辑，AI 不再覆盖' : '由 AI 自动维护，手动修改后锁定'}</span></span>${can('chat') ? `<button type="button" class="btn sm pf-note-ai" id="pfNoteAI" title="读取该客户全部来回对话，提炼重点并生成备注">✨ 提炼对话重点</button>` : ''}</span>
+      <textarea id="pfNote" rows="4" maxlength="1500" placeholder="客户背景、需求细节、报价记录、注意事项…">${esc(c.note || '')}</textarea>
+    </div>
     <label class="pf-row"><span>下次跟进</span><input id="pfFollowAt" type="datetime-local" value="${toLocalInput(c.follow_up_at)}"></label>
     <div class="pf-quick">
       <button class="btn sm" id="fuTom">明天上午</button>
@@ -2560,6 +2720,39 @@ function renderInfoPanel() {
       loadThread(true);
     } catch (e) { toast(e.message); }
   });
+  // 一键提炼对话重点 → 生成并保存客户备注
+  const runNoteSummarize = async (jid, btn, after) => {
+    if (!jid || !btn || btn.disabled) return;
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '提炼中…';
+    const active = $('#wbQuickNoteAI') === btn ? $('#wbQuickNoteMsg') : null;
+    if (active) active.textContent = '正在读取全部对话并提炼重点…';
+    try {
+      const r = await api(`/api/contacts/${encodeURIComponent(jid)}/note/summarize`, { method: 'POST' });
+      if (Array.isArray(state.contacts)) {
+        const i = state.contacts.findIndex((x) => x.jid === jid);
+        if (i >= 0 && r.contact) state.contacts[i] = { ...state.contacts[i], ...r.contact };
+      }
+      if (state.currentJid === jid) {
+        if (r.contact) state.contact = { ...(state.contact || {}), ...r.contact };
+        state.infoSig = ''; state.infoRenderSig = ''; state.infoDirty = false;
+      }
+      if (state.profileContact && state.profileContact.jid === jid && r.contact) state.profileContact = { ...state.profileContact, ...r.contact };
+      after?.(r.note || '');
+      toast(`已根据全部 ${r.total || 0} 条对话提炼并生成备注`, 3800);
+      if (state.currentJid === jid) {
+        state.headerSig = ''; state.contactsSig = '';
+        renderContacts();
+        try { if (state.infoOpen) renderInfoPanel(); } catch {}
+      } else renderContacts();
+    } catch (err) {
+      toast(err.message || '提炼备注失败，请稍后重试', 4600);
+      btn.disabled = false; btn.textContent = oldTxt;
+      if (active) active.textContent = '提炼失败，可重试';
+    }
+  };
+  $('#wbQuickNoteAI')?.addEventListener('click', (e) => runNoteSummarize(c.jid, e.currentTarget));
+  $('#pfNoteAI')?.addEventListener('click', (e) => runNoteSummarize(c.jid, e.currentTarget, (note) => { const ta = $('#pfNote'); if (ta) ta.value = note; }));
   $('#wbQuickNoteSave')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     if (!btn || btn.disabled) return;
@@ -2775,6 +2968,7 @@ function msgCanTranslate(m) {
 function renderMessages() {
   const box = $('#messages');
   if (!box) return;
+  const prevRenderJid = lastRenderedJid;
   const nearBottom = stickBottom || (box.scrollHeight - box.scrollTop - box.clientHeight < 140);
   const curJid = state.currentJid || '';
   const lastMsg = state.messages[state.messages.length - 1];
@@ -2787,25 +2981,27 @@ function renderMessages() {
   }
   lastRenderedJid = curJid;
   lastRenderedLastId = lastId;
-  let html = '';
+  let items = [];
+  const keyPre = curJid + '|';
+  const pushItem = (key, h, extra = {}) => items.push({ key: keyPre + key, html: h, ...extra });
   let lastDate = '';
   let adShown = false;
   const cAd = state.contact ? parseAd({ source_ad: state.contact.source_ad }, []) : null;
   if (state.contact) {
     const ad0 = parseJsonSafe(state.contact.source_ad);
-    if (ad0 && typeof ad0 === 'object' && (ad0.title || ad0.body || ad0.sourceUrl || ad0.ctwaClid)) { html += adCardHtml(ad0); adShown = true; }
+    if (ad0 && typeof ad0 === 'object' && (ad0.title || ad0.body || ad0.sourceUrl || ad0.ctwaClid)) { pushItem('ad:contact', adCardHtml(ad0)); adShown = true; }
   }
   for (const m of state.messages) {
     if (!adShown && m.meta && m.meta !== 'orig' && m.meta.startsWith('{')) {
       const mj = parseJsonSafe(m.meta);
-      if (mj && (mj.title || mj.body || mj.sourceUrl || mj.ctwaClid)) { html += adCardHtml(mj); adShown = true; }
+      if (mj && (mj.title || mj.body || mj.sourceUrl || mj.ctwaClid)) { pushItem('ad:msg:' + m.id, adCardHtml(mj)); adShown = true; }
     }
     const d = new Date(m.ts);
     const dayKey = d.toDateString();
     if (dayKey !== lastDate) {
       lastDate = dayKey;
       const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
-      html += `<div class="msg-day"><span>${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}</span></div>`;
+      pushItem('day:' + dayKey, `<div class="msg-day"><span>${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}</span></div>`);
     }
     const side = m.dir === 'in' ? 'in' : 'out';
     const mediaHtml = mediaHtmlOf(m);
@@ -2871,7 +3067,7 @@ function renderMessages() {
     const reaction = m.reaction ? `<div class="reaction-chip" title="表情回应">${esc(m.reaction)}</div>` : '';
     const flags = `${m.starred ? '<span class="mflag" title="已加星标">★</span>' : ''}${m.pinned ? '<span class="mflag" title="已置顶">📌</span>' : ''}`;
     const more = `<button class="msg-more" data-more="${esc(m.id)}" title="消息操作" aria-label="消息操作">⋯</button>`;
-    html += `<div class="msg-row ${side}" data-mid="${esc(m.id)}">
+    pushItem('msg:' + m.id, `<div class="msg-row ${side}" data-mid="${esc(m.id)}">
       <div class="bubble${m.sender === 'ai' ? ' from-ai' : ''}${q ? ' has-quote' : ''}">
         ${quoteHtml}
         ${mediaHtml}
@@ -2881,21 +3077,55 @@ function renderMessages() {
         <div class="meta">${who ? `<span class="who ${m.sender === 'ai' ? 'who-ai' : ''}">${who}</span>` : ''}${flags}<span class="mtime">${fmtTime(m.ts, false)}</span>${receiptHtml(m)}${more}</div>
         ${reaction}
       </div>
-    </div>`;
+    </div>`, { isMsg: true });
   }
-  const loadingHtml = '<div class="muted" style="text-align:center;margin:auto">正在加载对话…</div>';
-  if (!html && state.threadLoading && !state.messages.length) html = loadingHtml;
-  const finalHtml = html || '<div class="muted" style="text-align:center;margin:auto">还没有消息</div>';
-  const htmlSig = `${state.currentJid || ''}\n${state.starred?.length || 0}\n${finalHtml}`;
+  if (!items.length) pushItem('empty', state.threadLoading && !state.messages.length ? '<div class="muted" style="text-align:center;margin:auto">正在加载对话…</div>' : '<div class="muted" style="text-align:center;margin:auto">还没有消息</div>');
+  const htmlSig = `${curJid}\n${state.starred?.length || 0}\n${state.contact?.source_ad || ''}\n${items.map((it) => it.key + '\u0001' + it.html).join('\u0002')}`;
   if (htmlSig === state.msgSig) return; // 内容没变不重建 DOM（图片不重载、不闪烁）
   state.msgSig = htmlSig;
-  box.innerHTML = finalHtml;
+  // Keyed DOM 复用：只追加新消息/替换真正变化的单条消息，未变化的消息节点（图片、视频、滚动位置）原样保留；
+  // 仅新追加的消息加 msg-new 播放一次气泡动画，避免回执/翻译/SSE 触发整屏气泡重播导致闪动。
+  const sameConvo = prevRenderJid === curJid;
+  const existing = new Map();
+  for (const ch of Array.from(box.children)) { const k = ch.dataset && ch.dataset.mkey; if (k) existing.set(k, ch); }
+  const wantNodes = [];
+  for (const it of items) {
+    let node = existing.get(it.key);
+    if (node && node._wsaiHtml === it.html) {
+      wantNodes.push(node);
+      continue;
+    }
+    const tmp = document.createElement('div');
+    tmp.innerHTML = it.html;
+    const fresh = tmp.firstElementChild;
+    if (!fresh) continue;
+    fresh._wsaiHtml = it.html;
+    fresh.dataset.mkey = it.key;
+    if (!node && it.isMsg && sameConvo) {
+      fresh.classList.add('msg-new');
+      setTimeout(() => { try { fresh.classList.remove('msg-new'); } catch {} }, 300);
+    }
+    if (node) node.replaceWith(fresh);
+    wantNodes.push(fresh);
+  }
+  // 原地顺序校正/追加（不整体重建，避免正在播放的视频/图片被打断）
+  for (let i = 0; i < wantNodes.length; i += 1) {
+    const want = wantNodes[i];
+    const cur = box.children[i];
+    if (cur === want) continue;
+    box.insertBefore(want, cur || null);
+  }
+  while (box.children.length > wantNodes.length) box.removeChild(box.lastElementChild);
+  // 清理已不存在消息的旧节点（更换会话/删除消息时）
+  const aliveKeys = new Set(items.map((it) => it.key));
+  for (const [k, node] of existing) { if (!aliveKeys.has(k) && node.parentNode === box) node.remove(); }
   if (nearBottom) {
     pinToBottom(box);
     stickBottom = true;
     state.scrollUnread = 0;
     resetScrollBottomBtn();
-    requestAnimationFrame(updateScrollBottomBtn);
+    lockOuterScroll();
+    requestAnimationFrame(() => { pinToBottom(box); lockOuterScroll(); updateScrollBottomBtn(); });
   } else {
     updateScrollBottomBtn();
   }
@@ -2905,7 +3135,7 @@ function renderMessages() {
     el.dataset.pinBound = '1';
     const keepBottom = () => {
       if (state.currentJid !== curJid) return;
-      if (stickBottom) pinToBottom(box);
+      if (stickBottom || nearBottom) { stickBottom = true; pinToBottom(box); lockOuterScroll(); }
       requestAnimationFrame(updateScrollBottomBtn);
     };
     if (el.tagName === 'IMG') {
@@ -3713,8 +3943,11 @@ function renderUploadModal() {
       await loadThread(true);
       requestAnimationFrame(() => {
         const box = $('#messages');
-        if (box) pinToBottom(box);
+        stickBottom = true;
+        if (box) { pinToBottom(box); }
+        lockOuterScroll();
         if (lastId) flashMessage(lastId);
+        requestAnimationFrame(() => { if (box) pinToBottom(box); lockOuterScroll(); });
       });
     } catch (e) {
       // 部分成功：只保留尚未发出的文件，避免重复发送
@@ -3878,12 +4111,22 @@ function renderFwdItems(list) {
 }
 
 // ---------- 接管 / 交还 / 资料 ----------
-function showModal(id) { const el = $('#' + id); if (!el) return; el.classList.remove('hidden'); pushUi(); }
+function showModal(id) {
+  const el = $('#' + id); if (!el) return;
+  // 关键：先让当前焦点失焦再弹窗/选文件，避免手机端关闭文件选择器后焦点回到输入框把整体页面顶起
+  try { if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur(); } catch {}
+  el.classList.remove('hidden'); pushUi();
+  requestAnimationFrame(lockOuterScroll);
+}
 function hideModal(id) {
   const el = $('#' + id); if (el) el.classList.add('hidden');
+  try { if (el && document.activeElement && el.contains(document.activeElement) && typeof document.activeElement.blur === 'function') document.activeElement.blur(); } catch {}
   if (id === 'uploadModal' && state.upload) {
     revokeUploadUrls(state.upload);
     state.upload = null;
+  }
+  if (id === 'uploadModal' || id === 'productSendModal' || id === 'productEditModal') {
+    requestAnimationFrame(() => { lockOuterScroll(); if (state.currentJid) requestAnimationFrame(() => { const box = $('#messages'); if (box && stickBottom) pinToBottom(box); }); });
   }
 }
 
@@ -3898,7 +4141,10 @@ $('#btnTakeover').addEventListener('click', async () => {
 $('#btnFollowToggle').addEventListener('click', async () => {
   const c = state.contact;
   if (!c) return;
-  const curOn = Number(c.ai_followup_on ?? 1) !== 0;
+  const curOn = Number(c.ai_followup_on ?? 0) === 1;
+  if (!followupGlobalOn()) return toast('沉默跟进总开关已关闭，请先在设置中打开总开关', 3600);
+  if (!aiGlobalOn()) return toast('AI 接待总开关已关闭，请先打开 AI 接待总开关', 3600);
+  if (!curOn && c.status !== 'ai') return toast('当前客户 AI 接待为关，请先点「交还 AI」再开启沉默跟进', 3600);
   try {
     const r = await api(`/api/contacts/${encodeURIComponent(c.jid)}/followup`, { method: 'POST', body: { enabled: !curOn } });
     if (r.contact) state.contact = r.contact;
@@ -4165,9 +4411,50 @@ function applyCountryVisibility(show, persist = true) {
 }
 
 // ---------- AI 总开关 ----------
+function updateMasterSwitchHint() {
+  const aiOn = aiGlobalOn();
+  const fuOn = followupGlobalOn();
+  const hint = $('#aiGlobalHint');
+  if (hint) {
+    hint.textContent = aiOn
+      ? `总开关：开 · 新对话默认 AI 接待开${fuOn ? '' : ' · 沉默跟进总开关关'}`
+      : `总开关：关 · 全部对话 AI 接待关${fuOn ? '' : ' · 沉默跟进关'}`;
+    hint.classList.toggle('on', aiOn);
+    hint.classList.toggle('off', !aiOn);
+  }
+  const row = $('#aiMainRow');
+  if (row) row.classList.toggle('master-off', !aiOn);
+  const frow = $('#setFollowEnabled')?.closest('label');
+  if (frow) frow.title = fuOn ? '总开关开：仅打开之后新产生的对话默认开启沉默跟进' : '总开关关：所有对话沉默跟进一律显示为关';
+}
+function refreshMasterSwitchUi(opts = {}) {
+  contactCardCache.clear();
+  state.contactsSig = '';
+  state.customersSig = '';
+  state.headerSig = '';
+  state.infoSig = '';
+  state.infoRenderSig = '';
+  state.avatarSig = '';
+  if (!aiGlobalOn()) {
+    if (state.filter === 'ai') {
+      state.filter = 'all';
+      document.querySelectorAll('#chips .chip').forEach((x) => x.classList.toggle('active', x.dataset.filter === 'all'));
+      state.contactsEtag = '';
+      if (!opts.skipContacts) loadContacts(true);
+    }
+    if (state.custFilter === 'ai') state.custFilter = 'all';
+  }
+  applySettings();
+  renderStats();
+  try { renderContacts(); } catch {}
+  if (state.contact) { try { renderChatHeader(); } catch {} }
+  try { if (state.infoOpen && state.contact) renderInfoPanel(); } catch {}
+  if (state.view === 'customers') { try { renderCustomers(); } catch {} }
+}
 function applySettings() {
   const s = state.settings || {};
-  $('#aiGlobal').checked = String(s.ai_global) === '1';
+  const cb = $('#aiGlobal'); if (cb) cb.checked = String(s.ai_global ?? '0') === '1';
+  updateMasterSwitchHint();
   updateUiCountryControl();
 }
 $('#setShowCountry')?.addEventListener('change', (e) => {
@@ -4177,13 +4464,18 @@ $('#setShowCountry')?.addEventListener('change', (e) => {
 });
 $('#aiGlobal').addEventListener('change', async (e) => {
   const on = e.target.checked ? '1' : '0';
+  const prev = state.settings?.ai_global;
+  state.masterSwitchAt = Date.now();
   try {
-    await api('/api/settings', { method: 'POST', body: { ai_global: on } });
-    state.settings.ai_global = on;
-    toast(on === '1' ? 'AI 自动接待已开启' : 'AI 自动接待已全局暂停');
+    const res = await api('/api/settings', { method: 'POST', body: { ai_global: on } });
+    state.settings = { ...state.settings, ...(res?.settings || {}), ai_global: on };
+    refreshMasterSwitchUi({ skipContacts: true });
+    toast(on === '1' ? 'AI 接待总开关已开启：已有对话保持 AI 接待关，之后的新对话默认开启' : 'AI 接待总开关已关闭：所有对话统一显示 AI 接待关', 4500);
+    loadContacts(true);
   } catch (err) {
-    e.target.checked = !e.target.checked;
-    toast(err.message);
+    state.masterSwitchAt = 0;
+    e.target.checked = prev === '1';
+    toast(err.message || '切换失败');
   }
 });
 
@@ -4648,6 +4940,7 @@ $('#btnSaveSettings').addEventListener('click', async () => {
   if (Object.keys(llm_keys).length) body.llm_keys = llm_keys;
   if ($('#llmCustomBase')) body.llm_custom = { baseUrl: $('#llmCustomBase').value.trim(), models: $('#llmCustomModels').value.trim() };
   const oldSaveTxt = saveBtn.textContent;
+  state.masterSwitchAt = Date.now();
   saveBtn.disabled = true; saveBtn.textContent = '保存中…';
   try {
     const res = await api('/api/settings', {
@@ -4655,9 +4948,12 @@ $('#btnSaveSettings').addEventListener('click', async () => {
       body,
     });
     state.settings = { ...state.settings, ...res.settings };
-    toast('设置已保存（下一条回复生效）');
+    refreshMasterSwitchUi({ skipContacts: true });
+    loadContacts(true);
+    if (res?.masterResetCount > 0) toast(`总开关已切换：已有 ${res.masterResetCount} 个对话全部回到关；之后的新对话才按新总开关默认开启`, 5000);
+    else toast('设置已保存（下一条回复生效）');
     $('#settingsModal').classList.add('hidden');
-  } catch (e) { $('#setMsg').textContent = e.message; }
+  } catch (e) { state.masterSwitchAt = 0; $('#setMsg').textContent = e.message; }
   finally { saveBtn.disabled = false; saveBtn.textContent = oldSaveTxt; }
 });
 
@@ -4853,6 +5149,18 @@ function scheduleRenderMessages() {
   if (sseRaf) return;
   sseRaf = requestAnimationFrame(() => { sseRaf = 0; renderMessages(); renderPinBar(); });
 }
+function applyCurrentContactSnapshot(contact) {
+  if (!contact || state.currentJid !== contact.jid) return;
+  const ae = document.activeElement;
+  const busyInfo = state.infoDirty || (ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
+  state.contact = { ...(state.contact || {}), ...contact };
+  const tc = state.threadCache.get(contact.jid);
+  if (tc) tc.contact = state.contact;
+  state.headerSig = '';
+  if (!busyInfo) { state.infoSig = ''; state.infoRenderSig = ''; }
+  try { renderChatHeader(); } catch {}
+  if (!busyInfo && state.infoOpen) { try { renderInfoPanel(); } catch {} }
+}
 function mergeSseContact(contact, opts = {}) {
   if (!contact || !contact.jid) return;
   const jid = contact.jid;
@@ -4889,7 +5197,7 @@ function mergeSseMessage(message, jid) {
   if (i >= 0) state.messages[i] = { ...state.messages[i], ...message };
   else { state.messages.push(message); state.messages.sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0)); }
   state.threadEtag = '';
-  state.msgSig = '';
+  // 不再清空 msgSig：由 renderMessages 的 keyed 对比只更新变化的那一条，避免整屏重绘/气泡重播
   const tc = state.threadCache.get(jid);
   if (tc) { tc.messages = state.messages; tc.etag = ''; tc.contact = state.contact; }
   return true;
@@ -4906,6 +5214,17 @@ function connectEvents() {
   try { sseConn = new EventSource('/api/events'); } catch { return; }
   const es = sseConn;
   sseConn.addEventListener('hello', () => { sseRetry = 0; });
+  sseConn.addEventListener('settings', (e) => {
+    const d = handleSsePayload(e); if (!d) return;
+    const changed = (d.ai_global !== undefined && String(d.ai_global) !== String(state.settings?.ai_global ?? ''))
+      || (d.ai_followup_enabled !== undefined && String(d.ai_followup_enabled) !== String(state.settings?.ai_followup_enabled ?? ''));
+    if (d.ai_global !== undefined) { state.settings = state.settings || {}; state.settings.ai_global = String(d.ai_global); }
+    if (d.ai_followup_enabled !== undefined) { state.settings = state.settings || {}; state.settings.ai_followup_enabled = String(d.ai_followup_enabled); }
+    if ((changed || d.masterResetCount > 0) && Date.now() - (state.masterSwitchAt || 0) > 2000) {
+      refreshMasterSwitchUi({ skipContacts: true });
+      loadContacts(true);
+    } else { applySettings(); }
+  });
   sseConn.addEventListener('contact', (e) => {
     const d = handleSsePayload(e); if (!d || !d.contact) return;
     mergeSseContact(d.contact);
@@ -4944,7 +5263,7 @@ function connectEvents() {
     const d = handleSsePayload(e); if (!d || !d.id) return;
     const apply = (arr) => { const m = (arr || []).find((x) => x.id === d.id); if (m) { m.translated = d.translated || m.translated; return true; } return false; };
     let hit = false;
-    if (state.currentJid === d.jid) { hit = apply(state.messages); if (hit) { state.msgSig = ''; state.threadEtag = ''; scheduleRenderMessages(); } }
+    if (state.currentJid === d.jid) { hit = apply(state.messages); if (hit) { state.threadEtag = ''; scheduleRenderMessages(); } }
     if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) apply(tc.messages); }
   });
   sseConn.addEventListener('refresh', (e) => {

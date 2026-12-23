@@ -4264,7 +4264,7 @@ export async function aiRespond(jid, sendWithPacing, opts = {}) {
   const countSoFar = Number(cFresh.ai_followups) || 0;
   const alreadyDone = Number(cFresh.ai_followup_done || 0) === 1;
   const quotaLeft = !alreadyDone && countSoFar < maxF;
-  const followupOn = Number(cFresh.ai_followup_on ?? 1) !== 0;
+  const followupOn = Number(cFresh.ai_followup_on ?? 0) === 1;
   const doneFlag = (alreadyDone || countSoFar >= maxF) ? 1 : 0;
   const nextAt = (status === 'ai' && !needsHuman && !cAfter.needs_human && !hasReceptionTasks(db,jid) && !waitForCustomer && followupOn && quotaLeft) ? now + minIdleMs : 0;
   const finalHold = waitForCustomer || status === 'human';
@@ -4318,7 +4318,7 @@ function followupBackoff(jid, reason) {
   const delayMin = Math.min(120, 10 * Math.pow(2, Math.min(4, n - 1))); // 10 / 20 / 40 / 80 / 120 分钟
   try {
     const c = db.getContact(jid);
-    if (c && c.status === 'ai' && !c.ai_followup_hold && Number(c.ai_followup_on ?? 1) !== 0 && Number(c.ai_followup_done || 0) !== 1) db.updateContact(jid, { ai_next_followup_at: Date.now() + delayMin * 60000 });
+    if (c && c.status === 'ai' && !c.ai_followup_hold && Number(c.ai_followup_on ?? 0) === 1 && Number(c.ai_followup_done || 0) !== 1) db.updateContact(jid, { ai_next_followup_at: Date.now() + delayMin * 60000 });
   } catch {}
   return delayMin;
 }
@@ -4330,7 +4330,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   if (String(settings.ai_global) !== '1' || String(settings.ai_followup_enabled) !== '1') return { skipped: 'off' };
   const contact = db.getContact(jid);
   if (!contact || contact.status !== 'ai') return { skipped: 'not_ai' };
-  if (Number(contact.ai_followup_on ?? 1) === 0) return { skipped: 'followup_off' };
+  if (Number(contact.ai_followup_on ?? 0) !== 1) return { skipped: 'followup_off' };
   if (Number(contact.ai_followup_done || 0) === 1) return { skipped: 'followup_exhausted' };
   if (db.getOutCountToday() >= config.ai.maxOutPerDay - 2) return { skipped: 'daily_cap' };
   const maxF = Math.max(1, Math.min(10, Number(settings.ai_max_followups) || 3));
@@ -4411,7 +4411,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   // LLM 期间客户可能刚回信 / 人工可能刚接管 / 开关可能被关 / 客户可能已约定未来再聊
   const check = db.getRecentMessages(jid, 1);
   const cNow = db.getContact(jid);
-  if (!cNow || cNow.status !== 'ai' || cNow.ai_followup_hold || Number(cNow.ai_followup_on ?? 1) === 0 || Number(cNow.ai_followup_done || 0) === 1 || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
+  if (!cNow || cNow.status !== 'ai' || cNow.ai_followup_hold || Number(cNow.ai_followup_on ?? 0) !== 1 || Number(cNow.ai_followup_done || 0) === 1 || !check.length || check[check.length - 1].dir === 'in') return { skipped: 'raced' };
   if ((cNow.ai_followups || 0) >= maxF) {
     db.updateContact(jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
     return { skipped: 'max_followups' };
@@ -4489,7 +4489,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   try {
     for (const r of replies) {
       const live = db.getContact(jid);
-      if (!live || live.status !== 'ai' || live.ai_followup_hold || Number(live.ai_followup_on ?? 1) === 0 || Number(live.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') { fuRaced = true; break; }
+      if (!live || live.status !== 'ai' || live.ai_followup_hold || Number(live.ai_followup_on ?? 0) !== 1 || Number(live.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') { fuRaced = true; break; }
       if (db.getOutCountToday() >= config.ai.maxOutPerDay) break;
       if (abortFollowup()) { fuRaced = true; break; }
       const sentId = await (sendWithPacing || sendFn)(jid, r.t, abortFollowup);
@@ -4528,7 +4528,7 @@ export async function aiFollowup(jid, sendWithPacing) {
   if (!sent.length) return { skipped: 'daily_cap' };
   // 发送期间若老板手动接管/回复，不能继续把 AI 跟进计数与状态写回
   const cAfter = db.getContact(jid);
-  if (!cAfter || cAfter.status !== 'ai' || cAfter.ai_followup_hold || Number(cAfter.ai_followup_on ?? 1) === 0 || Number(cAfter.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') return { skipped: 'raced', bubbles: sent.length };
+  if (!cAfter || cAfter.status !== 'ai' || cAfter.ai_followup_hold || Number(cAfter.ai_followup_on ?? 0) !== 1 || Number(cAfter.ai_followup_done || 0) === 1 || String(db.getSetting('ai_global') || '1') !== '1' || String(db.getSetting('ai_followup_enabled') || '1') !== '1') return { skipped: 'raced', bubbles: sent.length };
   fuFailCount.delete(jid);
   const now = Date.now();
   const nextDelayMs = effectiveMinIdleMs(settings); // 严格按设置里的沉默间隔
@@ -4567,7 +4567,7 @@ export async function runAiFollowups(sendWithPacing) {
     for (const r of rows) {
       const c = db.getContact(r.jid);
       if (!c || c.status !== 'ai' || c.ai_followup_hold) continue;
-      if (Number(c.ai_followup_on ?? 1) === 0) continue; // 单客沉默跟进开关关闭
+      if (Number(c.ai_followup_on ?? 0) !== 1) continue; // 单客沉默跟进开关关闭
       if (Number(c.ai_followup_done || 0) === 1) continue; // 已达上限，永久不跟进
       if ((c.ai_followups || 0) >= maxF) {
         db.updateContact(c.jid, { ai_followup_done: 1, ai_next_followup_at: 0 });
