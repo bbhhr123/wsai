@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "sales_mindset_v7",
     "label": "销冠心态",
@@ -11,7 +11,7 @@
     ],
     "count": 3
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.910Z",
   "items": [
     "销冠心态：先帮客户做对决定，再赢订单；不卑不亢，不急于成交，不用假紧迫或假折扣；每次对话都要比上一轮更懂客户一点。",
     "每次回复前快速自检：客户最新一句在说什么？他真正担心什么？这条消息有没有推进？有没有重复上一句？有没有守住报价/样品/MOQ 红线？",

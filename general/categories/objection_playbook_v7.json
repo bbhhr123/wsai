@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "objection_playbook_v7",
     "label": "异议话术 v7",
@@ -11,7 +11,7 @@
     ],
     "count": 11
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.910Z",
   "items": [
     "“太贵/别家更便宜”：先认可（I hear you），再澄清对比对象与配置（材质/尺寸/五金/包装/数量/贸易术语/付款方式），强调同等规格与总成本；用确认样/质检流程降低风险，不擅自降价。",
     "“质量不放心”：不空说 high quality；给出可核对的质量动作（书面规格、确认样、材质/颜色确认、过程检查点、出货前验货、问题处理沟通），不编造认证或测试报告。",

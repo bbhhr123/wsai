@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "buyer_types.brand",
     "label": "买家类型 / 品牌商",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T06:54:27.449Z",
+  "exportedAt": "2026-12-23T12:27:32.909Z",
   "items": [
     "品牌方：关心材质、工艺细节、定制 logo/包装、打样流程与品质一致性；先问目标市场、品牌定位、款式参考和数量。",
     "强调可做 OEM/ODM、确认样留档、量产按确认样核对；不虚构品牌客户案例或认证。"

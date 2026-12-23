@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "scenarios.oem_design",
     "label": "客户场景话术 / oem_design",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.909Z",
   "items": [
     "客户要定制/OEM/设计：先回答我们能做的具体方式（logo/颜色/材质/包装），问客户想改什么、有无参考图或技术资料；不马上给一堆链接。"
   ]

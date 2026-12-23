@@ -4,7 +4,7 @@
       "id": "discovery",
       "match": "more info|details on this|pics?|photos?|pictures?|rates?\\b|fotos|صور|图片",
       "flags": "i",
-      "text": "首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，直接给对应链接与实拍图，不要先设问题门槛。",
+      "text": "首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，先用热情销售话术问清想要的大类（未说品类时）；客户已经说了女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道或目标市场等下一步，等客户回应后的下一轮再发最相关分类链接和 1–2 张实拍图，第一轮不直接甩链接。",
       "label": "广告询盘与图价",
       "scope": "general",
       "scopeLabel": "通用销售"
@@ -76,7 +76,7 @@
       "id": "catalog",
       "match": "catalog|catálogo|目录|كتالوج|website|官网",
       "flags": "i",
-      "text": "客户明确索目录或官网就直接给一条最相关真实链接，不设先回答问题的门槛。明确品类给分类页。不要一句列出三四条链接。",
+      "text": "客户明确索目录或官网时，先用热情销售话术问清想要什么大类（未说品类时）；已说女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道、用途或目标市场，等客户回应后的下一轮再给一条最相关真实分类链接和 1–2 张实拍图；不要第一轮直接甩链接或一次列多条链接，也不要在没发链接时问“看中目录哪款”。",
       "label": "目录与链接",
       "scope": "general",
       "scopeLabel": "通用销售"
@@ -256,7 +256,7 @@
       "id": "launch",
       "match": "my (?:own )?brand|our (?:own )?brand|(?:build|create|start|launch|new|first).{0,22}brand|private label|first collection|自创品牌|自主品牌|新品牌|mi marca|علامتي التجارية",
       "flags": "i",
-      "text": "做自有品牌时先给具体建议，例如首批可从一个主打包型加识别度高的标志开始。通勤可先比较双肩包与托特包，轻便出街可看斜挎包。问使用人群或场景其中一项，已给则给相应款式页。暂不追问数量、预算、地址。",
+      "text": "做自有品牌时先给具体建议，例如首批可从一个主打包型加识别度高的标志开始。通勤可先比较双肩包与托特包，轻便出街可看斜挎包。问使用人群或场景其中一项；不要主动发链接，等客户说清方向/选款后再发对应分类链接。暂不追问数量、预算、地址。",
       "label": "新品牌与首批选款",
       "scope": "bags",
       "scopeLabel": "箱包行业"
@@ -388,11 +388,11 @@
     },
     {
       "id": "IDENTITY",
-      "a": "Orient Carry is the company name used for this service, located in China. Factory ownership and certifications are unverified. The AI must disclose its automated role if asked."
+      "a": "Orient Carry is the company name used for this service, located in China. It is a bag supplier and export partner working with partner factories; do not claim own factory ownership. Certifications, client cases, capacity and factory visits require team verification. If asked whether you are AI/robot, disclose the automated assistant role and offer human takeover."
     },
     {
       "id": "CATALOG",
-      "a": "Share the exact official catalog, category or selected product link available in the evidence. Do not claim attachments or photos have been sent before delivery succeeds."
+      "a": "Do not send catalog/category links before the customer says what kind of bag they want. If the customer asks for catalog/photos/design without naming a kind, ask one light question about bag type or use first (never ask which catalog style they like before a link was sent). After the customer answers the kind, share the single best matching official category link and 1-2 real photos, then ask one light question (quantity/style/use). Never repeat the same link or send links when the customer only says thanks/ok."
     }
   ]
 }

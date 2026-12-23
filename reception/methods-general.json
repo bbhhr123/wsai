@@ -3,7 +3,7 @@
     "id": "discovery",
     "match": "more info|details on this|pics?|photos?|pictures?|rates?\\b|fotos|صور|图片",
     "flags": "i",
-    "text": "首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，直接给对应链接与实拍图，不要先设问题门槛。",
+    "text": "首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，先用热情销售话术问清想要的大类（未说品类时）；客户已经说了女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道或目标市场等下一步，等客户回应后的下一轮再发最相关分类链接和 1–2 张实拍图，第一轮不直接甩链接。",
     "label": "广告询盘与图价",
     "scope": "general",
     "scopeLabel": "通用销售"
@@ -75,7 +75,7 @@
     "id": "catalog",
     "match": "catalog|catálogo|目录|كتالوج|website|官网",
     "flags": "i",
-    "text": "客户明确索目录或官网就直接给一条最相关真实链接，不设先回答问题的门槛。明确品类给分类页。不要一句列出三四条链接。",
+    "text": "客户明确索目录或官网时，先用热情销售话术问清想要什么大类（未说品类时）；已说女包等大类就不再追问托特/斜挎/单肩等细分款式，改问数量、销售渠道、用途或目标市场，等客户回应后的下一轮再给一条最相关真实分类链接和 1–2 张实拍图；不要第一轮直接甩链接或一次列多条链接，也不要在没发链接时问“看中目录哪款”。",
     "label": "目录与链接",
     "scope": "general",
     "scopeLabel": "通用销售"

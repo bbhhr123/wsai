@@ -1,7 +1,7 @@
 # wsai 知识库自动备份（GitHub 专用分支）
 接待知识位于 reception 目录，包含商品规格、销售方法草稿及核准历史、精选基础方法与政策快照。通用与行业基础方法按 methods- 文件分别保存。草稿及核准记录以 reception-methods.json 为准。恢复基础方法时应配合同版本的项目代码，文件校验值见 manifest.json。
 
-- 最近备份时间（北京时间）：2026-12-23 14:54
+- 最近备份时间（北京时间）：2026-12-23 20:27
 - 本次触发原因：网页知识库增删改
 - 备份位置：GitHub 仓库 `bbhhr123/wsai` 的 `kb-backup` 分支（与代码分支分开，互不干扰）
 - 自动备份规则：知识库每次在网页端新增 / 修改 / 删除、保存「补充资料与提示词」，或「天贸复盘」回灌新规则后，服务器自动重新生成本目录并直接推送到 GitHub；每次提交都保留历史版本。
@@ -20,9 +20,9 @@
 
 ### 通用销售谈判库
 
-- 版本：2026-12-23-v15
-- 更新时间（北京时间）：2026-12-23T06:14:18.753Z
-- 条目总数：593 条（116 个分类）
+- 版本：2026-12-23-v21
+- 更新时间（北京时间）：2026-12-23 19:20
+- 条目总数：626 条（116 个分类）
 - 整库文件：[general/sales_playbook.json](general/sales_playbook.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -40,7 +40,7 @@
 | 买家类型 / 贸易公司 | `buyer_types.trader` | 2 | [general/categories/buyer_types_trader.json](general/categories/buyer_types_trader.json) |
 | 买家类型 / 个人自用 | `buyer_types.personal` | 1 | [general/categories/buyer_types_personal.json](general/categories/buyer_types_personal.json) |
 | 买家类型 / 小买家 | `buyer_types.small_buyer` | 1 | [general/categories/buyer_types_small_buyer.json](general/categories/buyer_types_small_buyer.json) |
-| 目录发送政策 | `catalog_policy` | 6 | [general/categories/catalog_policy.json](general/categories/catalog_policy.json) |
+| 目录发送政策 | `catalog_policy` | 7 | [general/categories/catalog_policy.json](general/categories/catalog_policy.json) |
 | 报价前提与政策 | `quote_policy` | 9 | [general/categories/quote_policy.json](general/categories/quote_policy.json) |
 | OEM / ODM 定制 | `oem_custom` | 8 | [general/categories/oem_custom.json](general/categories/oem_custom.json) |
 | 异议处理 / 嫌贵 / 价格 | `objections.price` | 2 | [general/categories/objections_price.json](general/categories/objections_price.json) |
@@ -137,7 +137,7 @@
 | 买家心理与跨文化 v8 | `buyer_psychology_culture_v8` | 10 | [general/categories/buyer_psychology_culture_v8.json](general/categories/buyer_psychology_culture_v8.json) |
 | 售后复购增长 v8 | `after_sales_growth_v8` | 8 | [general/categories/after_sales_growth_v8.json](general/categories/after_sales_growth_v8.json) |
 | AI 语气红线 v8 | `ai_tone_guard_v8` | 16 | [general/categories/ai_tone_guard_v8.json](general/categories/ai_tone_guard_v8.json) |
-| 复盘规则（通用销售 / 谈判） | `review_rules` | 17 | [general/categories/review_rules.json](general/categories/review_rules.json) |
+| 复盘规则（通用销售 / 谈判） | `review_rules` | 49 | [general/categories/review_rules.json](general/categories/review_rules.json) |
 | 销售方法论技能包 v9（精炼） / 需求与商机判断 | `skill_methodology_v9.discovery` | 12 | [general/categories/skill_methodology_v9_discovery.json](general/categories/skill_methodology_v9_discovery.json) |
 | 销售方法论技能包 v9（精炼） / 重点商机赢单策略 | `skill_methodology_v9.deal_strategy` | 11 | [general/categories/skill_methodology_v9_deal_strategy.json](general/categories/skill_methodology_v9_deal_strategy.json) |
 | 销售方法论技能包 v9（精炼） / 消费者心理与营销策略 | `skill_methodology_v9.buyer_psychology` | 13 | [general/categories/skill_methodology_v9_buyer_psychology.json](general/categories/skill_methodology_v9_buyer_psychology.json) |
@@ -146,9 +146,9 @@
 
 ### 行业技能库（箱包）
 
-- 版本：2026-12-23-v6
-- 更新时间（北京时间）：2026-12-23T06:14:18.753Z
-- 条目总数：46 条（4 个分类）
+- 版本：2026-12-23-v11
+- 更新时间（北京时间）：2026-12-23 19:08
+- 条目总数：62 条（4 个分类）
 - 整库文件：[industry/bags.json](industry/bags.json)
 
 | 分类 | 分类 ID | 条数 | 分类文件（可单独下载） |
@@ -156,7 +156,7 @@
 | 箱包术语 / 材质 / 工艺 | `glossary` | 16 | [industry/categories/glossary.json](industry/categories/glossary.json) |
 | 箱包对话技巧 | `dialogue_tips` | 15 | [industry/categories/dialogue_tips.json](industry/categories/dialogue_tips.json) |
 | 箱包产品卡片纪律 | `product_card_policy` | 5 | [industry/categories/product_card_policy.json](industry/categories/product_card_policy.json) |
-| 复盘规则（箱包行业） | `review_rules` | 10 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
+| 复盘规则（箱包行业） | `review_rules` | 26 | [industry/categories/review_rules.json](industry/categories/review_rules.json) |
 
 ### 补充资料与提示（纯文本原文）
 

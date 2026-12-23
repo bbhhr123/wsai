@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "scenarios.catalog_unqualified",
     "label": "客户场景话术 / catalog_unqualified",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.909Z",
   "items": [
     "客户上来要目录/图片/设计，但品类/需求方向未知：先口语化自然承接并问清最关键的需求（想看哪类包/用途 + 大概数量或 logo），说明了解后会按需求挑合适的款；不要直接甩总目录，不要空口说“稍后发”。"
   ]

@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "whatsapp_dialogues_v8",
     "label": "WhatsApp 对话 v8",
@@ -11,11 +11,11 @@
     ],
     "count": 12
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.910Z",
   "items": [
     "首次回应保持短而具体：“Hi [Name], thanks for reaching out. Which bag type are you looking for — for retail, wholesale or online?”一条只问一个重点。",
     "客户发来图片/链接：先确认你看到的具体款式与特征，再讲一两个价值点，最后问一个小问题；不要只丢 SKU 或假装没看到图。",
-    "客户要目录但没选款：先问清想看的品类/用途和大概数量，按需求给最相关分类链接或目录链接，请客户挑两三款；不要直接甩总目录，不要自动推随机产品图/单页，也不要说“Here are the photos”却不发。",
+    "客户要目录但没选款：先用销售话术问清想看的品类/用途和目标市场；客户说了大类就不再追问细分款式，客户回答后再按需求给最相关分类链接或目录链接，请客户挑两三款；不要直接甩总目录，不要自动推随机产品图/单页，也不要说“Here are the photos”却不发。",
     "客户问价但款式/数量不清楚：先问最关键的一项：“Sure — which style and approximate quantity do you have in mind? I will check the right option for you.”",
     "客户嫌贵：用价格异议三步回应，句子短、不辩论；一次只问一个对比点。",
     "客户已读不回：换角度给价值或选择题，不质问、不复读上一条、不连发多条“Hello?”。",

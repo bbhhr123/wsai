@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "market_notes.middle_east",
     "label": "市场备注 / 中东",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.909Z",
   "items": [
     "中东买家常重视关系与信任、款式丰富度和及时回应；称呼礼貌、语气热情，问清品类、数量、目的城市与地址邮编；涉及宗教/习俗保持尊重，不刻板假设。"
   ]

@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "soho_playbook.trust_without_factory",
     "label": "SOHO 手册 / 无工厂信任建立",
@@ -12,7 +12,7 @@
     ],
     "count": 4
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.909Z",
   "items": [
     "没有大工厂背书时，用具体细节建立信任：材料名称、五金、拉链、内衬、车线、尺寸、承重、包装方式、检验步骤；少说空话多问真实需求。",
     "客户担心被骗/付了钱不发货：先接住顾虑，说明可以按确认的款式与细节生产、出货前拍照/验货、按公司收款和发货流程执行；不编造第三方担保或平台保障。",

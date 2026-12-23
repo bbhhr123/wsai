@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v15",
-  "libraryUpdatedAt": "2026-12-23T06:14:18.753Z",
+  "libraryVersion": "2026-12-23-v21",
+  "libraryUpdatedAt": "2026-12-23 19:20",
   "category": {
     "id": "soho_advanced_v7",
     "label": "SOHO 进阶",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-23T06:54:27.450Z",
+  "exportedAt": "2026-12-23T12:27:32.910Z",
   "items": [
     "小 SOHO 的核心优势是老板直连、响应快、决策快、沟通细致、愿意为重点客户多走一步；不假装大工厂，用真实与专业建立信任。",
     "专业度可视化：发清晰的规格确认、真实产品实拍/视频（只用真实素材）、确认样流程、检查清单和及时回复，让客户觉得跟你合作稳妥。",
