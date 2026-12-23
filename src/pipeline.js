@@ -282,35 +282,102 @@ export function handleReceiptUpdates(list = []) {
   return changed;
 }
 
-// 按需向手机端补拉某个会话的历史消息（只用于回填历史图片/文件等缺失媒体；每会话 5 分钟最多 1 次）
-const chatHistorySyncAt = new Map();
-export async function requestChatHistoryForMedia(jid, opts = {}) {
-  if (!jid) return { ok: false, error: '缺少会话' };
-  if (!waReady()) return { ok: false, error: 'WhatsApp 未连接' };
-  if (typeof sockRef.fetchMessageHistory !== 'function') return { ok: false, error: '当前协议版本不支持按需历史同步' };
-  const now = Date.now();
-  if (!opts.force && now - (chatHistorySyncAt.get(jid) || 0) < 5 * 60000) return { ok: true, throttled: true };
-  const recent = db.getRecentMessages(jid, 8);
-  if (!recent.length) return { ok: false, error: '该会话没有消息' };
-  const anchor = recent[recent.length - 1];
-  // 新版 WhatsApp 会话多按 LID 寻址：优先用该客户对应的 @lid 作为 chatJid，手机端才认
-  let chatJid = jid;
+// ---------- 类 WhatsApp 网页版：历史按需向手机拉取 + 历史媒体懒加载 ----------
+// WhatsApp 的主数据在手机：网页端先用近期历史建轻量档案，用户往上翻时再按需请求更早批次。
+// 约束：同一时刻只向手机发一个 on-demand 请求（避免多个会话的返回包无法对应）；超时自动释放；不阻塞其他消息收发。
+const onDemandState = { pending: null, blockedUntil: 0 };
+const olderHistoryBusy = new Map();
+const ON_DEMAND_SYNC_TYPE = 7; // proto.HistorySync.HistorySyncType.ON_DEMAND
+
+/** 新版 WhatsApp 会话多按 LID 寻址：优先用该客户对应的 @lid 作为 chatJid，手机端才认 */
+function waChatJidOf(jid) {
+  let chatJid = String(jid || '');
   for (const [l, p] of lidMap) {
     if (p !== jid) continue;
     const lu = lidUserOf(l) || String(l).replace(/@.*$/, '');
     if (lu) { chatJid = `${lu}@lid`; break; }
   }
-  const key = { remoteJid: chatJid, fromMe: anchor.dir === 'out', id: anchor.id };
-  chatHistorySyncAt.set(jid, now);
-  if (chatHistorySyncAt.size > 500) chatHistorySyncAt.delete(chatHistorySyncAt.keys().next().value);
+  return chatJid;
+}
+function historyAnchorKey(chatJid, anchor) {
+  return { remoteJid: chatJid, fromMe: anchor.dir === 'out', id: anchor.id };
+}
+function isOnDemandHistoryEvent(ev = {}) {
+  return Number(ev.syncType) === ON_DEMAND_SYNC_TYPE || /ON_DEMAND/i.test(String(ev.syncType || ''));
+}
+/** 历史同步处理完后，把手机返回结果交还给正在等待的按需请求（只可能有一个在途请求） */
+function resolveOnDemandWaiter(stats = {}, ev = {}) {
+  const p = onDemandState.pending;
+  if (!p) return;
+  // 只把“确实属于当前等待会话”的批次交给等待者；空批次视为手机已无更早记录，直接放行
+  const jids = new Set();
+  for (const mm of ev.messages || []) {
+    try { const j = resolveJid(mm && mm.key); if (j) jids.add(j); } catch {}
+  }
+  if (jids.size && !jids.has(p.jid)) return;
+  clearTimeout(p.timer);
+  onDemandState.pending = null;
+  try { p.resolve({ ok: true, ...stats }); } catch {}
+}
+async function fetchHistoryFromPhone(jid, anchor, opts = {}) {
+  if (!jid || !anchor) return { ok: false, error: '缺少历史拉取锚点' };
+  const sock = sockFor(jid);
+  if (!sockReady(sock)) return { ok: false, error: 'WhatsApp 未连接，请确认手机在线' };
+  if (typeof sock.fetchMessageHistory !== 'function') return { ok: false, error: '当前协议版本不支持按需历史同步' };
+  if (onDemandState.pending) {
+    if (onDemandState.pending.jid === jid) return onDemandState.pending.promise;
+    return { ok: false, busy: true, error: '正在从手机加载其他会话记录，请稍候再试' };
+  }
+  // 上一次超时后的短暂冷却：避免手机迟到的旧批次被误认成新请求的返回
+  if (Date.now() < (onDemandState.blockedUntil || 0)) return { ok: false, timeout: true, error: '手机暂未响应，请稍候几秒再试' };
+  const count = Math.max(1, Math.min(100, Number(opts.count) || 50));
+  const timeoutMs = Math.max(1500, Math.min(20000, Number(opts.timeoutMs) || 9000));
+  const key = historyAnchorKey(waChatJidOf(jid), anchor);
+  const anchorTs = Number(anchor.wa_ts || anchor.ts || 0);
+  const token = Symbol('ondemand');
+  let resolveFn = null;
+  const promise = new Promise((resolve) => { resolveFn = resolve; });
+  const timer = setTimeout(() => {
+    if (onDemandState.pending && onDemandState.pending.token === token) {
+      onDemandState.pending = null;
+      onDemandState.blockedUntil = Date.now() + 2500;
+      resolveFn({ ok: false, timeout: true, error: '手机暂未响应，请确认手机在线且 WhatsApp 已连接后重试' });
+    }
+  }, timeoutMs);
+  timer.unref?.();
+  onDemandState.pending = { jid, token, timer, resolve: resolveFn, promise, at: Date.now() };
   try {
-    const reqId = await sockRef.fetchMessageHistory(50, key, anchor.wa_ts || anchor.ts);
-    log(`[media] 已向手机请求补拉历史媒体: ${jid} chat=${chatJid} req=${reqId || '-'}`);
-    return { ok: true, requested: 1 };
+    const reqId = await sock.fetchMessageHistory(count, key, anchorTs);
+    log(`[history] 已向手机请求更早记录: ${jid} chat=${key.remoteJid} anchor=${anchor.id} count=${count} req=${reqId || '-'}`);
+    return await promise;
   } catch (e) {
-    chatHistorySyncAt.delete(jid);
+    if (onDemandState.pending && onDemandState.pending.token === token) {
+      clearTimeout(timer);
+      onDemandState.pending = null;
+    }
     return { ok: false, error: String(e.message || e) };
   }
+}
+/** 按需向手机拉取该会话更早的一批历史（50 条/次，旧消息不受 HISTORY_DAYS 限制，也不自动下载媒体） */
+export async function requestOlderHistory(jid, opts = {}) {
+  const id = String(jid || '');
+  if (!id) return { ok: false, error: '缺少会话' };
+  if (olderHistoryBusy.has(id)) return olderHistoryBusy.get(id);
+  const oldest = db.getOldestMessage(id);
+  if (!oldest) return { ok: false, error: '该会话没有消息' };
+  const p = (async () => {
+    const r = await fetchHistoryFromPhone(id, oldest, { count: opts.count || 50, timeoutMs: opts.timeoutMs || 9000 });
+    if (!r.ok) return r;
+    const added = Number(r.added || 0);
+    const newer = db.getOldestMessage(id);
+    return { ok: true, added, skippedOld: Number(r.skippedOld || 0), anchorTs: oldest.ts, oldestTs: newer ? newer.ts : oldest.ts };
+  })();
+  olderHistoryBusy.set(id, p);
+  try { return await p; } finally { olderHistoryBusy.delete(id); }
+}
+/** 兼容旧接口：/api/contacts/:jid/media-sync 现在按“拉取更早历史批次”处理（媒体改为点击单条按需加载） */
+export async function requestChatHistoryForMedia(jid, opts = {}) {
+  return requestOlderHistory(jid, opts);
 }
 
 // ---------- JID 解析：新版 WhatsApp 大量会话改用 @lid 地址，需要映射回手机号 @s.whatsapp.net ----------
@@ -726,6 +793,43 @@ function mimeExt(mime = '', fallback = 'bin') {
 function mediaPlaceholder(type) {
   return `[${type === 'image' ? '图片' : type === 'video' ? '视频' : type === 'audio' ? '语音' : type === 'document' ? '文件' : type === 'sticker' ? '贴纸' : type === 'contact' ? '联系人' : type === 'location' ? '位置' : type === 'poll' ? '投票' : type}]`;
 }
+/** 把 WhatsApp 媒体 proto 压成轻量可重建描述（只留下载/重传必需字段，base64 存 32 字节密钥，不含缩略图大二进制） */
+function compactWaMedia(media) {
+  if (!media || typeof media !== 'object') return null;
+  const out = {};
+  for (const k of ['url', 'directPath', 'mimetype', 'fileName']) {
+    if (media[k] !== undefined && media[k] !== null && String(media[k]) !== '') out[k] = String(media[k]);
+  }
+  for (const k of ['fileLength', 'mediaKeyTimestamp', 'pageCount', 'seconds', 'width', 'height']) {
+    if (media[k] === undefined || media[k] === null) continue;
+    const s = String(media[k]);
+    if (/^-?\d+$/.test(s)) out[k] = Number(s);
+  }
+  for (const k of ['mediaKey', 'fileEncSha256', 'fileSha256']) {
+    const v = media[k];
+    if (!v) continue;
+    try {
+      const buf = Buffer.isBuffer(v) ? v
+        : v instanceof Uint8Array ? Buffer.from(v)
+          : typeof v === 'string' ? Buffer.from(v.replace(/^data:;base64,/, ''), 'base64') : null;
+      if (buf && buf.length) out[k] = buf.toString('base64');
+    } catch {}
+  }
+  return (out.url || out.directPath) && out.mediaKey ? out : null;
+}
+/** 从 meta.waMedia 还原可传给 downloadMediaMessage/updateMediaMessage 的媒体对象 */
+function expandWaMedia(d) {
+  if (!d || typeof d !== 'object') return null;
+  const out = {};
+  for (const k of ['url', 'directPath', 'mimetype', 'fileName']) if (d[k]) out[k] = String(d[k]);
+  for (const k of ['fileLength', 'mediaKeyTimestamp', 'pageCount', 'seconds', 'width', 'height']) if (d[k] !== undefined && d[k] !== null) out[k] = Number(d[k]);
+  for (const k of ['mediaKey', 'fileEncSha256', 'fileSha256']) if (typeof d[k] === 'string' && d[k]) out[k] = Buffer.from(d[k], 'base64');
+  return out.mediaKey && (out.url || out.directPath) ? out : null;
+}
+function parseMetaObj(meta) {
+  if (!meta || meta === 'orig' || typeof meta !== 'string' || !meta.startsWith('{')) return {};
+  try { const o = JSON.parse(meta); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; }
+}
 function mediaMessageMeta(ad, media, docName) {
   let o = {};
   if (ad) { try { const p = JSON.parse(ad); if (p && typeof p === 'object') o = p; } catch {} }
@@ -734,6 +838,8 @@ function mediaMessageMeta(ad, media, docName) {
     const n = Number(media.fileLength || 0);
     if (n > 0) o.fileSize = n;
     if (media.mimetype) o.mimetype = String(media.mimetype);
+    const wm = compactWaMedia(media);
+    if (wm) o.waMedia = wm;
   }
   return Object.keys(o).length ? JSON.stringify(o) : '';
 }
@@ -818,7 +924,10 @@ async function saveMedia(waMsg, media, id, opts = {}) {
       if (!opts.quiet) console.warn(`[media] 跳过超大文件 ${id} (${Math.round(size / 1048576)}MB)`);
       return '';
     }
-    const buf = await downloadMediaMessage(waMsg, 'buffer', {}, { logger: QUIET_WA_LOGGER });
+    const ctx = { logger: QUIET_WA_LOGGER };
+    const sock = opts.sock || null;
+    if (sock && typeof sock.updateMediaMessage === 'function') ctx.reuploadRequest = (msg) => sock.updateMediaMessage(msg);
+    const buf = await downloadMediaMessage(waMsg, 'buffer', {}, ctx);
     if (!buf || !buf.length) return '';
     if (Number(buf.length) > maxBytes) {
       if (!opts.quiet) console.warn(`[media] 实际文件超过上限，取消落盘 ${id} (${Math.round(buf.length / 1048576)}MB > ${Math.round(maxBytes / 1048576)}MB)`);
@@ -830,9 +939,81 @@ async function saveMedia(waMsg, media, id, opts = {}) {
     await fs.promises.writeFile(path.join(config.mediaDir, name), buf);
     return name;
   } catch (e) {
+    if (opts.throwOnError) throw e;
     if (!opts.quiet) console.warn('[media] 下载失败:', e.message);
     return '';
   }
+}
+
+// ---------- 媒体按需加载：历史消息只存 meta.waMedia 描述，用户点击时才下载；缓存被回收后同样按需回源 ----------
+const WA_MEDIA_PROTO_KEY = { image: 'imageMessage', video: 'videoMessage', audio: 'audioMessage', document: 'documentMessage', sticker: 'stickerMessage' };
+const mediaLoadInflight = new Map();
+function mediaFileExists(name) {
+  try {
+    const base = path.basename(String(name || ''));
+    return !!base && fs.existsSync(path.join(config.mediaDir, base));
+  } catch { return false; }
+}
+async function downloadMediaByMeta(m) {
+  const meta = parseMetaObj(m.meta);
+  const desc = expandWaMedia(meta && meta.waMedia);
+  if (!desc) return { ok: false, error: '缺少媒体原始描述' };
+  const protoKey = WA_MEDIA_PROTO_KEY[m.type];
+  if (!protoKey) return { ok: false, error: '不支持的媒体类型' };
+  const waMsg = { key: { remoteJid: waChatJidOf(m.jid), fromMe: m.dir === 'out', id: m.id }, message: { [protoKey]: desc } };
+  const sock = sockFor(m.jid);
+  const cap = HIST_MEDIA_CAP[m.type] || 20 * 1024 * 1024;
+  const fbExt = meta?.fileName ? String(meta.fileName).split('.').pop() : '';
+  try {
+    const name = await saveMedia(waMsg, desc, m.id, { maxBytes: cap, quiet: true, prefix: `h-${m.id}`, sock, throwOnError: true, fallbackExt: fbExt });
+    return name ? { ok: true, media: name, loaded: true } : { ok: false, error: '下载结果为空' };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e || '下载失败').slice(0, 160) };
+  }
+}
+/**
+ * 单条媒体按需加载：
+ * 1) 本地缓存还在 → 直接返回；
+ * 2) meta.waMedia 可用 → 直接向 WhatsApp CDN 下载（过期自动让手机重新上传）；
+ * 3) 没有描述或直连失败 → 以紧邻更新的一条消息为锚点向手机按需回源一批历史，拿到新描述后再下载；
+ * 4) 成功后写回 messages.media 并通知前端刷新。全程保留消息文本/元数据，不批量预下载。
+ */
+export async function loadMessageMedia(id) {
+  const mid = String(id || '').trim();
+  if (!mid) return { ok: false, error: '缺少消息ID' };
+  let m = db.getMessage(mid);
+  if (!m) return { ok: false, error: '消息不存在' };
+  if (!WA_MEDIA_PROTO_KEY[m.type]) return { ok: false, error: '该消息没有可加载的媒体文件' };
+  if (m.media) {
+    if (mediaFileExists(m.media)) return { ok: true, media: m.media, cached: true };
+    db.updateMessage(mid, { media: '' });
+    m = { ...m, media: '' };
+  }
+  if (mediaLoadInflight.has(mid)) return mediaLoadInflight.get(mid);
+  const p = (async () => {
+    const first = await downloadMediaByMeta(m);
+    if (first.ok && first.media) {
+      db.updateMessage(mid, { media: first.media });
+      ssePublish('refresh', { jid: m.jid, kind: 'media', id: mid });
+      return first;
+    }
+    // 直连失败 / 缺少描述：用“紧邻更新的一条消息”作锚点，请求包含目标消息的那一批历史
+    const after = db.getMessageAfter(m.jid, m.ts, m._rid || 0);
+    if (!after) return { ok: false, error: first.error ? `原文件暂不可用：${first.error}` : '手机上找不到可用于回源的消息锚点' };
+    const h = await fetchHistoryFromPhone(m.jid, after, { count: 50, timeoutMs: 9000 });
+    if (!h.ok) return { ok: false, error: h.error || '向手机请求原文件失败', timeout: !!h.timeout, busy: !!h.busy };
+    const fresh = db.getMessage(mid);
+    if (!fresh) return { ok: false, error: '手机返回的历史中未找到该消息' };
+    const second = await downloadMediaByMeta(fresh);
+    if (second.ok && second.media) {
+      db.updateMessage(mid, { media: second.media });
+      ssePublish('refresh', { jid: fresh.jid, kind: 'media', id: mid });
+      return { ...second, viaHistory: true };
+    }
+    return { ok: false, error: '手机上这条原文件已过期或已被清理，无法恢复' };
+  })();
+  mediaLoadInflight.set(mid, p);
+  try { return await p; } finally { mediaLoadInflight.delete(mid); }
 }
 
 // ---------- 历史媒体回填队列：单并发、低频、带大小上限，避免一次性下载 100+ 图片拖慢 2 核小服务器 ----------
@@ -876,7 +1057,7 @@ async function pumpHistoryMedia() {
     const cap = HIST_MEDIA_CAP[job.type] || 10 * 1024 * 1024;
     if (Number(job.fileLength || 0) > cap) { histMediaStat.skip++; return; }
     const name = await saveMedia(job.waMsg, { mimetype: job.mimetype || '', fileLength: job.fileLength || 0 }, job.id, {
-      maxBytes: cap, quiet: true, prefix: `h-${job.id}`,
+      maxBytes: cap, quiet: true, prefix: `h-${job.id}`, sock: sockFor(job.jid),
     });
     if (name) {
       db.updateMessage(job.id, { media: name });
@@ -1054,7 +1235,7 @@ async function handleOne(sock, m, accId = 'main') {
     // 手机/其它设备手动发的 → 人工已接手
     db.touchContact(jid, '', '', { accountId: accId });
     let mediaName = '';
-    if (media) mediaName = await saveMedia(m, media, id);
+    if (media) mediaName = await saveMedia(m, media, id, { sock });
     const fallbackText = text || (media ? mediaPlaceholder(type) : '');
     db.addMessage({ id, jid, dir: 'out', sender: 'human', type, text: fallbackText, media: mediaName, ts: Date.now(), wa_ts: waTs, ack: ackFromWaStatus(m.status) || 1, ack_ts: Date.now(), meta: mediaMessageMeta(ad, media, docName), reply_to: reply || '' });
     if (media && !mediaName) queueHistoryMedia({ waMsg: m, id, jid, type, mimetype: media.mimetype || '', fileLength: Number(media.fileLength || 0) });
@@ -1075,9 +1256,9 @@ async function handleOne(sock, m, accId = 'main') {
   if (!text && !media) return;
   if (db.hasMessage(id)) return;
 
-  // 媒体落盘
+  // 媒体落盘（实时单条仍即时下载，保证 AI 看图与当前对话体验；历史批量改懒加载）
   let mediaName = '';
-  if (media) mediaName = await saveMedia(m, media, id);
+  if (media) mediaName = await saveMedia(m, media, id, { sock });
 
   const pushName = m.pushName || '';
   const { contact, isNew } = db.touchContact(jid, pushName, ad, { accountId: accId });
@@ -1166,11 +1347,11 @@ export async function handleMessages(sock, msgs, accId = 'main') {
   }
 }
 
-// ---------- 历史聊天记录导入（配对/重连时 WhatsApp 推送的旧消息） ----------
-// 只入库用于查看和人工接待：不触发 AI、不自动回复、不计未读；非文本消息只把媒体下载交给低频后台队列。
-// 导入的联系人默认 status='human'（人工/待跟进），避免 AI 突然去回复老客户。
-const HISTORY_DAYS = Number(process.env.HISTORY_DAYS || 120);
-const HISTORY_MAX_MESSAGES = Number(process.env.HISTORY_MAX_MESSAGES || 20000);
+// ---------- 历史聊天记录导入（配对/重连时 WhatsApp 推送的旧消息，以及用户按需向手机拉取的更早批次） ----------
+// 类 WhatsApp 网页版：文本与元数据长期保留；历史媒体只保存 meta.waMedia 轻量描述，用户点击某条媒体时才按需下载。
+// 普通历史导入忽略 HISTORY_DAYS 之前的消息（之后可向上翻按需拉取）；on-demand 批次不受天数/总条数上限限制。
+const HISTORY_DAYS = Number(process.env.HISTORY_DAYS || 3650);
+const HISTORY_MAX_MESSAGES = Number(process.env.HISTORY_MAX_MESSAGES || 50000);
 let historyImported = 0;
 
 // 历史同步结构快照：每个进程只在第一次收到历史包时写一份（脱敏：不含手机号/消息正文），用于远程排查格式问题
@@ -1207,6 +1388,7 @@ export async function importHistory(ev = {}, accId = 'main') {
   const chats = ev.chats || [];
   const msgs = ev.messages || [];
   const contacts = ev.contacts || [];
+  const isOnDemand = isOnDemandHistoryEvent(ev);
   const cutoff = Date.now() - HISTORY_DAYS * 86400 * 1000;
 
   // 1) 先收集 LID→手机号 映射（Baileys 会把历史同步里的 lidPnMappings 一起给出）
@@ -1306,36 +1488,37 @@ export async function importHistory(ev = {}, accId = 'main') {
   const nameBackfilled = applyNameMap();
   if (nameBackfilled) log(`[history] 通讯录/推送名回填 ${nameBackfilled} 个客户昵称`);
 
-  let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0, mediaQueued = 0;
+  let added = 0, skippedOld = 0, skippedNoJid = 0, skippedEmpty = 0, mediaDescriptors = 0;
   const lastByJid = new Map();
   const historyNewContacts = [];
-  const mediaJobs = [];
-  const pushMediaJob = (m, id, jid, ex) => {
-    if (!ex || !ex.media || ex.type === 'text') return;
-    mediaJobs.push({ waMsg: m, id, jid, type: ex.type, mimetype: ex.media.mimetype || '', fileLength: Number(ex.media.fileLength || 0) });
-  };
   // 整批放进一个事务：几千条历史消息一次提交，写入快、不长时间占用数据库锁
   db.runInTransaction(() => {
     for (const m of msgs) {
-      if (historyImported >= HISTORY_MAX_MESSAGES) break;
+      if (historyImported >= HISTORY_MAX_MESSAGES && !isOnDemand) break;
       if (!m || !m.key) continue;
       const jid = resolveJid(m.key);
       if (!jid) { skippedNoJid++; continue; }
       const id = m.key.id;
       if (!id) continue;
       const waTs = waTsMs(m.messageTimestamp);
-      if (!waTs || waTs < cutoff) { skippedOld++; continue; }
+      if (!waTs || (!isOnDemand && waTs < cutoff)) { skippedOld++; continue; }
       const ex = extract(m.message);
       if (!ex) { skippedEmpty++; continue; }
-      // 已入库消息：若是按需重同步回来的同一条，只补它缺失的历史媒体（不重复建消息）
+      const { text, type, ad, media, fileName: docName } = ex;
+      // 已入库消息：按需重同步回来时只补全 meta.waMedia 原始媒体描述（不重复建消息、不自动下载媒体）
       if (db.hasMessage(id)) {
-        if (ex.media && ex.type !== 'text') {
+        if (media && type !== 'text') {
           const known = db.getMessage(id);
-          if (known && !known.media) pushMediaJob(m, id, jid, ex);
+          if (known) {
+            const oldMeta = parseMetaObj(known.meta);
+            const newMeta = parseMetaObj(mediaMessageMeta(ad, media, docName));
+            if (newMeta.waMedia && (!oldMeta.waMedia || !known.media)) {
+              try { db.updateMessage(id, { meta: JSON.stringify({ ...oldMeta, ...newMeta }) }); mediaDescriptors++; } catch {}
+            }
+          }
         }
         continue;
       }
-      const { text, type, ad, media, fileName: docName } = ex;
       const fromMe = !!m.key.fromMe;
       // 纯空文本/无内容（如仅 messageContextInfo 的系统消息）不建会话
       if (!text && !media) { skippedEmpty++; continue; }
@@ -1352,7 +1535,7 @@ export async function importHistory(ev = {}, accId = 'main') {
         ack: fromMe ? ackFromWaStatus(m.status) : 0, ack_ts: 0,
         meta: mediaMessageMeta(ad, media, docName),
       });
-      if (media) pushMediaJob(m, id, jid, ex);
+      if (media) mediaDescriptors++;
       added++; historyImported++;
       const prev = lastByJid.get(jid) || 0;
       if (waTs > prev) lastByJid.set(jid, waTs);
@@ -1361,17 +1544,19 @@ export async function importHistory(ev = {}, accId = 'main') {
     const recalc = db.db.prepare('UPDATE contacts SET last_ts = COALESCE((SELECT MAX(ts) FROM messages WHERE messages.jid = ?), 0) WHERE jid = ?');
     for (const jid of lastByJid.keys()) recalc.run(jid, jid);
   });
-  // 事务提交后再把媒体下载交给后台单并发队列（不阻塞导入，不拖慢接口）
-  if (mediaJobs.length) {
-    for (const job of mediaJobs) { queueHistoryMedia(job); mediaQueued++; }
-  }
+  // 历史媒体不再自动下载：meta.waMedia 已随消息落库，用户点击气泡里的「加载」时再按需向手机取原文件
   migrateLidContacts();
   const backfilled2 = applyNameMap();
   if (backfilled2) log(`[history] 合并后再次回填 ${backfilled2} 个客户昵称`);
   for (const jid of historyNewContacts) log(`[history] 导入历史客户 ${jid} (${nameMap.get(jid) || '-'})`);
-  if (added) {
+  const stats = { added, skippedOld, skippedNoJid, skippedEmpty, mediaDescriptors, isOnDemand };
+  if (isOnDemand) {
+    log(`[history] 按需历史批次：新增 ${added} 条，媒体描述 ${mediaDescriptors} 条（无JID ${skippedNoJid} / 空内容 ${skippedEmpty}）`);
+    resolveOnDemandWaiter(stats, ev);
+  } else if (added) {
     console.log(new Date().toISOString(), `[history] 本批导入 ${added} 条消息，累计 ${historyImported} 条，涉及 ${lastByJid.size} 个会话（跳过: 无JID ${skippedNoJid} / 超期 ${skippedOld} / 空内容 ${skippedEmpty}）`);
   }
+  return stats;
 }
 
 // ---------- 历史消息按需翻译队列（译文落库缓存，限并发/限速，避免占满 2 核小服务器与刷爆额度） ----------
@@ -1466,32 +1651,65 @@ async function runTranslateJob(jid, limit) {
   }
 }
 
-// ---------- 媒体文件清理：超龄删除 + 总量封顶（最旧的先删），避免磁盘被图片视频吃满 ----------
+// ---------- 媒体缓存回收（类 WhatsApp：文本/资料长期保留，媒体是可回收缓存） ----------
+// 默认不按天数删媒体；只在缓存总量超过 MEDIA_CACHE_MAX_MB（默认 20GB）时，从最久未访问的开始回收。
+// 只回收 meta 里已有 waMedia 描述的可恢复文件；回收后清空对应消息 media 字段，用户点击该条时按需向手机重新取回。
+// 未保存描述的文件（如 AI 产品图、历史无描述文件）不主动回收，避免不可恢复；如显式设置正数 MEDIA_RETENTION_DAYS 才按天回收可恢复缓存。
 export function cleanupMedia({
-  maxAgeDays = Number(process.env.MEDIA_RETENTION_DAYS || 30),
-  maxTotalMB = Number(process.env.MEDIA_MAX_TOTAL_MB || 200),
+  maxTotalMB = Number(process.env.MEDIA_CACHE_MAX_MB || process.env.MEDIA_MAX_TOTAL_MB || 20480),
+  maxAgeDays = process.env.MEDIA_RETENTION_DAYS ? Number(process.env.MEDIA_RETENTION_DAYS) : 0,
 } = {}) {
   try {
     if (!fs.existsSync(config.mediaDir)) return 0;
-    const cut = Date.now() - maxAgeDays * 86400000;
+    const capMB = Number(maxTotalMB);
+    const cap = (Number.isFinite(capMB) && capMB > 0 ? capMB : 20480) * 1024 * 1024;
+    const ageDays = Number(maxAgeDays);
+    const useAge = Number.isFinite(ageDays) && ageDays > 0;
+    const cut = useAge ? Date.now() - ageDays * 86400000 : 0;
+    const now = Date.now();
+    const evictable = typeof db.getEvictableMediaNames === 'function' ? db.getEvictableMediaNames() : new Set();
     let files = fs.readdirSync(config.mediaDir).map((n) => {
       const fp = path.join(config.mediaDir, n);
-      try { const st = fs.statSync(fp); return st.isFile() ? { fp, size: st.size, mtime: st.mtimeMs } : null; } catch { return null; }
+      try {
+        const st = fs.statSync(fp);
+        if (!st.isFile()) return null;
+        return { name: n, fp, size: st.size, mtime: st.mtimeMs, lastUsed: Math.max(st.atimeMs || 0, st.mtimeMs || 0) };
+      } catch { return null; }
     }).filter(Boolean);
-    let removed = 0;
-    for (const f of files) {
-      if (f.mtime < cut) { try { fs.unlinkSync(f.fp); removed++; } catch {} }
-    }
-    files = files.filter((f) => f.mtime >= cut).sort((a, b) => a.mtime - b.mtime);
     let total = files.reduce((s, f) => s + f.size, 0);
-    const cap = maxTotalMB * 1024 * 1024;
-    for (const f of files) {
-      if (total <= cap) break;
-      try { fs.unlinkSync(f.fp); total -= f.size; removed++; } catch {}
+    let removed = 0, removedBytes = 0;
+    const cleared = [];
+    const drop = (f) => {
+      try { fs.unlinkSync(f.fp); removed++; removedBytes += f.size; total -= f.size; if (evictable.has(f.name)) cleared.push(f.name); return true; } catch { return false; }
+    };
+    // 1) 仅显式开启时才按天回收（且只回收可恢复缓存）
+    if (useAge) {
+      for (const f of files.slice()) {
+        if (f.mtime < cut && evictable.has(f.name) && drop(f)) files = files.filter((x) => x !== f);
+      }
     }
-    if (removed) console.log(new Date().toISOString(), `[media-clean] 清理媒体文件 ${removed} 个`);
+    // 2) 超过容量上限：按最近访问时间从旧到新回收可恢复缓存；最近 10 分钟刚访问/下载的跳过
+    if (total > cap) {
+      const candidates = files
+        .filter((f) => evictable.has(f.name) && now - Math.max(f.lastUsed, f.mtime) > 10 * 60000)
+        .sort((a, b) => Math.max(a.lastUsed, a.mtime) - Math.max(b.lastUsed, b.mtime));
+      for (const f of candidates) {
+        if (total <= cap) break;
+        drop(f);
+      }
+    }
+    if (cleared.length && typeof db.clearMediaRefs === 'function') {
+      try { db.clearMediaRefs(cleared); } catch (e) { console.warn('[media-cache] 清空消息媒体引用失败:', e.message); }
+    }
+    if (removed) {
+      const mb = (removedBytes / 1048576).toFixed(1);
+      const left = (total / 1048576).toFixed(1);
+      log(`[media-cache] 回收缓存 ${removed} 个（${mb}MB），当前媒体 ${left}MB / 上限 ${Math.round(cap / 1048576)}MB；文本、客户资料与媒体描述均保留`);
+    } else if (total > cap) {
+      console.warn(`[media-cache] 媒体总量 ${(total / 1048576).toFixed(1)}MB 超过上限，但没有可安全回收的可恢复缓存（其余文件不可从手机重取，已保留）`);
+    }
     return removed;
-  } catch (e) { console.warn('[media-clean]', e.message); return 0; }
+  } catch (e) { console.warn('[media-cache]', e.message); return 0; }
 }
 
 const HAN_RE = /[\u3400-\u9fff]/;

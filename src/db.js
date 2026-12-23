@@ -512,7 +512,7 @@ function hydrateMessageQuote(row) {
 /** 取单条消息（按需翻译用） */
 export function getMessage(id) {
   try {
-    const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id) || null;
+    const row = db.prepare('SELECT rowid AS _rid, * FROM messages WHERE id = ?').get(id) || null;
     return hydrateMessageQuote(row);
   } catch { return null; }
 }
@@ -996,8 +996,11 @@ const stmtGetMsgAck = db.prepare('SELECT ack FROM messages WHERE id = ?');
 const stmtSetMsgAck = db.prepare('UPDATE messages SET ack = ?, ack_ts = ? WHERE id = ?');
 const pendingMsgAcks = new Map(); // 回执事件可能早于 addMessage 落库（发送返回与事件到达竞态），先暂存后补写
 const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
-const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC, rowid DESC LIMIT ?');
+const stmtMsgsByJid = db.prepare('SELECT rowid AS _rid, * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC, rowid DESC LIMIT ?');
 const stmtAllMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts ASC, rowid ASC LIMIT ?');
+const stmtMsgsBefore = db.prepare('SELECT rowid AS _rid, * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 AND (ts < ? OR (ts = ? AND rowid < ?)) ORDER BY ts DESC, rowid DESC LIMIT ?');
+const stmtOldestMsgByJid = db.prepare('SELECT rowid AS _rid, * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts ASC, rowid ASC LIMIT 1');
+const stmtMsgAfter = db.prepare('SELECT rowid AS _rid, * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 AND (ts > ? OR (ts = ? AND rowid > ?)) ORDER BY ts ASC, rowid ASC LIMIT 1');
 const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
 const stmtUntranslated = db.prepare(
   "SELECT id, text, ts FROM messages WHERE jid = ? AND dir = 'in' AND translated = '' AND length(text) > 1 AND substr(text, 1, 1) != '[' ORDER BY ts DESC LIMIT ?"
@@ -1158,6 +1161,28 @@ export function getRecentMessages(jid, limit = 16) {
   return getMessages(jid, limit);
 }
 
+/** 按需加载更早的本地消息（升序返回，带 _rid 游标；不触发手机请求、不删数据） */
+export function getMessagesBefore(jid, beforeTs = 0, beforeRid = 0, limit = 100) {
+  const n = Math.max(1, Math.min(300, Number(limit) || 100));
+  const ts = Number(beforeTs) || 0;
+  const rid = Number(beforeRid) || 0;
+  try {
+    return stmtMsgsBefore.all(String(jid || ''), ts, ts, rid, n).reverse().map(hydrateMessageQuote);
+  } catch { return []; }
+}
+
+/** 该会话当前最早一条消息（作为向手机按需请求更早历史的锚点） */
+export function getOldestMessage(jid) {
+  try { return stmtOldestMsgByJid.get(String(jid || '')) || null; } catch { return null; }
+}
+
+/** 目标消息之后紧邻的一条（向手机请求历史时，用它作“比它更早”的锚点，返回批次才会包含目标消息） */
+export function getMessageAfter(jid, ts = 0, rid = 0) {
+  const t = Number(ts) || 0;
+  const r = Number(rid) || 0;
+  try { return stmtMsgAfter.get(String(jid || ''), t, t, r) || null; } catch { return null; }
+}
+
 /** 取该客户从第一条到当前的全部消息（升序、未删除、不截断文本），用于把完整对话交给 AI。 */
 export function getConversationMessages(jid, limit = 20000) {
   const n = Math.max(1, Math.min(50000, Number(limit) || 20000));
@@ -1273,12 +1298,36 @@ export function chatArchiveStats() {
   } catch { return { archivedChats: 0, reviewedChats: 0, pendingReviews: 0, lastSavedAt: 0, lastReviewedAt: 0 }; }
 }
 
-/** 清理超期消息，防止 SQLite 无限膨胀（默认保留 180 天，可用 MSG_RETENTION_DAYS 调整） */
+/** 消息文本/元数据默认长期保留（100 年）；只有显式设置正数 MSG_RETENTION_DAYS 才会按天清理，0 表示关闭 */
 export function pruneOldMessages() {
-  const keepDays = Number(process.env.MSG_RETENTION_DAYS || 180);
+  const raw = process.env.MSG_RETENTION_DAYS;
+  const keepDays = raw === undefined || raw === '' ? 36500 : Number(raw);
+  if (!Number.isFinite(keepDays) || keepDays <= 0) return 0;
   const cut = Date.now() - keepDays * 86400000;
   const r = db.prepare('DELETE FROM messages WHERE ts < ?').run(cut);
   return r.changes || 0;
+}
+
+/** 可安全回收的媒体文件名：对应消息 meta 已保存 WhatsApp 原始媒体描述（waMedia），回收后可向手机重新拉取 */
+export function getEvictableMediaNames() {
+  try {
+    const rows = db.prepare(`SELECT DISTINCT media FROM messages WHERE COALESCE(media, '') <> '' AND meta LIKE '%"waMedia"%'`).all();
+    return new Set(rows.map((r) => r.media).filter(Boolean));
+  } catch { return new Set(); }
+}
+
+/** 媒体缓存被回收后清空对应消息的本地文件名（保留消息文本、客户资料与 meta 里的 waMedia 描述，供以后按需重新加载） */
+export function clearMediaRefs(names = []) {
+  const list = (Array.isArray(names) ? names : []).filter(Boolean);
+  if (!list.length) return 0;
+  try {
+    const stmt = db.prepare("UPDATE messages SET media = '' WHERE media = ?");
+    let changed = 0;
+    db.transaction((arr) => {
+      for (const n of arr) { try { changed += stmt.run(String(n)).changes || 0; } catch {} }
+    })(list);
+    return changed;
+  } catch { return 0; }
 }
 
 /** 定期维护：优化查询计划 + 截断 WAL 文件，保持体积小、查询快 */

@@ -74,8 +74,12 @@ const state = {
   copiedHint: false,
   addPromptDismissed: new Set(),
   addBarSig: '',
-  mediaSyncTried: new Set(),
-  mediaSyncingJid: '',
+  mediaLoading: new Set(),
+  olderHistoryLoading: false,
+  olderHistorySeq: 0,
+  noOlderJid: '',
+  lastOlderAttemptAt: 0,
+  suppressOlderAutoUntil: 0,
   scrollUnread: 0,
   expandedCustTags: new Set(),
   user: null, perms: [], waAccounts: [], workspaces: [], teamUsers: [],
@@ -1962,8 +1966,10 @@ function flushPersistThreads() {
   for (const jid of threadPersistDirty) {
     const tc = state.threadCache.get(jid);
     if (!tc) continue;
+    const allMsgs = Array.isArray(tc.messages) ? tc.messages : [];
     const slim = {
-      contact: tc.contact, messages: tc.messages || [], events: tc.events || [], starred: tc.starred || [], pinned: tc.pinned || [], docs: tc.docs || [],
+      // 浏览器本地缓存只留最近 500 条（可被回收的缓存）；服务端文本档案仍长期保留，往上翻可按需加载
+      contact: tc.contact, messages: allMsgs.slice(-500), events: tc.events || [], starred: tc.starred || [], pinned: tc.pinned || [], docs: tc.docs || [],
       etag: tc.etag || '', threadMsgSig: tc.threadMsgSig || '', infoSig: tc.infoSig || '', ts: Date.now(),
     };
     try {
@@ -2057,6 +2063,11 @@ async function openChat(jid) {
   state.infoDirty = false;
   state.infoRenderSig = '';
   state.replyTo = null;
+  state.mediaLoading.clear();
+  state.olderHistoryLoading = false;
+  state.noOlderJid = '';
+  state.lastOlderAttemptAt = 0;
+  state.suppressOlderAutoUntil = 0;
   state.suggestions = [];
   state.suggestOpen = false;
   state.suggestLoading = false;
@@ -2117,6 +2128,7 @@ async function openChat(jid) {
   if (window.matchMedia('(max-width: 900px)').matches) pushUi();
   renderChatHeader();
   renderInfoPanel();
+  renderOlderHistoryBtn();
   renderMessages();
   renderReplyBar();
   renderPinBar();
@@ -2141,6 +2153,9 @@ function closeChat() {
   state.infoDirty = false;
   state.infoRenderSig = '';
   state.replyTo = null;
+  state.mediaLoading.clear();
+  state.olderHistoryLoading = false;
+  state.noOlderJid = '';
   state.suggestOpen = false;
   state.suggestions = [];
   closePops();
@@ -2294,6 +2309,7 @@ function jumpToTop() {
   jumpingBottom = false;
   stickBottom = false;
   state.scrollUnread = 0;
+  state.suppressOlderAutoUntil = Date.now() + 1500; // 点击“回到顶部”只回到当前窗口顶部，不立刻触发自动拉取历史
   box.scrollTop = 0;
   updateScrollBottomBtn();
   updateChatDateFloat();
@@ -2317,10 +2333,15 @@ function jumpToTop() {
       if (stickBottom) state.scrollUnread = 0;
       updateScrollBottomBtn();
       updateChatDateFloat();
+      // 类 WhatsApp 网页版：滑到顶部时按需加载更早记录（本地优先，本地翻完才向手机请求；带冷却避免抖动）
+      if (box.scrollTop <= 4 && state.currentJid && box.scrollHeight > box.clientHeight + 80 && !state.olderHistoryLoading) {
+        loadOlderHistory(true);
+      }
     });
   }, { passive: true });
   $('#btnScrollBottom')?.addEventListener('click', jumpToBottom);
   $('#btnScrollTop')?.addEventListener('click', jumpToTop);
+  $('#btnOlderHistory')?.addEventListener('click', () => loadOlderHistory(false));
   if (window.ResizeObserver) {
     new ResizeObserver(() => {
       if (stickBottom) pinToBottom(box);
@@ -2341,21 +2362,7 @@ function fastPollThread(ms = 15000) {
   }, 1200);
 }
 
-// 历史图片/文件只同步了元数据时，打开该会话自动向手机端按需补拉一次历史（后端 5 分钟节流；同一页面每个会话只尝试一次）
-function maybeSyncChatMedia(jid) {
-  if (!jid || state.mediaSyncTried.has(jid)) return;
-  const mediaTypes = new Set(['image', 'video', 'audio', 'document', 'sticker']);
-  const missing = state.messages.some((m) => m && mediaTypes.has(m.type) && !m.media);
-  if (!missing) return;
-  state.mediaSyncTried.add(jid);
-  state.mediaSyncingJid = jid;
-  renderMessages();
-  api(`/api/contacts/${encodeURIComponent(jid)}/media-sync`, { method: 'POST' })
-    .catch(() => {})
-    .finally(() => {
-      if (state.mediaSyncingJid === jid) { state.mediaSyncingJid = ''; renderMessages(); }
-    });
-}
+// 历史图片/文件改为单条点击按需加载（类 WhatsApp 网页版）：打开会话不再自动向手机批量拉取
 
 async function loadThread(force = false, jidArg = null, seqArg = null) {
   const jid = jidArg || state.currentJid;
@@ -2375,7 +2382,17 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     if (data.etag) state.threadEtag = data.etag;
     state.threadLoading = false;
     state.contact = data.contact;
-    state.messages = data.messages || [];
+    const fetched = data.messages || [];
+    // 如果用户已经按需加载过更早记录，刷新时保留本地更早窗口，避免新消息一来自动缩回最近 300 条
+    const prevMsgs = state.currentJid === jid ? state.messages : [];
+    if (prevMsgs.length && fetched.length) {
+      const firstF = fetched[0];
+      const older = prevMsgs.filter((m) => m && (m.ts < firstF.ts || (m.ts === firstF.ts && (Number(m._rid) || 0) < (Number(firstF._rid) || 0))));
+      if (older.length) {
+        const seen = new Set(fetched.map((m) => m.id));
+        state.messages = [...older.filter((m) => !seen.has(m.id)), ...fetched].sort((a, b) => (a.ts - b.ts) || ((Number(a._rid) || 0) - (Number(b._rid) || 0)));
+      } else state.messages = fetched;
+    } else state.messages = fetched;
     state.events = data.events || [];
     state.starred = data.starred || [];
     state.pinned = data.pinned || [];
@@ -2396,6 +2413,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     });
     trimThreadCache(jid);
     schedulePersistThread(jid);
+    if (state.currentJid === jid) renderOlderHistoryBtn();
     renderChatHeader();
     if (infoChanged) {
       // 正在资料面板里输入（含刚失焦但未保存的编辑）时不要重绘，避免打断输入/覆盖未保存内容
@@ -2409,11 +2427,9 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     if (msgChanged) {
       renderMessages();
       renderPinBar();
-      maybeSyncChatMedia(jid);
     } else if (force) {
       renderMessages();
       renderPinBar();
-      maybeSyncChatMedia(jid);
     }
     // 同步当前客户到左侧列表（不重新请求联系人接口，避免每次切客户多打一次接口）
     const idx = state.contacts.findIndex((x) => x.jid === jid);
@@ -3088,10 +3104,14 @@ function mediaHtmlOf(m) {
   return `<a class="file-card gen" href="${url}" download="${esc(m.media)}" target="_blank" rel="noopener"><span class="fc-ic">📎</span><span class="fc-meta"><b>${esc(m.media)}</b><small>点击下载</small></span><span class="fc-dl">⬇</span></a>`;
 }
 function missingMediaHtml(m) {
-  const syncing = state.mediaSyncingJid === (state.currentJid || '');
+  const loading = state.mediaLoading.has(String(m.id));
+  const mj = msgMeta(m) || {};
   const label = MEDIA_LABELS[m.type] || '媒体';
   const icon = m.type === 'image' || m.type === 'sticker' ? '🖼️' : m.type === 'video' ? '🎥' : m.type === 'audio' ? '🎤' : '📄';
-  return `<div class="bubble-placeholder missing-media">${icon} ${label}${syncing ? ' · 正在获取原文件…' : ' · 原文件未加载'}${syncing ? '' : ` <button class="media-retry" data-media-retry="${esc(m.id)}" title="向手机重新获取原文件">重新获取</button>`}</div>`;
+  const extra = m.type === 'document' && mj.fileName
+    ? ` · ${esc(String(mj.fileName).slice(0, 48))}${mj.fileSize ? ` (${esc(fmtBytes(mj.fileSize))})` : ''}`
+    : (mj.fileSize ? ` · ${esc(fmtBytes(mj.fileSize))}` : '');
+  return `<div class="bubble-placeholder missing-media">${icon} ${label}${extra}${loading ? ' · 正在从手机获取原文件…' : ''}${loading ? '' : ` <button class="media-retry" data-media-retry="${esc(m.id)}" title="点击从手机按需加载原文件">加载</button>`}</div>`;
 }
 const PLACEHOLDER_TEXTS = new Set(['[图片]', '[视频]', '[语音]', '[文件]', '[document]', '[sticker]', '[image]', '[video]', '[audio]']);
 const MEDIA_LABELS = { image: '图片', video: '视频', audio: '语音', document: '文件', sticker: '贴纸', contact: '联系人', location: '位置', poll: '投票' };
@@ -3277,10 +3297,12 @@ function renderMessages() {
     }
     const who = m.sender === 'ai' ? 'AI 销售' : m.sender === 'human' ? '我' : '';
     let bodyText = '';
-    if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
-    else if (!mediaHtml && isMediaType) {
-      bodyText = missingMediaHtml(m);
-    } else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    if (!mediaHtml && isMediaType) {
+      // 历史媒体懒加载：即使有说明文字，也必须显示占位与「加载」按钮，否则用户无法按需取回原文件
+      const capHtml = raw && !isPlaceholderText ? `<div class="bubble-text">${esc(raw)}</div>` : '';
+      bodyText = `${missingMediaHtml(m)}${capHtml}`;
+    } else if (raw && !isPlaceholderText) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
+    else if (!mediaHtml && raw) bodyText = `<div class="bubble-text">${esc(raw)}</div>`;
     const q = quoteOf(m);
     const quoteHtml = quoteHtmlOf(q);
     const reaction = m.reaction ? `<div class="reaction-chip" title="表情回应">${esc(m.reaction)}</div>` : '';
@@ -3299,7 +3321,7 @@ function renderMessages() {
     </div>`, { isMsg: true });
   }
   if (!items.length) pushItem('empty', state.threadLoading && !state.messages.length ? '<div class="muted" style="text-align:center;margin:auto">正在加载对话…</div>' : '<div class="muted" style="text-align:center;margin:auto">还没有消息</div>');
-  const htmlSig = `${curJid}\n${state.starred?.length || 0}\n${state.contact?.source_ad || ''}\n${items.map((it) => it.key + '\u0001' + it.html).join('\u0002')}`;
+  const htmlSig = `${curJid}\n${state.starred?.length || 0}\n${state.contact?.source_ad || ''}\n${[...state.mediaLoading].join(',')}\n${state.olderHistoryLoading ? 1 : 0}\n${items.map((it) => it.key + '\u0001' + it.html).join('\u0002')}`;
   if (htmlSig === state.msgSig) return; // 内容没变不重建 DOM（图片不重载、不闪烁）
   state.msgSig = htmlSig;
   // Keyed DOM 复用：只追加新消息/替换真正变化的单条消息，未变化的消息节点（图片、视频、滚动位置）原样保留；
@@ -3424,20 +3446,135 @@ function renderReplyBar() {
 }
 
 async function retryCurrentMedia(id) {
+  const mid = String(id || '');
   const jid = state.currentJid;
-  if (!jid) return;
-  if (state.mediaSyncingJid === jid) return;
-  state.mediaSyncingJid = jid;
+  if (!jid || !mid || state.mediaLoading.has(mid)) return;
+  state.mediaLoading.add(mid);
   renderMessages();
   try {
-    const r = await api(`/api/contacts/${encodeURIComponent(jid)}/media-sync`, { method: 'POST', body: { force: true } });
-    toast(r.throttled ? '刚刚已请求过，请稍候…' : '正在向手机重新获取原文件…');
-    setTimeout(() => { if (state.currentJid === jid) loadThread(true); }, 2500);
-    setTimeout(() => { if (state.currentJid === jid) loadThread(true); state.mediaSyncingJid = ''; renderMessages(); }, 8000);
+    const r = await api(`/api/messages/${encodeURIComponent(mid)}/media`, { method: 'POST' });
+    if (!r || !r.media) throw new Error(r?.error || '获取原文件失败');
+    const tc = state.threadCache.get(jid);
+    if (state.currentJid === jid) {
+      const target = state.messages.find((x) => String(x.id) === mid);
+      if (target) target.media = r.media;
+      if (tc) { tc.messages = state.messages; schedulePersistThread(jid); }
+      state.msgSig = '';
+      renderMessages();
+    } else if (tc && Array.isArray(tc.messages)) {
+      // 请求返回前已切走会话：只更新原会话缓存，绝不触碰当前会话的消息数组
+      const target = tc.messages.find((x) => String(x.id) === mid);
+      if (target) target.media = r.media;
+      schedulePersistThread(jid);
+    }
+    toast(r.cached ? '原文件已加载' : '原文件已从手机获取');
   } catch (e) {
-    toast(e.message || '重新获取失败');
-    state.mediaSyncingJid = '';
+    toast(e.message || '获取原文件失败');
+  } finally {
+    state.mediaLoading.delete(mid);
+    if (state.currentJid === jid) renderMessages();
+  }
+}
+
+function renderOlderHistoryBtn() {
+  const btn = $('#btnOlderHistory');
+  if (!btn) return;
+  const hasChat = !!state.currentJid;
+  btn.classList.toggle('hidden', !hasChat);
+  btn.disabled = !!state.olderHistoryLoading || !state.messages.length;
+  btn.textContent = state.olderHistoryLoading ? '…' : '⏳';
+  const tip = !hasChat ? '从手机加载更早聊天记录'
+    : state.olderHistoryLoading ? '正在从手机加载更早记录…'
+      : !state.messages.length ? '当前会话暂无消息' : '从手机加载更早聊天记录（也可向上滑到顶部自动加载）';
+  if (btn.title !== tip) btn.title = tip;
+  btn.setAttribute('aria-label', tip);
+}
+
+/** 合并更早消息到当前窗口（去重 + 稳定排序），并同步到会话缓存；返回新增条数 */
+function mergeOlderMessages(jid, list) {
+  if (state.currentJid !== jid) return 0; // 防止切换会话后旧请求把消息混入新会话
+  const cur = Array.isArray(state.messages) ? state.messages : [];
+  const have = new Set(cur.map((m) => m && m.id));
+  const fresh = (Array.isArray(list) ? list : []).filter((m) => m && m.id && !have.has(m.id));
+  if (!fresh.length) return 0;
+  state.messages = [...fresh, ...cur].sort((a, b) => (Number(a.ts) - Number(b.ts)) || ((Number(a._rid) || 0) - (Number(b._rid) || 0)));
+  const tc = state.threadCache.get(jid);
+  if (tc) { tc.messages = state.messages; schedulePersistThread(jid); }
+  return fresh.length;
+}
+
+/**
+ * 按需加载更早聊天记录：
+ * 1) 先翻本地已同步的轻量档案（毫秒级，不碰手机）；
+ * 2) 本地翻完后再向手机请求更早一批（50 条，媒体不预下载）；
+ * 3) 插入后用 scrollHeight 差值保持当前阅读位置不跳动。
+ */
+async function loadOlderHistory(auto = false) {
+  const jid = state.currentJid;
+  if (!jid || state.olderHistoryLoading) return;
+  if (auto) {
+    if (state.noOlderJid === jid) return;
+    if (Date.now() < (Number(state.suppressOlderAutoUntil) || 0)) return;
+    if (Date.now() - (Number(state.lastOlderAttemptAt) || 0) < 6000) return;
+  }
+  const oldest = state.messages[0];
+  if (!oldest || !oldest.ts) { if (!auto) toast('当前没有可继续加载的历史游标'); return; }
+  const beforeTs = oldest.ts;
+  const beforeRid = Number(oldest._rid) || 0;
+  const reqSeq = (state.olderHistorySeq = (Number(state.olderHistorySeq) || 0) + 1);
+  state.lastOlderAttemptAt = Date.now();
+  state.olderHistoryLoading = true;
+  renderOlderHistoryBtn();
+  const box = $('#messages');
+  const prevH = box ? box.scrollHeight : 0;
+  const prevTop = box ? box.scrollTop : 0;
+  let added = 0;
+  try {
+    let r = await api(`/api/contacts/${encodeURIComponent(jid)}/messages?beforeTs=${encodeURIComponent(beforeTs)}&beforeRid=${encodeURIComponent(beforeRid)}&limit=100`);
+    if (state.currentJid !== jid || state.olderHistorySeq !== reqSeq) return;
+    added = mergeOlderMessages(jid, r && r.messages);
+    if (!added) {
+      if (!auto) toast('正在从手机请求更早记录…');
+      const hr = await api(`/api/contacts/${encodeURIComponent(jid)}/older-history`, { method: 'POST', body: { count: 50 } });
+      if (state.currentJid !== jid || state.olderHistorySeq !== reqSeq) return;
+      if (!hr || !hr.ok) {
+        if (!auto) toast((hr && hr.error) || '没有更早记录了');
+        if (!hr || (!hr.timeout && !hr.busy)) state.noOlderJid = jid;
+        return;
+      }
+      r = await api(`/api/contacts/${encodeURIComponent(jid)}/messages?beforeTs=${encodeURIComponent(beforeTs)}&beforeRid=${encodeURIComponent(beforeRid)}&limit=100`);
+      if (state.currentJid !== jid || state.olderHistorySeq !== reqSeq) return;
+      added = mergeOlderMessages(jid, r && r.messages);
+      if (!added) {
+        state.noOlderJid = jid;
+        if (!auto) toast(Number(hr.added) > 0 ? '手机已返回更早记录，但未匹配到当前可见窗口' : '手机上也没有更早记录了');
+        return;
+      }
+      state.noOlderJid = '';
+    }
+    if (state.currentJid !== jid || state.olderHistorySeq !== reqSeq) return;
+    state.msgSig = '';
+    state.threadMsgSig = '';
+    stickBottom = false;
     renderMessages();
+    if (box) {
+      requestAnimationFrame(() => {
+        if (state.currentJid !== jid || state.olderHistorySeq !== reqSeq) return;
+        const delta = box.scrollHeight - prevH;
+        if (delta > 0) box.scrollTop = prevTop + delta;
+        updateScrollBottomBtn();
+        updateChatDateFloat();
+      });
+    }
+    if (!auto) toast(`已加载 ${added} 条更早记录`);
+  } catch (e) {
+    if (!auto) toast(e.message || '加载更早记录失败');
+  } finally {
+    // 只有当前会话且仍是最新一次加载请求才清除 loading，避免旧请求/切换会话后误清状态
+    if (state.currentJid === jid && state.olderHistorySeq === reqSeq) {
+      state.olderHistoryLoading = false;
+      renderOlderHistoryBtn();
+    }
   }
 }
 

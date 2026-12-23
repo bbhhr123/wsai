@@ -17,7 +17,7 @@ import { config, DATA_DIR } from './config.js';
 import * as db from './db.js';
 import { getWaState, listWaStates, getQr, startWa, startAllWa, stopWa, removeAccountAuth, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow, proxyAgentFor } from './wa.js';
 import net from 'node:net';
-import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, translateOutgoingText, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh, cancelAllScheduledAi } from './pipeline.js';
+import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, translateOutgoingText, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, requestOlderHistory, loadMessageMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh, cancelAllScheduledAi } from './pipeline.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, chat, translateToLang } from './llm.js';
 import { fullTranscriptWithStats } from './sales-history.js';
@@ -780,7 +780,32 @@ app.get('/api/contacts/:jid', (c) => {
   });
 });
 
-// 按需向手机拉取该会话最近历史，用于回填历史图片/文件的缺失媒体（每会话 5 分钟最多一次，结果通过历史同步事件异步写回）
+// 本地更早已加载消息分页（升序返回，带 _rid 游标）：先把本地已有历史展示出来，不触发手机请求
+app.get('/api/contacts/:jid/messages', (c) => {
+  const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
+  const beforeTs = Number(c.req.query('beforeTs') || 0);
+  const beforeRid = Number(c.req.query('beforeRid') || 0);
+  const limit = Math.max(1, Math.min(300, Number(c.req.query('limit') || 100)));
+  if (!Number.isFinite(beforeTs) || beforeTs <= 0) return c.json({ error: '缺少分页游标' }, 400);
+  const messages = db.getMessagesBefore(jid, beforeTs, Number.isFinite(beforeRid) ? beforeRid : 0, limit);
+  return c.json({ ok: true, messages });
+});
+
+// 按需向手机拉取该会话更早的一批历史（类似 WhatsApp 网页版上滑加载；只导入文本/元数据，不批量下载媒体）
+app.post('/api/contacts/:jid/older-history', async (c) => {
+  const jid = c.req.param('jid');
+  const g1 = guardContact(c, jid); if (g1) return g1;
+  let body = {};
+  try { body = await c.req.json(); } catch {}
+  const r = await requestOlderHistory(jid, {
+    count: Math.max(1, Math.min(100, Number(body.count || 50))),
+    timeoutMs: Math.max(2000, Math.min(20000, Number(body.timeoutMs || 9000))),
+  });
+  return c.json(r, r.ok ? 200 : (r.busy ? 409 : 400));
+});
+
+// 按需向手机拉取历史（保留旧入口给外部调用；现在等同拉取更早一批历史，媒体改为单条点击加载）
 app.post('/api/contacts/:jid/media-sync', async (c) => {
   const jid = c.req.param('jid');
   const g1 = guardContact(c, jid); if (g1) return g1;
@@ -788,6 +813,14 @@ app.post('/api/contacts/:jid/media-sync', async (c) => {
   try { body = await c.req.json(); } catch {}
   const r = await requestChatHistoryForMedia(jid, body.force === true || body.force === '1' ? { force: true } : {});
   return c.json(r, r.ok ? 200 : 400);
+});
+
+// 单条媒体按需加载：历史消息/缓存被回收的媒体，用户点击时才从 WhatsApp CDN 或手机回源取回
+app.post('/api/messages/:id/media', async (c) => {
+  const id = c.req.param('id');
+  const g1 = guardMessage(c, id); if (g1) return g1;
+  const r = await loadMessageMedia(id);
+  return c.json(r, r.ok ? 200 : (r.busy ? 409 : 400));
 });
 
 // 单条消息「立即翻译」（历史/任意气泡按钮触发，译文落库后不再重复调模型）
@@ -1895,7 +1928,7 @@ function maintenance() {
     db.optimizeDb();
     const m = cleanupMedia();
     const av = cleanupAvatars();
-    if (n || m || av) console.log(new Date().toISOString(), `[maint] 清理超期消息 ${n} 条，媒体文件 ${m} 个，旧头像 ${av} 个`);
+    if (n || m || av) console.log(new Date().toISOString(), `[maint] 过期消息 ${n} 条（长期保留默认关闭），媒体缓存回收 ${m} 个，旧头像 ${av} 个`);
   } catch (e) { console.warn('[maint]', e.message); }
 }
 setTimeout(maintenance, 60 * 1000).unref();
