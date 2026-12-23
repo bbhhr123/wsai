@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "scenarios.personal_buyer",
     "label": "客户场景话术 / personal_buyer",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.570Z",
   "items": [
     "客户是个人自用或只要极少数量：礼貌说明网站可零售选购，欢迎需要批发/定制时再联系；不硬推 MOQ，不浪费双方时间。"
   ]

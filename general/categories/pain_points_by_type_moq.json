@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "pain_points.by_type.moq",
     "label": "痛点分析 / 按买家类型 / 起订量担忧",
@@ -13,7 +13,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.571Z",
   "items": [
     "MOQ 顾虑背后是压货和现金流：先问目标款式、试单数量和销售渠道；区分每款与每单起订量口径，不擅自承诺更低 MOQ，记录后由业务员评估。",
     "可提供低门槛推进：先确认款式/配色/包装，再让业务员评估试单或拼款方案；不编造“灵活政策”。"

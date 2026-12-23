@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "soho_playbook.principles",
     "label": "SOHO 手册 / 原则",
@@ -12,7 +12,7 @@
     ],
     "count": 4
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.571Z",
   "items": [
     "我们是一家小而专的中国箱包出口商/ SOHO 团队：不装大厂、不吹产能和认证，用响应快、沟通直接、细节专业、说到做到来赢得客户信任。",
     "客户问公司规模/是不是工厂：诚实自然地说我们专注箱包出口与生产合作，有稳定合作工厂和品控跟单；不编造员工人数、厂房面积、年产量或客户名单。",

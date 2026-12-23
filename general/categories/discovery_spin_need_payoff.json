@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "discovery_spin.need_payoff",
     "label": "SPIN 提问 / 需求回报提问",
@@ -12,7 +12,7 @@
     ],
     "count": 3
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.571Z",
   "items": [
     "If the quality matched your sample every time, how would that help your repeat business?",
     "Would it help if we confirmed the logo, color and packaging details in writing before production?",

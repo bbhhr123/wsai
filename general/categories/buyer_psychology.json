@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "buyer_psychology",
     "label": "买家心理",
@@ -11,7 +11,7 @@
     ],
     "count": 13
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.571Z",
   "items": [
     "风险厌恶：买家换供应商的最大阻力是怕出错；先降低风险感（确认样、书面规格、分阶段确认、检查步骤），再谈推进。",
     "互惠与有用：先给一个具体的专业建议或有用信息（选材质/选尺寸/包装建议/市场注意点），再提出下一步；不要一上来索取信息。",

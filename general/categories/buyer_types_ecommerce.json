@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "buyer_types.ecommerce",
     "label": "买家类型 / 电商",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.570Z",
   "items": [
     "电商/亚马逊/独立站卖家：关心产品卖点、轻便/尺寸、包装防护、补货稳定性；先问平台/站点、目标客群、款式和首批数量。",
     "可问是否需要条码贴、防盗扣、彩盒或说明书；不承诺具体交期和认证，需要时由业务员确认资料。"

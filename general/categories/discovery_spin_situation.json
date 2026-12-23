@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "discovery_spin.situation",
     "label": "SPIN 提问 / 现状提问",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.571Z",
   "items": [
     "Who are you selling the bags to, and which styles are working best for you right now?（了解渠道与热销款）",
     "What do you currently use for this type of bag, and what size or material do you usually sell?"

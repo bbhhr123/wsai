@@ -1,8 +1,8 @@
 {
   "industry": "bags",
   "name": "箱包",
-  "version": "2026-12-23-v11",
-  "updatedAt": "2026-12-23 19:08",
+  "version": "2026-12-23-v12",
+  "updatedAt": "2026-12-23 21:59",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [
@@ -326,14 +326,54 @@
       "reviewer": "MainAgent",
       "reviewedAt": "2026-12-23 18:58",
       "source": "sim-512-20261223"
+    },
+    {
+      "rule": "女包客户只报大类时，直接给 Women’s Bags 分类链接/实拍并问“看中哪 2–3 款”或数量等下一步，不要先问托特包、斜挎包、单肩包等细分款。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包价格异议（如客户说别家 PU 托特 $6）：先确认同材质同规格再比较，说明缝线、五金、里布、logo 工艺和数量对成本的影响，发真实同类型款式，不贬低竞品也不空口承诺更低价。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包交期+付款组合询问：先答生产约 around a month、运费按空运/海运和地址由团队确认；付款明确 no deposit、100% before shipment，首单顾虑用发货前实拍/视频验货与第三方验货选项承接。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包混款 MOQ：整单 300 件、每款至少 30 件，可混款；客户明确犹豫或只谈 100 件新单时说明规则与混款方案，但客户本轮问付款/交期/保障/价格时不要重复用 MOQ 模板覆盖回答。",
+      "type": "industry",
+      "severity": "medium",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
     }
   ],
   "sources": [
     "箱包外贸行业常用术语/材质/工艺/沟通经验归纳（内部知识库）"
   ],
   "reviewStats": {
-    "reviewed": 26,
-    "lastReviewedAt": "2026-12-23 18:58",
-    "lastSource": "sim-512-20261223"
+    "reviewed": 30,
+    "lastReviewedAt": "2026-12-23 21:59",
+    "lastSource": "sim-adaptive-v0.14.1-20261223",
+    "lastReviewAt": "2026-12-23 21:59",
+    "lastReviewedChats": 19,
+    "lastRulesAdded": 4,
+    "lastReviewer": "MainAgent"
   }
 }

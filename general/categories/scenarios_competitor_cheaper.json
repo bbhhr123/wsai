@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "scenarios.competitor_cheaper",
     "label": "客户场景话术 / competitor_cheaper",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.570Z",
   "items": [
     "客户说别家更便宜：先认可会对比，问是否同款同材质同数量；强调工艺、结构、定制与品控价值，不贬低同行、不跟价、不编造价格。"
   ]

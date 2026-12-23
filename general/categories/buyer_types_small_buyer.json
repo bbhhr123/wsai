@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "buyer_types.small_buyer",
     "label": "买家类型 / 小买家",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.570Z",
   "items": [
     "小 SOHO / 成长型买家：第一次进货、预算谨慎、怕压货；先降低决策压力，帮他确认一款和数量，讲清配合度与流程，不吹大厂、不报数字。"
   ]

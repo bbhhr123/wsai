@@ -1,17 +1,17 @@
 {
   "library": "industry",
   "libraryName": "行业技能库（箱包）",
-  "libraryVersion": "2026-12-23-v11",
-  "libraryUpdatedAt": "2026-12-23 19:08",
+  "libraryVersion": "2026-12-23-v12",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "review_rules",
     "label": "复盘规则（箱包行业）",
     "path": [
       "review_rules"
     ],
-    "count": 26
+    "count": 30
   },
-  "exportedAt": "2026-12-23T12:27:37.638Z",
+  "exportedAt": "2026-12-23T17:38:45.573Z",
   "items": [
     {
       "id": "rv_v080_industry_1",
@@ -291,6 +291,42 @@
       "reviewer": "MainAgent",
       "reviewedAt": "2026-12-23 18:58",
       "source": "sim-512-20261223"
+    },
+    {
+      "rule": "女包客户只报大类时，直接给 Women’s Bags 分类链接/实拍并问“看中哪 2–3 款”或数量等下一步，不要先问托特包、斜挎包、单肩包等细分款。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包价格异议（如客户说别家 PU 托特 $6）：先确认同材质同规格再比较，说明缝线、五金、里布、logo 工艺和数量对成本的影响，发真实同类型款式，不贬低竞品也不空口承诺更低价。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包交期+付款组合询问：先答生产约 around a month、运费按空运/海运和地址由团队确认；付款明确 no deposit、100% before shipment，首单顾虑用发货前实拍/视频验货与第三方验货选项承接。",
+      "type": "industry",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "箱包混款 MOQ：整单 300 件、每款至少 30 件，可混款；客户明确犹豫或只谈 100 件新单时说明规则与混款方案，但客户本轮问付款/交期/保障/价格时不要重复用 MOQ 模板覆盖回答。",
+      "type": "industry",
+      "severity": "medium",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
     }
   ]
 }

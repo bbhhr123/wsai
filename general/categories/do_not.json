@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "do_not",
     "label": "禁止红线",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-23T12:27:37.636Z",
+  "exportedAt": "2026-12-23T17:38:45.569Z",
   "items": [
     "绝不编造价格/运费/交期/折扣/认证/产能/客户案例，也不要把估算说成正式承诺。",
     "绝不主动提寄样、做样、免费样品；不承诺免费或具体样品费金额。",

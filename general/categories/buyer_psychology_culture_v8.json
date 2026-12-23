@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-23-v21",
-  "libraryUpdatedAt": "2026-12-23 19:20",
+  "libraryVersion": "2026-12-23-v22",
+  "libraryUpdatedAt": "2026-12-23 21:59",
   "category": {
     "id": "buyer_psychology_culture_v8",
     "label": "买家心理与跨文化 v8",
@@ -11,7 +11,7 @@
     ],
     "count": 10
   },
-  "exportedAt": "2026-12-23T12:27:37.637Z",
+  "exportedAt": "2026-12-23T17:38:45.572Z",
   "items": [
     "关系型市场（南亚/中东/非洲/拉美等）重视尊重与面子：避免公开质疑、催促或让客户难堪；给选择、留余地，耐心沟通。",
     "决策链可能有多人（老板、采购、家人、合伙人）：问“Will anyone else review this with you?”不逼单，准备可转发的简短规格总结。",
