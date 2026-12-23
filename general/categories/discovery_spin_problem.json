@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "discovery_spin.problem",
     "label": "SPIN 提问 / 难点提问",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-22T09:23:24.786Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "What is the biggest issue you want to avoid with your current bag supplier?（质量/沟通/库存/定制等）",
     "Have you had problems before with color, logo placement, or the quality difference between sample and bulk?"

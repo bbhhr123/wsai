@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "soho_playbook.negotiation_style",
     "label": "SOHO 手册 / 谈判风格",
@@ -12,7 +12,7 @@
     ],
     "count": 3
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "小 SOHO 不靠压价抢单：强调配合度、细节确认、改单响应和包装/标签支持；价格相关一律回到款式、数量、材质、定制和地址由业务员核算。",
     "客户拿大厂/低价同行压价：不慌不贬低同行；问清对方报价对应的材质、尺寸、五金、数量、包装和贸易条款，帮客户发现隐藏差异。",

@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "scenarios.vague_info_request",
     "label": "客户场景话术 / vague_info_request",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "客户问 Can I get more info on this / details：先口语化承接并问清品类/用途和大概数量（或是否定制）；如果客户是从某条广告/某个产品来，可问“Are you asking about a specific style or a type of bag?”。不要只发公司介绍或空泛的 How can I help you?。"
   ]

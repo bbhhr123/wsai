@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "market_notes.latin_america",
     "label": "市场备注 / 拉美",
@@ -12,7 +12,7 @@
     ],
     "count": 1
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "拉美买家沟通偏热情，喜欢直接确认款式、颜色和数量；西语/葡语回复更亲切，问清目的国、渠道、数量和收货信息；不报价格或运费。"
   ]

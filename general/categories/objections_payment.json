@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "objections.payment",
     "label": "异议处理 / 付款担忧",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.472Z",
   "items": [
     "客户问付款方式：按设置页政策回答（默认全款后发货），绝不说定金/deposit/预付款。",
     "客户提出分期/账期：不擅自答应，记录需求并说明由业务员评估确认。"

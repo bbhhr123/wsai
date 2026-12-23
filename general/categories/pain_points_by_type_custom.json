@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "pain_points.by_type.custom",
     "label": "痛点分析 / 按买家类型 / custom",
@@ -13,7 +13,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "定制顾虑是做错：先确认 logo 位置/工艺、颜色、材质、尺寸、包装和参考图；关键细节用文字复述确认；不编造能做但不确定的工艺。",
     "可问：Do you already have a logo file or reference photo, and where would you like it placed? 一次只问一个关键点。"

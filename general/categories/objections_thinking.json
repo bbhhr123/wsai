@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "objections.thinking",
     "label": "异议处理 / 考虑中",
@@ -12,7 +12,7 @@
     ],
     "count": 2
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.472Z",
   "items": [
     "客户说考虑/再看看：不要十连问，先确认最顾虑的是价格、质量、款式还是交期；给一个低门槛下一步（先发目标款需求/先确认款式/先看匹配款）。",
     "客户说晚点回复：尊重节奏，约定一个具体下一步即可，不催单、不连发。"

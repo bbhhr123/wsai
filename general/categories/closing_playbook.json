@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "closing_playbook",
     "label": "成交推进",
@@ -11,7 +11,7 @@
     ],
     "count": 8
   },
-  "exportedAt": "2026-12-22T09:23:24.786Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "小步承诺成交：把成交拆成下一步小确认（先确认款式 → 规格/颜色 → 数量 → 包装/logo → 正式报价单/PI），每一步都让客户容易说 Yes。",
     "选择成交：给两个都可接受的下一步选项，例如 “Would you like to confirm style A or B first?” / “Do you prefer standard packaging or logo packaging?”。",

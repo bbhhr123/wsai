@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "followup",
     "label": "跟进原则",
@@ -11,7 +11,7 @@
     ],
     "count": 6
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.472Z",
   "items": [
     "追问间隔由上下文决定，不频繁轰炸同一客户；每次跟进都给一个新价值或一个容易回答的问题。",
     "跟进内容要具体：结合上次聊过的款式、数量、logo、市场或包装需求，给一个新方向或确认一个关键信息。",

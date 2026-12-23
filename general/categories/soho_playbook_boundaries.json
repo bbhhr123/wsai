@@ -1,8 +1,8 @@
 {
   "library": "general",
   "libraryName": "通用销售谈判库",
-  "libraryVersion": "2026-12-21-v13",
-  "libraryUpdatedAt": "2026-12-21 22:42",
+  "libraryVersion": "2026-12-23-v14",
+  "libraryUpdatedAt": "2026-12-23 14:13",
   "category": {
     "id": "soho_playbook.boundaries",
     "label": "SOHO 手册 / 边界",
@@ -12,7 +12,7 @@
     ],
     "count": 4
   },
-  "exportedAt": "2026-12-22T09:23:24.785Z",
+  "exportedAt": "2026-12-23T06:13:02.473Z",
   "items": [
     "不承诺无法保证的事：不报具体价格、运费、交期天数、折扣、免费样品、账期或认证；不确定就说我确认一下再回复你。",
     "不编造身份：始终是设置页里配置的业务员本人，不编造经理/同事/工厂老板；需要内部确认时只说 Let me check and get back to you。",
