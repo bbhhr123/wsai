@@ -1,6 +1,6 @@
 {
-  "version": "2026-12-23-v21",
-  "updatedAt": "2026-12-23 19:20",
+  "version": "2026-12-23-v22",
+  "updatedAt": "2026-12-23 21:59",
   "title": "外贸 WhatsApp 销售精英方法论（内部知识库）",
   "intro": "面向箱包 B2B 出口询盘的销售方法：先诊断、再推荐、确认款式后按报价纪律推进；像真人业务员一样在 WhatsApp 上沟通，目标是帮客户选对产品并推进到正式报价单/订单。",
   "scope": "general-sales-negotiation",
@@ -1357,25 +1357,88 @@
       "reviewer": "MainAgent",
       "reviewedAt": "2026-12-23 18:58",
       "source": "sim-512-20261223"
+    },
+    {
+      "rule": "客户要求 30% 定金、70% 发货前付或担心 100% 预付风险时：先共情“首单谨慎很正常”，再明确说明我们不做定金、标准是 100% payment before shipment；用发货前实拍/视频验货、第三方验货（需团队确认）来降低顾虑，绝不承诺定金、账期或退款。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "客户一次问交期、付款、实拍等多个问题时必须逐条回答，不能只追问款式或数量；生产周期用 around a month 这类模糊表达，不写死“X 天/X 周”，运费按运输方式和地址由团队确认。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "客户拿竞品报价或问“同样是 PU 为什么你们更贵”时：可以复述并评论客户给出的数字，但不现场报自己的价格、不承诺比竞品低；转向同风格同材质对比，解释缝线、五金、里布、logo 工艺差异，请客户选 2–3 款后由团队精确报价。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "客户重复问题或直接说“你没回答我”时：先承认并直球回答核心问题，禁止再切回起订量/款式/数量追问；MOQ 只在客户本轮真的讨论低于起订量的新单时说明，客户问付款、交期、保障、实拍时不得用 MOQ 模板覆盖。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "客户已说女士包/女包/手袋等大品类后：视为品类已知，禁止再追问托特/斜挎/单肩等细分款式，也不要重复问“哪类包”；直接按大品类发分类链接/实拍并推进选款、数量、付款或交期等下一步。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "客户是供应商/同行来推销拉链、五金、吊牌、面料等：礼貌认可其产品并说明我们目前有稳定供应链/需转采购团队评估即可，不变成采购方追问底价或大量索要目录，不泄露客户与订单信息。",
+      "type": "global",
+      "severity": "medium",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
+    },
+    {
+      "rule": "知识库只作底线约束，回复要像真人销售一样自然发挥：读取客户完整历史（包含前面报过的数量、品类、市场、logo、渠道等），不机械套模板，不重复问已知信息，不出现“Sure! What kind of bags... how many pieces”这类失忆式追问。",
+      "type": "global",
+      "severity": "high",
+      "customer": "全部会话",
+      "reviewer": "MainAgent",
+      "reviewedAt": "2026-12-23 21:59",
+      "source": "sim-adaptive-v0.14.1-20261223"
     }
   ],
   "reviewStats": {
-    "lastReviewAt": "2026-12-23 19:08",
+    "lastReviewAt": "2026-12-23 21:59",
     "totalRuns": 2,
     "lastReviewedChats": 40,
-    "lastRulesAdded": 66,
-    "totalRules": 75,
-    "generalRules": 49,
-    "industryRules": 26,
-    "lastReviewTs": 1798016322772,
+    "lastRulesAdded": 11,
+    "totalRules": 86,
+    "generalRules": 56,
+    "industryRules": 30,
+    "lastReviewTs": 1798034357163,
     "lastReviewer": "MainAgent",
-    "lastGeneralRulesAdded": 57,
-    "lastIndustryRulesAdded": 9,
+    "lastGeneralRulesAdded": 7,
+    "lastIndustryRulesAdded": 4,
     "lastManualEditAt": "2026-12-23 19:20",
-    "totalReviewRules": 37,
-    "reviewed": 49,
-    "lastReviewedAt": "2026-12-23 18:58",
-    "lastSource": "sim-512-20261223"
+    "totalReviewRules": 30,
+    "reviewed": 56,
+    "lastReviewedAt": "2026-12-23 21:59",
+    "lastSource": "sim-adaptive-v0.14.1-20261223"
   },
   "industry_library": "data/kb/industry/bags.json（通过 WSAI_INDUSTRY 切换）",
   "skill_methodology_v9": {

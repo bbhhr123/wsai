@@ -1,3 +1,8 @@
+/* 应用外壳锁定在视口内：文档层永不滚动，避免发图/键盘/文件选择后整页上移 */
+html, body { overscroll-behavior: none; }
+#appView.app { position: fixed !important; inset: 0 !important; width: 100% !important; height: 100dvh !important; max-height: 100dvh !important; overflow: hidden; }
+.messages { overflow-anchor: none; }
+
 /* WhatsApp Web 对齐能力：多文件发送 / 文件卡片 / 拖拽 / 联系人 / 投票 / 位置 */
 .chat-body { position: relative; }
 

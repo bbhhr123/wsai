@@ -106,6 +106,7 @@ export function directAnswer({text,lang,selected,matched,quote,info,links,settin
  if(preferences.catalog!==false&&/(?:catalog(?:ue)?|website|official\s+site|catálogo|كتالوج|send a link|send (?:me )?(?:some )?designs?|share (?:some )?designs?|官网|总目录)/i.test(s)&&!/(?:don.t\s+(?:send|share).{0,15}(?:catalog|website|link)|do not\s+(?:send|share).{0,15}(?:catalog|website|link)|no more\s+catalog|不要.{0,8}目录|别发.{0,8}目录)/i.test(s)){
   const allowLink=!!category&&(!policy||!!policy.canShare);
   const catName=category?(({laptop:'laptop bags',totes:'totes',crossbody:'crossbody bags',travel:'travel bags',backpacks:'backpacks','womens-bags':"women's bags",kids:'kids bags',school:'school bags',clutches:'clutches',mens:"men's bags",mummy:'mummy bags',chest:'chest bags'})[category]||String(category).replace(/-/g,' ')):'bags';
+  const catZh=category==='womens-bags'?'女包':catName;
   if(!allowLink){
     const askEn=category?'Great choice — '+catName+' are one of our strongest lines! Roughly how many pieces are you thinking for the first order, and is it for a shop, online store, or wholesale? I’ll guide you from there.':'Of course, happy to share! What kind of bags are you mainly looking for — backpacks, handbags, travel bags, or something else? Tell me and I’ll send you the right ones.';
     const askZh=category?'眼光真好，'+catZh+'是我们很受欢迎的品类！第一批大概想做多少件？是卖实体店、网店还是批发？我顺着帮你推荐。':'当然可以，很高兴给您发！先帮您对准品类——您主要想看哪类包：双肩包、女包、旅行包，还是其他类型？告诉我，我给您发最合适的。';

@@ -1846,6 +1846,20 @@ function closeChat() {
 }
 $('#btnBack').addEventListener('click', closeChat);
 
+// 兜底：任何情况下文档层被浏览器/输入框聚焦/文件选择拉出滚动，立刻归零，只允许消息列表内部滚动
+function lockOuterScroll() {
+  try {
+    if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+    const de = document.documentElement;
+    if (de && de.scrollTop) de.scrollTop = 0;
+    if (document.body && document.body.scrollTop) document.body.scrollTop = 0;
+  } catch {}
+}
+window.addEventListener('scroll', lockOuterScroll, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener('scroll', lockOuterScroll, { passive: true });
+window.addEventListener('focusin', () => { requestAnimationFrame(lockOuterScroll); }, true);
+document.addEventListener('focusin', () => { requestAnimationFrame(lockOuterScroll); }, true);
+
 // 贴底滚动：AI 建议条 / 输入区 / 图片加载导致消息区高度变化时，仍保持看到最新消息；用户上滑查看历史时不打扰
 let stickBottom = true;
 let lastRenderedJid = '';
@@ -2874,6 +2888,22 @@ function renderMessages() {
   } else {
     updateScrollBottomBtn();
   }
+  // 图片/视频异步加载会改变消息高度：保持在底部时加载完成后重新贴底，避免内容看起来整体上移
+  box.querySelectorAll('img, video').forEach((el) => {
+    if (el.dataset.pinBound) return;
+    el.dataset.pinBound = '1';
+    const keepBottom = () => {
+      if (state.currentJid !== curJid) return;
+      if (stickBottom) pinToBottom(box);
+      requestAnimationFrame(updateScrollBottomBtn);
+    };
+    if (el.tagName === 'IMG') {
+      if (el.complete) { if (nearBottom && stickBottom) keepBottom(); }
+      else el.addEventListener('load', keepBottom, { once: true });
+    } else {
+      el.addEventListener('loadedmetadata', keepBottom, { once: true });
+    }
+  });
 }
 
 // 置顶消息条

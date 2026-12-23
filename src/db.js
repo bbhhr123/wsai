@@ -975,6 +975,7 @@ const stmtSetMsgAck = db.prepare('UPDATE messages SET ack = ?, ack_ts = ? WHERE 
 const pendingMsgAcks = new Map(); // 回执事件可能早于 addMessage 落库（发送返回与事件到达竞态），先暂存后补写
 const stmtSetTranslated = db.prepare('UPDATE messages SET translated = ? WHERE id = ?');
 const stmtMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts DESC, rowid DESC LIMIT ?');
+const stmtAllMsgsByJid = db.prepare('SELECT * FROM messages WHERE jid = ? AND COALESCE(deleted, 0) = 0 ORDER BY ts ASC, rowid ASC LIMIT ?');
 const stmtClearUnread = db.prepare('UPDATE contacts SET unread = 0 WHERE jid = ?');
 const stmtUntranslated = db.prepare(
   "SELECT id, text, ts FROM messages WHERE jid = ? AND dir = 'in' AND translated = '' AND length(text) > 1 AND substr(text, 1, 1) != '[' ORDER BY ts DESC LIMIT ?"
@@ -1133,6 +1134,14 @@ export function getMessages(jid, limit = 200) {
 
 export function getRecentMessages(jid, limit = 16) {
   return getMessages(jid, limit);
+}
+
+/** 取该客户从第一条到当前的全部消息（升序、未删除、不截断文本），用于把完整对话交给 AI。 */
+export function getConversationMessages(jid, limit = 20000) {
+  const n = Math.max(1, Math.min(50000, Number(limit) || 20000));
+  try {
+    return stmtAllMsgsByJid.all(String(jid || ''), n).map(hydrateMessageQuote);
+  } catch { return []; }
 }
 
 // ---------- 对话存档与 AI 复盘 ----------

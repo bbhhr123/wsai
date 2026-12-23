@@ -39,13 +39,14 @@ test('first catalog ask with model link: link stripped, no direct catalog', () =
   assert.ok(out.every(r => !/orientcarry\.com/.test(r.t)));
 });
 
-test('first handbags catalog ask: no sub-style interrogation, asks next step', () => {
+test('handbags catalog ask with known kind: no kind question, link allowed, still no sub-style interrogation', () => {
   const h = [{ dir: 'in', text: 'Please send me handbags catalog', translated: '' }];
   const p = sc.buildSalesPolicy(h, { product: 'womens-bags' }, [], 'Please send me handbags catalog', { categorySlug: 'womens-bags' });
-  assert.equal(p.consult, true);
-  assert.equal(p.needsKindFirst, true);
-  assert.equal(p.canShare, false);
-  assert.equal(p.autoLink, false);
+  // v0.13.3：客户已明确说 handbags，不再反问品类/细分款，直接给女包分类链接
+  assert.equal(p.consult, false);
+  assert.equal(p.needsKindFirst, false);
+  assert.equal(p.canShare, true);
+  assert.equal(p.autoLink, true);
   const ask = sc.catalogKindAsk('en', { known: true, catSlug: 'womens-bags' });
   assert.doesNotMatch(ask.t, /totes|crossbody|shoulder/i);
   assert.doesNotMatch(ask.t, /which style/i);

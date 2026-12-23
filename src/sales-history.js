@@ -36,6 +36,54 @@ function reference(m) {
   } catch { return null; }
 }
 
+/**
+ * v0.13.3 完整对话记录：把该客户从第一条到当前的每一条来往消息原样交给 AI，
+ * 不再按 240 条窗口切片、不再按 6000 字预算裁剪/打分丢弃、不因新订单重置。
+ * 唯一例外：极端超长会话（默认 >24 万字符）才保留最早 20% + 最新 80%，并在文中明确标注省略区间。
+ */
+export function fullTranscript(history, opts = {}) {
+  return fullTranscriptWithStats(history, opts).text;
+}
+
+export function fullTranscriptWithStats(history, opts = {}) {
+  const rowsAll = Array.isArray(history) ? history : [];
+  const jid = opts.jid || '';
+  const rows = rowsAll.filter((m) => m && (!jid || !m.jid || m.jid === jid) && !Number(m.deleted) && m.sender !== 'sys'
+    && (m.dir === 'in' || (m.dir === 'out' && Number(m.ack) !== -1)));
+  const lines = [];
+  let seq = 0;
+  for (const m of rows) {
+    const who = m.dir === 'in' ? '客户' : m.sender === 'human' ? '我方人工' : m.sender === 'ai' ? '我方AI' : '我方';
+    const label = Object.hasOwn(media, m.type) ? `[${media[m.type]}]` : '';
+    let text = clean(String(m.text || ''));
+    const original = text;
+    const tr = clean(String(m.translated || ''));
+    if (tr && tr !== original && m.dir === 'in') text = `${original}（中文译意：${tr}）`;
+    if (!label && !text) continue;
+    seq += 1;
+    const ts = Number(m.ts) || 0;
+    const time = ts ? new Date(ts).toISOString().slice(5, 16).replace('T', ' ') : '';
+    lines.push(`#${seq}${time ? ` [${time} UTC]` : ''} ${who}：${label && !text.startsWith(label) ? label : ''}${text || label}`);
+  }
+  const total = lines.length;
+  let included = total;
+  let truncated = false;
+  let out = lines.join('\n');
+  const budget = Math.min(600000, Math.max(4000, Math.floor(Number(opts.maxChars ?? 240000))));
+  if (out.length > budget) {
+    truncated = true;
+    const head = [];
+    const tail = [];
+    let used = 0;
+    for (let i = 0; i < lines.length; i++) { head.push(lines[i]); used += lines[i].length + 1; if (used >= budget * 0.2) break; }
+    let tailUsed = 0;
+    for (let i = lines.length - 1; i >= head.length; i--) { tail.unshift(lines[i]); tailUsed += lines[i].length + 1; if (tailUsed >= budget * 0.78) break; }
+    out = head.join('\n') + `\n…（此处为超长会话省略区间：第 ${head.length + 1}–${lines.length - tail.length} 条，原文共 ${total} 条）…\n` + tail.join('\n');
+    included = head.length + tail.length;
+  }
+  return { text: out, total, included, chars: out.length, truncated };
+}
+
 export function compactHistory(history,opts={}) {
   if(!Array.isArray(history)||!history.length)return '';
   const budget=Math.min(24000,Math.max(0,Math.floor(Number(opts.maxChars??6000))));
