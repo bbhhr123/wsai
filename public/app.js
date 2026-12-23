@@ -2044,6 +2044,7 @@ async function openChat(jid) {
   lastRenderedJid = '';
   lastRenderedLastId = '';
   resetScrollBottomBtn();
+  hideChatDateFloat();
   state.currentJid = jid;
   // 打开会话即视为已读：立即清掉左侧红点与闪烁，避免等待接口返回期间仍显示未读
   let unreadCleared = false;
@@ -2126,6 +2127,7 @@ async function openChat(jid) {
 
 function closeChat() {
   if (fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
+  hideChatDateFloat();
   state.currentJid = null;
   jumpingBottom = false;
   state.scrollUnread = 0;
@@ -2214,6 +2216,39 @@ function resetScrollBottomBtn() {
   const cnt = $('#scrollBottomCount');
   if (cnt) { cnt.textContent = ''; cnt.classList.add('hidden'); }
 }
+// 聊天顶部悬浮日期条：滚动时显示当前看到的那一天，不用再往上翻日期分隔
+let lastFloatDateKey = '';
+function hideChatDateFloat() {
+  const el = $('#chatDateFloat');
+  if (el && !el.classList.contains('hidden')) el.classList.add('hidden');
+  lastFloatDateKey = '';
+}
+function updateChatDateFloat() {
+  const box = $('#messages');
+  const el = $('#chatDateFloat');
+  const lbl = $('#chatDateFloatLabel');
+  if (!box || !el || !lbl) return;
+  const days = box.querySelectorAll('.msg-day');
+  const show = days.length > 0 && box.scrollTop > 12 && !!state.currentJid;
+  if (!show) { hideChatDateFloat(); return; }
+  // 二分查找当前位于悬浮条下方（顶部阈值内）的最后一天，避免长会话逐条读取布局
+  const boxTop = box.getBoundingClientRect().top;
+  const threshold = boxTop + 38;
+  let lo = 0, hi = days.length - 1, idx = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (days[mid].getBoundingClientRect().top <= threshold) { idx = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  const active = days[idx];
+  const label = active?.dataset.dayLabel || active?.textContent?.trim() || '';
+  if (!label) { hideChatDateFloat(); return; }
+  const key = `${label}|${state.currentJid}`;
+  if (key === lastFloatDateKey) return;
+  lastFloatDateKey = key;
+  if (lbl.textContent !== label) lbl.textContent = label;
+  el.classList.remove('hidden');
+}
 let lastScrollBtnKey = '';
 function updateScrollBottomBtn() {
   const box = $('#messages');
@@ -2250,6 +2285,7 @@ function jumpToBottom() {
   state.scrollUnread = 0;
   pinToBottom(box);
   updateScrollBottomBtn();
+  updateChatDateFloat();
 }
 function jumpToTop() {
   const box = $('#messages');
@@ -2260,6 +2296,7 @@ function jumpToTop() {
   state.scrollUnread = 0;
   box.scrollTop = 0;
   updateScrollBottomBtn();
+  updateChatDateFloat();
 }
 (function initStickBottom() {
   const box = $('#messages');
@@ -2273,11 +2310,13 @@ function jumpToTop() {
       if (jumpingBottom) {
         if (dist <= 2) { jumpingBottom = false; stickBottom = true; state.scrollUnread = 0; }
         updateScrollBottomBtn();
+        updateChatDateFloat();
         return;
       }
       stickBottom = dist < 140;
       if (stickBottom) state.scrollUnread = 0;
       updateScrollBottomBtn();
+      updateChatDateFloat();
     });
   }, { passive: true });
   $('#btnScrollBottom')?.addEventListener('click', jumpToBottom);
@@ -2286,6 +2325,7 @@ function jumpToTop() {
     new ResizeObserver(() => {
       if (stickBottom) pinToBottom(box);
       updateScrollBottomBtn();
+      updateChatDateFloat();
     }).observe(box);
   }
 })();
@@ -3179,7 +3219,8 @@ function renderMessages() {
     if (dayKey !== lastDate) {
       lastDate = dayKey;
       const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
-      pushItem('day:' + dayKey, `<div class="msg-day"><span>${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}</span></div>`);
+      const dayLabel = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${wk}`;
+      pushItem('day:' + dayKey, `<div class="msg-day" data-day-label="${esc(dayLabel)}"><span>${dayLabel}</span></div>`);
     }
     const side = m.dir === 'in' ? 'in' : 'out';
     const mediaHtml = mediaHtmlOf(m);
@@ -3304,9 +3345,11 @@ function renderMessages() {
       if (stickBottom && scrollBottomDistance(box) < 140) pinToBottom(box);
       lockOuterScroll();
       updateScrollBottomBtn();
+      updateChatDateFloat();
     });
   } else {
     updateScrollBottomBtn();
+    updateChatDateFloat();
   }
   // 图片/视频异步加载会改变消息高度：保持在底部时加载完成后重新贴底，避免内容看起来整体上移
   box.querySelectorAll('img, video').forEach((el) => {

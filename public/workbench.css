@@ -4598,3 +4598,18 @@ html, body { overscroll-behavior-y: none; }
 #loginView .login-submit .lsb-arrow, #loginView .login-submit .lsb-spin { transition: none !important; }
 /* 6) 弹窗/抽屉背景不再做半透明模糊（统一纯深色遮罩），打开更快 */
 .modal, .trade-dialog::backdrop, dialog::backdrop { backdrop-filter: none !important; }
+
+/* ===== v0.15.4 聊天顶部悬浮日期条（滚动时显示当前看到的是哪一天） ===== */
+.chat-date-float {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 5; display: flex; align-items: center; justify-content: center;
+  max-width: calc(100% - 120px); pointer-events: none; user-select: none;
+  padding: 4px 14px; border-radius: 999px;
+  background: rgba(15, 27, 54, .96); border: 1px solid rgba(129, 140, 248, .36);
+  color: #dbe4ff; font-size: 11.5px; line-height: 1.5; font-weight: 600;
+  letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(2, 5, 20, .46), inset 0 1px 0 rgba(255, 255, 255, .06);
+  animation: none !important; transition: none !important;
+}
+.chat-date-float.hidden { display: none !important; }
+@media (max-width: 860px) { .chat-date-float { top: 6px; max-width: calc(100% - 96px); font-size: 11px; padding: 3px 11px; } }
