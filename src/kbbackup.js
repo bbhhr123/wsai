@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { DATA_DIR } from './config.js';
 import * as db from './db.js';
-import { getKbManageData, getKbRawFiles } from './kbmanage.js';
+import { getKbManageData, getKbRawFiles, _kbFiles } from './kbmanage.js';
 import {readReceptionMethods} from './reception-manage.js';
 import {cards,verifiedFaq} from './reception-knowledge.js';
 
@@ -213,6 +213,14 @@ export function buildBackupFiles(reason) {
   };
   files.set('notes/kb_notes.md', notesText);
   files.set('notes/extra_prompt.md', extraPrompt);
+  // 产品库（按行业维护网页/图片推荐资料）一并进入知识库备份
+  try {
+    const productsFile = _kbFiles?.productsFile;
+    if (productsFile && fs.existsSync(productsFile)) {
+      const productsRaw = JSON.parse(fs.readFileSync(productsFile, 'utf8'));
+      files.set('products/products.json', JSON.stringify(productsRaw, null, 2) + '\n');
+    }
+  } catch {}
   const specs=fs.readFileSync(process.env.WSAI_RECEPTION_FILE||path.join(ROOT,'data/kb/reception.json'),'utf8');
   const methods=readReceptionMethods();
   const catalog=JSON.parse(specs);
@@ -250,6 +258,7 @@ export function buildBackupFiles(reason) {
   lines.push('  - `industry/categories/`：行业技能库按分类拆分的文件');
   lines.push('  - `notes/kb_notes.md`：知识库「补充知识库资料」原文');
   lines.push('  - `notes/extra_prompt.md`：知识库「补充规则（追加 AI 提示词）」原文');
+  lines.push('  - `products/products.json`：产品库（按行业维护的网页推荐与图片推荐资料）');
   lines.push('');
   lines.push('## 分类清单与下载');
   for (const L of manifest.libraries) {
@@ -343,10 +352,10 @@ export async function syncKbBackupNow(reason = 'manual') {
     const dir = repoDir();
     const built = buildBackupFiles(reason);
     // 每次整目录重建 general/industry，避免换行业（WSAI_INDUSTRY）或分类改名后残留旧行业/旧分类文件
-    for (const sub of ['general', 'industry']) { try { fs.rmSync(path.join(dir, sub), { recursive: true, force: true }); } catch {} }
+    for (const sub of ['general', 'industry', 'products']) { try { fs.rmSync(path.join(dir, sub), { recursive: true, force: true }); } catch {} }
     for (const [rel, content] of built.files) writeFileAtomic(path.join(dir, rel), content);
 
-    await git(['add', '-A', '--', 'README.md', 'manifest.json', 'general', 'industry', 'notes', 'reception']);
+    await git(['add', '-A', '--', 'README.md', 'manifest.json', 'general', 'industry', 'notes', 'reception', 'products']);
     const por = await git(['status', '--porcelain']);
     let changed = false;
     if (por) {

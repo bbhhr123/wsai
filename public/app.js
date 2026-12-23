@@ -22,6 +22,8 @@ const state = {
   events: [],
   view: 'chats',
   kb: { data: null, lib: 'reception', sectionId: '', search: '', catQ: '', editing: null, busy: false, notesLoaded: false, loadSeq: 0 },
+  products: { data: null, industryId: '', busy: false, editing: null, industryEditing: null, loadSeq: 0, lastAt: 0 },
+  hideCountry: (() => { try { return localStorage.getItem('wsai_hide_country') === '1'; } catch { return false; } })(),
   customers: [],
   custFilter: 'all',
   custQ: '',
@@ -94,6 +96,7 @@ function can(perm) { return Array.isArray(state.perms) && state.perms.includes(p
 /** 按角色显示/隐藏入口：业务员看不到知识库、设置、团队；只读账号不能发消息 */
 function applyRoleUi() {
   const kbTab = $('#tabKb'); if (kbTab) kbTab.classList.toggle('hidden', !can('kb.read'));
+  const prodTab = $('#tabProducts'); if (prodTab) prodTab.classList.toggle('hidden', !can('kb.read'));
   const setBtn = $('#btnSettings'); if (setBtn) setBtn.classList.toggle('hidden', !can('settings.write'));
   const teamBtn = $('#btnTeam'); if (teamBtn) teamBtn.classList.toggle('hidden', !(can('team.manage') || can('wa.manage')));
   const fmtChip = document.querySelector('#docsTabs [data-dt="funnel"]'); if (fmtChip) fmtChip.classList.toggle('hidden', !(can('funnel') || can('funnel.view')));
@@ -231,12 +234,12 @@ function localTimeStr(tz) {
   } catch { return ''; }
 }
 function countryLabel(c) {
-  if (!c) return '';
+  if (!c || state.hideCountry) return '';
   return knownVal(c.country) || knownVal(c.country_code) || '';
 }
-/** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体）；识别不到国家时返回空字符串（不显示假国家/未知国家） */
+/** HTML 用的国家小徽章（ISO 两字母色块，不依赖 emoji 字体）；识别不到国家或全局隐藏时返回空字符串 */
 function countryChip(c) {
-  if (!c) return '';
+  if (!c || state.hideCountry) return '';
   const code = knownVal(c.country_code).toUpperCase();
   const name = knownVal(c.country);
   if (!code && !name) return '';
@@ -543,19 +546,22 @@ async function loadCustomers() {
 }
 
 function setView(v, fromPop = false) {
-  if (v === 'kb' && !can('kb.read')) v = 'chats';
+  if ((v === 'kb' || v === 'products') && !can('kb.read')) v = 'chats';
   state.view = v;
   $('#tabChats').classList.toggle('active', v === 'chats');
   $('#tabCustomers').classList.toggle('active', v === 'customers');
   $('#tabDocs').classList.toggle('active', v === 'docs');
   $('#tabKb').classList.toggle('active', v === 'kb');
+  $('#tabProducts')?.classList.toggle('active', v === 'products');
   $('#customersView').classList.toggle('hidden', v !== 'customers');
   $('#docsView').classList.toggle('hidden', v !== 'docs');
   $('#kbView').classList.toggle('hidden', v !== 'kb');
-  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs' || v === 'kb');
+  $('#productsView')?.classList.toggle('hidden', v !== 'products');
+  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs' || v === 'kb' || v === 'products');
   document.body.classList.toggle('view-customers', v === 'customers');
   document.body.classList.toggle('view-docs', v === 'docs');
   document.body.classList.toggle('view-kb', v === 'kb');
+  document.body.classList.toggle('view-products', v === 'products');
   if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
   if (v === 'customers') {
     // 先用本地缓存秒开表格，再后台校验最新数据，切换视图不再白屏等待网络
@@ -573,12 +579,15 @@ function setView(v, fromPop = false) {
     }
   }
   if (v === 'kb') openKbView();
+  if (v === 'products') openProductsView();
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
 $('#tabCustomers').addEventListener('click', () => setView('customers'));
 $('#tabDocs').addEventListener('click', () => setView('docs'));
 $('#tabKb').addEventListener('click', () => setView('kb'));
+$('#tabProducts')?.addEventListener('click', () => setView('products'));
 $('#btnKbBack').addEventListener('click', () => setView('chats'));
+$('#btnProductsBack')?.addEventListener('click', () => setView('chats'));
 
 // ---------- 知识库管理选项卡（分类展示 + 增删改 + 补充资料与提示词） ----------
 function loadReceptionKnowledge(force = false){return window.ReceptionKnowledge.show(force)}
@@ -907,6 +916,323 @@ $('#btnSaveKbNotes').addEventListener('click', async () => {
 });
 $('#kbEditModal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) { state.kb.editing = null; hideModal('kbEditModal'); } });
 
+// ---------- 产品库独立页面：按行业维护推荐方式 + 网页推荐资料 + 图片推荐资料 ----------
+function prodData() { const d = state.products.data; return d && Array.isArray(d.industries) ? d : null; }
+function prodIndustry() {
+  const d = prodData();
+  if (!d) return null;
+  return d.industries.find((x) => x.id === state.products.industryId) || d.industries[0] || null;
+}
+function prodModeLabel(mode) { return mode === 'image' ? '图片推荐' : '网页推荐'; }
+function prodItemById(ind, type, id) {
+  const arr = type === 'image' ? (ind.images || []) : (ind.web || []);
+  return arr.find((x) => x.id === id) || null;
+}
+function renderProductsSide() {
+  const d = prodData();
+  const box = $('#prodIndustries');
+  if (!box) return;
+  if (!d) { box.innerHTML = '<div class="prod-empty sm">加载中…</div>'; return; }
+  const cur = prodIndustry();
+  if (cur && state.products.industryId !== cur.id) state.products.industryId = cur.id;
+  $('#prodIndCount').textContent = `${d.industries.length} 个`;
+  box.innerHTML = d.industries.map((ind) => {
+    const on = cur && ind.id === cur.id;
+    const wc = (ind.web || []).length;
+    const ic = (ind.images || []).length;
+    return `<button type="button" class="prod-ind-item${on ? ' active' : ''}" data-prodind="${esc(ind.id)}">
+      <span class="prod-ind-ic">${esc(String(ind.name || ind.id).trim().slice(0, 1).toUpperCase())}</span>
+      <span class="prod-ind-tx"><b>${esc(ind.name || ind.id)}</b><small>${esc(ind.id)} · ${prodModeLabel(ind.mode)}</small></span>
+      <span class="prod-ind-count"><i>${wc}</i><i>${ic}</i></span>
+    </button>`;
+  }).join('');
+}
+function renderProducts() {
+  const d = prodData();
+  const ind = prodIndustry();
+  const hero = $('#prodHero');
+  const webBox = $('#prodWebList');
+  const imgBox = $('#prodImageList');
+  if (!hero || !webBox || !imgBox) return;
+  renderProductsSide();
+  if (!ind) {
+    hero.innerHTML = `<div class="prod-empty">${d ? '还没有行业，点击右上角“+ 新增行业”开始配置产品库。' : '加载产品库…'}</div>`;
+    webBox.innerHTML = ''; imgBox.innerHTML = '';
+    $('#prodStats').textContent = '';
+    return;
+  }
+  state.products.industryId = ind.id;
+  const mode = ind.mode === 'image' ? 'image' : 'web';
+  document.querySelectorAll('.prod-mode-btn').forEach((b) => b.classList.toggle('active', b.dataset.prodmode === mode));
+  $('#prodWebSection')?.classList.toggle('mode-active', mode === 'web');
+  $('#prodImgSection')?.classList.toggle('mode-active', mode === 'image');
+  hero.innerHTML = `
+    <div class="prod-hero-main">
+      <span class="prod-hero-ic"><svg class="ic" aria-hidden="true"><use href="#ic-package"></use></svg></span>
+      <div class="prod-hero-tx">
+        <div class="prod-hero-title"><b>${esc(ind.name || ind.id)}</b><span class="prod-mode-badge ${mode}">${mode === 'image' ? '图片推荐模式' : '网页推荐模式'}</span></div>
+        <p>${esc(ind.desc || '该行业暂无说明，可点击“编辑行业”补充推荐策略。')}</p>
+      </div>
+    </div>
+    <div class="prod-hero-stats">
+      <div class="prod-hstat"><small>网页资料</small><b>${(ind.web || []).length}</b></div>
+      <div class="prod-hstat"><small>图片资料</small><b>${(ind.images || []).length}</b></div>
+      <div class="prod-hstat"><small>当前推荐</small><b>${prodModeLabel(mode)}</b></div>
+    </div>`;
+  $('#prodStats').textContent = `更新于 ${d.updatedAt || d.generatedAt || '—'} · 行业 ID：${ind.id}`;
+  const web = Array.isArray(ind.web) ? ind.web : [];
+  const imgs = Array.isArray(ind.images) ? ind.images : [];
+  webBox.innerHTML = web.length ? web.map((it) => `
+    <article class="prod-web-card" data-prodid="${esc(it.id)}">
+      <div class="prod-web-top">
+        <span class="prod-web-ic"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span>
+        <div class="prod-web-tx">
+          <b>${esc(it.title || '未命名网页')}</b>
+          <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" title="${esc(it.url)}">${esc(it.url)}</a>
+        </div>
+      </div>
+      <p class="prod-web-desc">${esc(it.desc || '暂无说明')}</p>
+      <div class="prod-card-foot">
+        <span class="prod-tags">${esc(it.tags || '网页推荐')}</span>
+        <div class="prod-ops">
+          <button type="button" class="btn sm" data-prodedit="web" data-id="${esc(it.id)}">编辑</button>
+          <button type="button" class="btn sm kb-del" data-proddel="web" data-id="${esc(it.id)}">删除</button>
+        </div>
+      </div>
+    </article>`).join('') : '<div class="prod-empty">还没有网页推荐资料，点击右上角“+ 新增网页资料”。</div>';
+  imgBox.innerHTML = imgs.length ? imgs.map((it) => `
+    <article class="prod-img-card" data-prodid="${esc(it.id)}">
+      <div class="prod-thumb">
+        <img src="${esc(it.url)}" alt="${esc(it.title || '产品图片')}" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="if(!this.dataset.retry){this.dataset.retry='1';const u=this.src;this.src=u+(u.includes('?')?'&':'?')+'retry='+Date.now();}else{this.style.display='none';this.parentElement.classList.add('img-fail');}">
+        <span class="prod-thumb-ph"><svg class="ic" aria-hidden="true"><use href="#ic-package"></use></svg>图片加载失败</span>
+        <button type="button" class="prod-thumb-view" data-prodview="${esc(it.id)}" title="查看大图">预览</button>
+      </div>
+      <div class="prod-img-body">
+        <b>${esc(it.title || '未命名图片')}</b>
+        <p>${esc(it.desc || '实拍 / 款式推荐图')}</p>
+        <div class="prod-card-foot">
+          <span class="prod-tags">${esc(it.tags || '图片推荐')}</span>
+          <div class="prod-ops">
+            <button type="button" class="btn sm" data-prodedit="image" data-id="${esc(it.id)}">编辑</button>
+            <button type="button" class="btn sm kb-del" data-proddel="image" data-id="${esc(it.id)}">删除</button>
+          </div>
+        </div>
+      </div>
+    </article>`).join('') : '<div class="prod-empty">还没有图片推荐资料，点击右上角“+ 新增图片资料”。</div>';
+}
+function prodModalSetPreview() {
+  const wrap = $('#prodPreviewWrap');
+  const img = $('#prodPreviewImg');
+  const empty = $('#prodPreviewEmpty');
+  if (!wrap || !img) return;
+  const isImg = state.products.editing?.type === 'image';
+  wrap.classList.toggle('hidden', !isImg);
+  if (!isImg) return;
+  const url = String($('#prodUrl')?.value || '').trim();
+  delete img.dataset.retry;
+  img.onload = () => { img.style.display = 'block'; if (empty) empty.style.display = 'none'; img.parentElement?.classList.remove('img-fail'); };
+  img.onerror = () => {
+    if (!img.dataset.retry && /^https?:\/\//i.test(img.src || '')) {
+      img.dataset.retry = '1';
+      const u = img.src;
+      img.src = u + (u.includes('?') ? '&' : '?') + 'retry=' + Date.now();
+      return;
+    }
+    img.style.display = 'none';
+    if (empty) { empty.textContent = '图片链接无法加载，请检查地址'; empty.style.display = ''; }
+    img.parentElement?.classList.add('img-fail');
+  };
+  if (/^https?:\/\/\S+$/i.test(url)) img.src = url;
+  else { img.removeAttribute('src'); img.style.display = 'none'; if (empty) { empty.textContent = '填写图片链接后显示预览'; empty.style.display = ''; } }
+}
+function openProductEditor(action, type, id) {
+  const ind = prodIndustry();
+  if (!ind) return;
+  let item = null;
+  if (action === 'update') {
+    item = prodItemById(ind, type, id);
+    if (!item) { toast('资料不存在，请刷新后重试'); return; }
+  }
+  state.products.editing = { action, type, id, industryId: ind.id };
+  const isImg = type === 'image';
+  $('#productEditTitle').textContent = `${action === 'add' ? '新增' : '编辑'}${isImg ? '图片' : '网页'}推荐资料`;
+  $('#prodUrlLabelText').textContent = isImg ? '图片链接' : '网页链接';
+  $('#prodUrl').placeholder = isImg ? 'https://.../photo.jpg' : 'https://orientcarry.com/...';
+  $('#prodDescLabel').firstChild.textContent = isImg ? '说明 / 图片说明' : '说明';
+  $('#prodTitle').value = item?.title || '';
+  $('#prodUrl').value = item?.url || '';
+  $('#prodDesc').value = item?.desc || '';
+  $('#prodTags').value = item?.tags || '';
+  $('#prodEditMsg').textContent = '';
+  $('#prodEditSave').disabled = false;
+  prodModalSetPreview();
+  showModal('productEditModal');
+  setTimeout(() => { try { $('#prodTitle').focus(); } catch {} }, 30);
+}
+async function saveProductItem() {
+  const ed = state.products.editing;
+  if (!ed || state.products.busy) return;
+  const title = $('#prodTitle').value.trim();
+  const url = $('#prodUrl').value.trim();
+  const desc = $('#prodDesc').value.trim();
+  const tags = $('#prodTags').value.trim();
+  const msg = $('#prodEditMsg');
+  if (!title) { msg.textContent = '标题不能为空'; $('#prodTitle').focus(); return; }
+  if (!/^https?:\/\/\S+$/i.test(url)) { msg.textContent = '请输入以 http:// 或 https:// 开头的链接'; $('#prodUrl').focus(); return; }
+  if (desc.length > 600) { msg.textContent = '说明最多 600 字'; return; }
+  const btn = $('#prodEditSave');
+  state.products.busy = true; btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    const action = ed.action === 'add' ? 'item-add' : 'item-update';
+    const payload = { action, industryId: ed.industryId, type: ed.type, title, url, desc, tags };
+    if (ed.id) payload.itemId = ed.id;
+    const r = await api('/api/kb/products', { method: 'POST', body: payload });
+    state.products.data = r;
+    state.products.industryId = ed.industryId;
+    hideModal('productEditModal');
+    state.products.editing = null;
+    renderProducts();
+    toast(`${ed.action === 'add' ? '已新增' : '已保存'}${ed.type === 'image' ? '图片' : '网页'}资料`);
+  } catch (e) { msg.textContent = e.message || '保存失败'; }
+  finally { state.products.busy = false; btn.disabled = false; btn.textContent = '保存资料'; }
+}
+async function deleteProductItem(type, id) {
+  const ind = prodIndustry();
+  if (!ind || state.products.busy) return;
+  const item = prodItemById(ind, type, id);
+  if (!item) return;
+  if (!window.confirm(`确定删除这条${type === 'image' ? '图片' : '网页'}推荐资料吗？\n\n${item.title || item.url}`)) return;
+  state.products.busy = true;
+  try {
+    const r = await api('/api/kb/products', { method: 'POST', body: { action: 'item-delete', industryId: ind.id, type, itemId: id } });
+    state.products.data = r;
+    renderProducts();
+    toast('已删除推荐资料');
+  } catch (e) { toast('删除失败：' + e.message); }
+  finally { state.products.busy = false; }
+}
+async function setProductMode(mode) {
+  const ind = prodIndustry();
+  if (!ind || ind.mode === mode || state.products.busy) return;
+  state.products.busy = true;
+  try {
+    const r = await api('/api/kb/products', { method: 'POST', body: { action: 'industry-update', id: ind.id, mode } });
+    state.products.data = r;
+    renderProducts();
+    toast(`已切换为${prodModeLabel(mode)}`);
+  } catch (e) { toast('切换失败：' + e.message); }
+  finally { state.products.busy = false; }
+}
+function openIndustryEditor(action) {
+  const ind = prodIndustry();
+  if (action === 'update' && !ind) return;
+  state.products.industryEditing = { action };
+  $('#productIndustryTitle').textContent = action === 'add' ? '新增行业' : '编辑行业';
+  $('#prodIndIdWrap').classList.toggle('hidden', action === 'update');
+  $('#prodIndName').value = action === 'update' ? (ind.name || '') : '';
+  $('#prodIndId').value = '';
+  $('#prodIndMode').value = action === 'update' ? (ind.mode || 'web') : 'web';
+  $('#prodIndDesc').value = action === 'update' ? (ind.desc || '') : '';
+  $('#prodIndMsg').textContent = '';
+  $('#prodIndSave').disabled = false;
+  showModal('productIndustryModal');
+  setTimeout(() => { try { $('#prodIndName').focus(); } catch {} }, 30);
+}
+async function saveProductIndustry() {
+  const ed = state.products.industryEditing;
+  if (!ed || state.products.busy) return;
+  const name = $('#prodIndName').value.trim();
+  const mode = $('#prodIndMode').value === 'image' ? 'image' : 'web';
+  const desc = $('#prodIndDesc').value.trim();
+  const msg = $('#prodIndMsg');
+  if (!name) { msg.textContent = '行业名称不能为空'; $('#prodIndName').focus(); return; }
+  const payload = ed.action === 'add'
+    ? { action: 'industry-add', name, mode, desc, id: $('#prodIndId').value.trim() }
+    : { action: 'industry-update', id: prodIndustry()?.id, name, mode, desc };
+  const btn = $('#prodIndSave');
+  state.products.busy = true; btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    const r = await api('/api/kb/products', { method: 'POST', body: payload });
+    state.products.data = r;
+    if (r.activeIndustry) state.products.industryId = r.activeIndustry;
+    hideModal('productIndustryModal');
+    state.products.industryEditing = null;
+    renderProducts();
+    toast(ed.action === 'add' ? '已新增行业' : '已保存行业设置');
+  } catch (e) { msg.textContent = e.message || '保存失败'; }
+  finally { state.products.busy = false; btn.disabled = false; btn.textContent = '保存行业'; }
+}
+async function deleteProductIndustry() {
+  const ind = prodIndustry();
+  const d = prodData();
+  if (!ind || !d || state.products.busy) return;
+  if (d.industries.length <= 1) { toast('至少保留 1 个行业'); return; }
+  if (!window.confirm(`确定删除行业「${ind.name || ind.id}」及其中全部网页/图片推荐资料吗？`)) return;
+  state.products.busy = true;
+  try {
+    const r = await api('/api/kb/products', { method: 'POST', body: { action: 'industry-delete', id: ind.id } });
+    state.products.data = r;
+    state.products.industryId = r.activeIndustry || '';
+    renderProducts();
+    toast('已删除行业');
+  } catch (e) { toast('删除失败：' + e.message); }
+  finally { state.products.busy = false; }
+}
+async function loadProducts(showToast = false) {
+  const seq = ++state.products.loadSeq;
+  try {
+    const d = await api('/api/kb/products');
+    if (seq !== state.products.loadSeq) return;
+    if (!d || !Array.isArray(d.industries)) throw new Error('产品库数据格式异常');
+    state.products.data = d;
+    state.products.lastAt = Date.now();
+    if (!d.industries.some((x) => x.id === state.products.industryId)) state.products.industryId = d.activeIndustry || d.industries[0]?.id || '';
+    renderProducts();
+    if (showToast) toast('产品库已刷新');
+  } catch (e) {
+    const hero = $('#prodHero');
+    if (hero) hero.innerHTML = `<div class="prod-empty">产品库加载失败：${esc(e.message)}</div>`;
+    if (showToast) toast('产品库加载失败：' + e.message);
+  }
+}
+function openProductsView() {
+  renderProducts();
+  if (!state.products.data || Date.now() - (state.products.lastAt || 0) > 20000) loadProducts();
+}
+$('#btnProdRefresh')?.addEventListener('click', () => loadProducts(true));
+$('#btnAddIndustry')?.addEventListener('click', () => openIndustryEditor('add'));
+$('#btnProdEditIndustry')?.addEventListener('click', () => openIndustryEditor('update'));
+$('#btnProdDelIndustry')?.addEventListener('click', deleteProductIndustry);
+$('#btnProdAddWeb')?.addEventListener('click', () => openProductEditor('add', 'web'));
+$('#btnProdAddImage')?.addEventListener('click', () => openProductEditor('add', 'image'));
+document.querySelectorAll('.prod-mode-btn').forEach((b) => b.addEventListener('click', () => setProductMode(b.dataset.prodmode === 'image' ? 'image' : 'web')));
+$('#prodIndustries')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-prodind]');
+  if (!b) return;
+  const id = b.dataset.prodind;
+  if (id === state.products.industryId) return;
+  state.products.industryId = id;
+  renderProducts();
+  api('/api/kb/products', { method: 'POST', body: { action: 'active', id } }).then((r) => { if (state.products.data) state.products.data.activeIndustry = id; }).catch(() => {});
+});
+$('#prodWebList')?.addEventListener('click', (e) => {
+  const edit = e.target.closest('[data-prodedit]'); if (edit) { openProductEditor('update', edit.dataset.prodedit, edit.dataset.id); return; }
+  const del = e.target.closest('[data-proddel]'); if (del) deleteProductItem(del.dataset.proddel, del.dataset.id);
+});
+$('#prodImageList')?.addEventListener('click', (e) => {
+  const edit = e.target.closest('[data-prodedit]'); if (edit) { openProductEditor('update', edit.dataset.prodedit, edit.dataset.id); return; }
+  const del = e.target.closest('[data-proddel]'); if (del) deleteProductItem(del.dataset.proddel, del.dataset.id); return;
+  const view = e.target.closest('[data-prodview]');
+  if (view) { const ind = prodIndustry(); const it = ind && prodItemById(ind, 'image', view.dataset.prodview); if (it?.url) window.open(it.url, '_blank', 'noopener'); }
+});
+$('#prodUrl')?.addEventListener('input', prodModalSetPreview);
+$('#prodEditSave')?.addEventListener('click', saveProductItem);
+$('#prodEditCancel')?.addEventListener('click', () => { state.products.editing = null; hideModal('productEditModal'); });
+$('#productEditModal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) { state.products.editing = null; hideModal('productEditModal'); } });
+$('#prodIndSave')?.addEventListener('click', saveProductIndustry);
+$('#prodIndCancel')?.addEventListener('click', () => { state.products.industryEditing = null; hideModal('productIndustryModal'); });
+$('#productIndustryModal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) { state.products.industryEditing = null; hideModal('productIndustryModal'); } });
+
 function renderCustomers() {
   const q = (state.custQ || '').toLowerCase();
   let list = state.customers || [];
@@ -927,7 +1253,7 @@ function renderCustomers() {
   });
   const st = state.stats || {};
   const expandedTagJids = [...(state.expandedCustTags || [])].sort().join(',');
-  const csig = `${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|${expandedTagJids}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.grade_manual, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
+  const csig = `${state.hideCountry ? 1 : 0}|${st.total}|${st.A}|${st.B}|${st.C}|${st.won}|${st.followup}|${expandedTagJids}|` + list.map((c) => [c.jid, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.phone, c.country, c.country_code, c.lang, c.grade, c.grade_manual, c.score, c.stage, c.deal_value, c.status, c.bot_turns, c.tags, c.summary, c.note, c.follow_up_at, c.follow_up_note, c.least_ts, c.last_ts, c.tz].join('~')).join('|');
   if (csig === state.customersSig) return;
   state.customersSig = csig;
   $('#custStats').textContent = `共 ${st.total || 0} 位 · A ${st.A || 0} · B ${st.B || 0} · C ${st.C || 0} · 已成交 ${st.won || 0} · 到期待跟进 ${st.followup || 0}`;
@@ -1156,7 +1482,7 @@ const contactCardCache = new Map(); // jid -> { sig, html }，联系人数据没
 const contactCardNodes = new Map(); // jid -> { sig, el }，按 jid 增量更新 DOM：只替换真正变化的卡片
 let contactCardOrder = [];
 function contactCardSig(c, due) {
-  return [due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
+  return [state.hideCountry ? 1 : 0, due ? 1 : 0, c.jid, c.code, c.name, c.first_name, c.last_name, c.grade, c.needs_human, c.alert_id, c.alert_kind, c.alert_clicks, c.ai_followup_hold_reason, c.saved, c.wa_saved, c.wa_confirmed, c.source_ad, c.status, c.unread, c.tz, c.country, c.country_code, c.phone, c.lang, c.note, c.summary, c.follow_up_at, c.follow_up_note, c.stage, c.last_ts].join('~');
 }
 function contactCardHtml(c, due) {
   const sig = contactCardSig(c, due);
@@ -1227,7 +1553,7 @@ function renderContacts() {
   }
   // 列表签名：数据没变化不碰 DOM（修复每 4 秒整表重绘造成的闪烁/掉滚动位置）
   const sigs = [];
-  for (const c of state.contacts) sigs.push(contactCardSig(c, !!followDue(c)));
+  for (const c of state.contacts) sigs.push(`${state.hideCountry ? 1 : 0}~${contactCardSig(c, !!followDue(c))}`);
   const csig = sigs.join('|');
   if (csig === state.contactsSig) { syncActiveContact(); return; }
   state.contactsSig = csig;
@@ -1564,7 +1890,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
     const c = state.contact;
     const msig = state.messages.map((m) => `${m.id}:${m.ack || 0}:${m.ack_ts || 0}:${(m.translated || '').length}:${m.media || ''}:${(m.meta || '').length}:${m.reaction || ''}:${m.starred ? 1 : 0}:${m.pinned ? 1 : 0}:${m.deleted ? 1 : 0}:${m.reply_to || ''}`).join('|');
     const dcsig = (state.customerDocs || []).map((d) => `${d.id}:${d.status}:${d.updated_ts}:${d.total}`).join(',');
-    const psig = `${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.lost_reason || ''}|${c.profile_ts || 0}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
+    const psig = `${state.hideCountry ? 1 : 0}|${c.code}|${c.name}|${c.first_name}|${c.last_name}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.auto_translate}|${c.stage}|${c.deal_value}|${c.note}|${c.note_manual}|${c.tags}|${c.follow_up_at}|${c.follow_up_note}|${c.country}|${c.country_code}|${c.tz}|${c.summary}|${c.score}|${c.grade}|${c.grade_manual}|${c.status}|${c.needs_human}|${c.lang}|${c.last_ts}|${c.bot_turns}|${c.ai_followups}|${c.ai_next_followup_at}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}|${c.source_ad}|${c.lost_reason || ''}|${c.profile_ts || 0}|${c.slots ? JSON.stringify(c.slots) : ''}|${(state.events[0] || {}).id || ''}|${state.starred.length}|${dcsig}`;
     const msgChanged = msig !== state.threadMsgSig;
     const infoChanged = psig !== state.infoSig;
     state.threadMsgSig = msig;
@@ -1629,7 +1955,7 @@ function renderChatHeader() {
   parts.push(`AI 已回 ${c.bot_turns || 0} 轮`);
   if (c.last_ts) parts.push('最近 ' + fmtTime(c.last_ts));
   const sub = parts.filter(Boolean).join(' · ');
-  const hsig = `${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}`;
+  const hsig = `${state.hideCountry ? 1 : 0}|${c.jid}|${c.name}|${c.first_name}|${c.last_name}|${c.phone}|${c.country}|${c.country_code}|${c.tz}|${c.code}|${c.grade}|${c.grade_manual}|${c.stage}|${c.status}|${c.bot_turns}|${c.last_ts}|${c.saved}|${c.wa_saved}|${c.wa_confirmed}|${c.source_ad}|${c.ai_followup_on ?? 1}|${c.ai_followup_done || 0}|${c.ai_followup_hold || 0}|${c.ai_followup_hold_reason || ''}`;
   salesCue(c);
   if (hsig === state.headerSig) return;
   state.headerSig = hsig;
@@ -1810,6 +2136,7 @@ function renderInfoPanel() {
   const adTitle = ad ? (ad.title || 'Facebook 广告') : '';
   // 数据没变化就跳过整块 DOM 重建（SSE 高频推送/轮询时省掉大量重排）
   const renderSig = JSON.stringify([
+    state.hideCountry ? 1 : 0,
     c.jid, state.infoTab, c.code, c.name, c.first_name, c.last_name, c.saved, c.wa_saved, c.wa_confirmed, c.auto_translate,
     c.stage, c.deal_value, c.note, c.note_manual, c.tags, c.follow_up_at, c.follow_up_note, c.country, c.country_code, c.tz,
     c.summary, c.score, c.grade, c.grade_manual, c.status, c.needs_human, c.lang, c.last_ts, c.bot_turns, c.ai_followups, c.ai_next_followup_at, c.ai_followup_on ?? 1, c.ai_followup_done || 0, c.ai_followup_hold || 0, c.ai_followup_hold_reason || '',
@@ -3330,11 +3657,44 @@ function openContactAdd(jid, pre = {}) {
   };
 }
 
+// ---------- 界面显示偏好：全局一键显示 / 隐藏国家名（仅 UI 层，不改底层数据） ----------
+function updateUiCountryControl() {
+  const show = !state.hideCountry;
+  const cb = $('#setShowCountry');
+  if (cb) cb.checked = show;
+  const prev = $('#uiCountryPreview');
+  if (prev) prev.classList.toggle('ui-country-off', !show);
+  const st = $('#uiCountryState');
+  if (st) st.textContent = show ? '当前：全局显示国家名' : '当前：已全局隐藏国家名';
+}
+function applyCountryVisibility(show, persist = true) {
+  const hide = !show;
+  state.hideCountry = hide;
+  if (persist) { try { localStorage.setItem('wsai_hide_country', hide ? '1' : '0'); } catch {} }
+  updateUiCountryControl();
+  // 清空各区域渲染签名并立即重绘：会话列表 / 聊天顶部 / 右侧客户信息 / 客户管理表
+  state.contactsSig = '';
+  state.headerSig = '';
+  state.infoRenderSig = '';
+  state.customersSig = '';
+  state.addBarSig = '';
+  if (state.contacts && state.contacts.length) renderContacts();
+  if (state.contact) { try { renderChatHeader(); } catch {} }
+  if (state.infoOpen && state.contact) { try { renderInfoPanel(); } catch {} }
+  if (state.view === 'customers') { try { renderCustomers(); } catch {} }
+}
+
 // ---------- AI 总开关 ----------
 function applySettings() {
   const s = state.settings || {};
   $('#aiGlobal').checked = String(s.ai_global) === '1';
+  updateUiCountryControl();
 }
+$('#setShowCountry')?.addEventListener('change', (e) => {
+  const show = !!e.target.checked;
+  applyCountryVisibility(show, true);
+  toast(show ? '已全局显示客户国家名' : '已全局隐藏客户国家名（仅 UI 层，不影响客户数据）');
+});
 $('#aiGlobal').addEventListener('change', async (e) => {
   const on = e.target.checked ? '1' : '0';
   try {
@@ -3730,6 +4090,7 @@ async function openSettings() {
   $('#setFollowMax').value = Math.min(10, Math.max(1, Number(s.ai_max_followups) || 3));
   $('#setMsg').textContent = '';
   updateQuoteSummary();
+  updateUiCountryControl();
   showModal('settingsModal');
   await loadLlmCatalog();
   renderSettingsModels();

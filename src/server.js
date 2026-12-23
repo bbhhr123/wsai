@@ -21,7 +21,7 @@ import { humanSend, humanSendMedia, reactToMessage, forwardMessage, resumeAi, se
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
 import { primeTranslateCache, chatDirect, translateToLang } from './llm.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
-import { getKbManageData, mutateKb, exportKbDownload } from './kbmanage.js';
+import { getKbManageData, mutateKb, exportKbDownload, getProductLibraryData, mutateProductLibrary } from './kbmanage.js';
 import { getKbBackupStatus, scheduleKbBackup } from './kbbackup.js';
 import { fixFakeLidContacts } from './db.js';
 import { catalog, getKeys, resolveSpec, settingSpec, sanitizeStoredKeys, isSaneKey, getCustom, getProvider, providerBase, providerKey, setProviderModels, modelLabel, fallbackSpec } from './models.js';
@@ -1221,6 +1221,25 @@ app.post('/api/kb/manage', async (c) => {
   } catch (e) {
     return c.json({ error: e.message || '知识库保存失败' }, Number(e.status) || 400);
   }
+});
+
+// ---------- 产品库独立页面：按行业维护网页推荐 / 图片推荐资料 ----------
+app.get('/api/kb/products', (c) => {
+  try { return c.json(getProductLibraryData()); }
+  catch (e) { return c.json({ error: e.message || '产品库读取失败' }, 500); }
+});
+app.post('/api/kb/products', async (c) => {
+  const clen = Number(c.req.header('content-length') || 0);
+  if (Number.isFinite(clen) && clen > 64 * 1024) return c.json({ error: '请求内容过大' }, 413);
+  let body = {};
+  try { body = await c.req.json(); } catch { return c.json({ error: '请求格式不正确' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式不正确' }, 400);
+  try {
+    const r = mutateProductLibrary(body);
+    scheduleKbBackup('kb-edit');
+    const kbBackup = getKbBackupStatus();
+    return c.json({ ...r, kbBackupQueued: kbBackup.enabled, kbBackup });
+  } catch (e) { return c.json({ error: e.message || '产品库保存失败' }, Number(e.status) || 400); }
 });
 
 // ---------- 设置 ----------

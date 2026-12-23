@@ -1,6 +1,6 @@
 // Keep method IDs stable across versions. Each entry stores ID, pattern, guidance and operator label.
 export const generalMethods=[
- ['discovery',/more info|details on this|pics?|photos?|pictures?|rates?\b|fotos|صور|图片/i,'广告泛询盘先问品类，给两三个容易回答的例子。要图加价时先给官网分类或指定款图片页，再只问未知的数量。数量已知则请客户回传喜欢的款号、链接或截图。不要把推荐款当作客户选款。','广告询盘与图价'],
+ ['discovery',/more info|details on this|pics?|photos?|pictures?|rates?\b|fotos|صور|图片/i,'首轮先用一句有温度的自我介绍并回应来意（如 “Hi! Thanks for reaching out Orient Carry 😊 We’re a bag manufacturer and export partner based in China.”），再给 2–3 个容易回答的品类例子（backpacks, handbags, travel bags）让客户选，不连问多项；客户明确要目录/画册/产品图时，直接给对应链接与实拍图，不要先设问题门槛。','广告询盘与图价'],
  ['local',/ware\s*house|weahouse|local stock|local pickup|distributor in|仓库|本地提货|海外仓/i,'先区分本地提货和跨境到门。没有核准的仓库或经销商记录，说明待核实并交团队，不猜有无、库存和发货地。客户只提国家不等于要含税到门。','海外仓与自提'],
  ['deadline',/urgent|deadline|in time|before .{1,20}(event|launch)|trade show|wedding|急单|展会|赶时间/i,'先区分必须到货日和发货日。日期已知就问目的地或数量中最关键的缺项。把生产和运输分开核实，可询问是否接受分批，不能承诺赶得上。','急单与到货日'],
  ['reorder',/reorder|repeat order|last order|same as last|restock|补货|复购|上次订单/i,'复购先核对上次单号或已确认的款，询问唯一变化项。不得沿用旧价、库存、旧地址或默认复购量；明确变化后交销售复核。','复购与补货'],

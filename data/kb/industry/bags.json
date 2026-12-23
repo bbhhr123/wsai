@@ -1,8 +1,8 @@
 {
   "industry": "bags",
   "name": "箱包",
-  "version": "2026-12-23-v5",
-  "updatedAt": "2026-12-22T18:05:27.954Z",
+  "version": "2026-12-23-v6",
+  "updatedAt": "2026-12-23T06:14:18.753Z",
   "title": "箱包行业技能库（术语 / 材质 / 工艺 / 对话技巧）",
   "description": "独立于通用销售谈判库的行业技能库；以后做其他行业时复制本文件结构新增行业文件并在 .env 设置 WSAI_INDUSTRY 即可切换，不影响通用库。",
   "glossary": [
@@ -66,7 +66,7 @@
       "reviewer": "MainAgent",
       "scope": "industry",
       "industry": "bags",
-      "rule": "箱包推荐先问清用途和目标客群，再给 1–2 款有依据的款式方向，不堆一堆款式让客户自己挑。"
+      "rule": "箱包客户明确品类或要目录后，先给对应分类链接与实拍图，再根据用途/目标客群给 1–2 个具体款式方向，不堆一堆款式让客户自己挑，也不要在没发链接时问“看中目录哪款”。"
     },
     {
       "id": "rv_v080_industry_3",
@@ -97,6 +97,81 @@
       "scope": "industry",
       "industry": "bags",
       "rule": "发给客户女包/背包等分类链接前，第一条先说明这是哪类包、大约多少款、下面有实拍图；第二条单独发 /c/<分类> 链接，再用 1–2 张同品类实拍图帮客户确认。"
+    },
+    {
+      "id": "rv_1798006382403_ind_6",
+      "ts": 1798006382403,
+      "createdAt": "2026-12-23 14:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "catalog_links",
+      "severity": "high",
+      "excerpt": "C0158 Ninety5 Shop：Handbags → 50 pcs，未发目录却问看中目录哪款",
+      "why": "客户根本没收到目录链接，被问看中目录哪款会显得莫名其妙、不专业",
+      "rule": "箱包客户说出女包/背包/旅行包等具体品类时，若此前没发过目录链接，本轮直接发对应分类链接（女包 /en/c/womens-bags、背包 /en/c/backpacks、旅行包 /en/c/travel）并配 1–2 张同品类实拍图，再问数量或用途；不要问“看中目录哪款”。"
+    },
+    {
+      "id": "rv_1798006382403_ind_7",
+      "ts": 1798006382403,
+      "createdAt": "2026-12-23 14:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "catalog_links",
+      "severity": "high",
+      "excerpt": "C0158：50 piece for now → Any styles catching your eye from the catalog?",
+      "why": "销售粘性来自给到具体可看的内容，而不是让客户凭空回答",
+      "rule": "客户已告知数量（如 50 pcs）时，先确认数量并给对应分类链接/款式方向，再问一个推进问题；链接没发出去前必须先补链接和实拍图，不要让 catalog 成为空指代。"
+    },
+    {
+      "id": "rv_1798006382403_ind_8",
+      "ts": 1798006382403,
+      "createdAt": "2026-12-23 14:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "cooperation_process",
+      "severity": "medium",
+      "excerpt": "C0157 Asad：I want to work with you But Let me your work plans / Anyone available for chat",
+      "why": "客户在问合作方式，答非所问会丢掉高意向客户",
+      "rule": "客户问“I want to work with you, let me your work plans”时，用箱包合作流程回答：先看目录/分类选款 → 告知数量、logo/包装与市场 → 报价打样 → 大货生产与发货，再给目录链接并问品类/数量；不要只回“which type”或“I'm here”。"
+    },
+    {
+      "id": "rv_1798006382403_ind_9",
+      "ts": 1798006382403,
+      "createdAt": "2026-12-23 14:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "dead_end_reply",
+      "severity": "high",
+      "excerpt": "C0145：Bag pics and rate Share with me in pakistan → let me check this for you",
+      "why": "死路回复没有推进，客户会直接流失",
+      "rule": "箱包客户发“Bag pics and rate”但未说品类时，给一句热情确认 + 请客户选品类或发参考图，同时可发总目录与实拍图；不能只回“稍后回复”的空话。"
+    },
+    {
+      "id": "rv_1798006382403_ind_10",
+      "ts": 1798006382403,
+      "createdAt": "2026-12-23 14:13",
+      "source": "main_agent_review",
+      "reviewer": "MainAgent",
+      "scope": "industry",
+      "industry": "bags",
+      "customer": "全部会话（行业）",
+      "type": "payment_terms",
+      "severity": "medium",
+      "excerpt": "C0142 Ehsan Honey：Can I get credit? → 等客户消息",
+      "why": "付款条款要直接、温和说清，避免冷处理",
+      "rule": "客户问箱包账期（credit terms）时统一口径：出货前 100% 全款，首单不支持账期，可帮确认付款方式；不要含糊或把客户晾着。"
     }
   ],
   "sources": [

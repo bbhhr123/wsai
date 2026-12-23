@@ -378,7 +378,204 @@ export function mutateKb(input = {}) {
   };
 }
 
-export const _kbFiles = { playbookFile: PLAYBOOK_FILE, industryFile };
+// ---------- 产品库（独立页面）：按行业维护推荐方式 + 网页推荐资料 + 图片推荐资料 ----------
+const PRODUCTS_FILE = process.env.WSAI_PRODUCTS_FILE || path.join(ROOT, 'data', 'kb', 'products.json');
+const PRODUCT_TYPES = ['web', 'image'];
+const PRODUCT_MODES = ['web', 'image'];
+const MAX_PRODUCT_ITEMS = 500;
+
+function productId(prefix = 'p') {
+  return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+/** 首次使用且 products.json 不存在时，从 kb.json 的品类与实拍样本自动生成初始产品库 */
+function seedProductLibrary() {
+  const kb = readJson(path.join(ROOT, 'data', 'kb', 'kb.json'), {}) || {};
+  const base = String(kb.siteInfo?.base || 'https://orientcarry.com').replace(/\/+$/, '');
+  const industryKey = activeIndustryKey();
+  const cats = Array.isArray(kb.categories) ? kb.categories : [];
+  const web = [{ id: productId('w'), title: '官网产品总目录', url: `${base}/en/products`, desc: '全品类目录入口，适合首次发目录/客户自己逛', tags: '目录' }];
+  const images = [];
+  for (const c of cats) {
+    if (!c || !c.slug) continue;
+    web.push({
+      id: productId('w'),
+      title: `${c.name || c.slug} 分类页`,
+      url: `${base}/en/c/${c.slug}`,
+      desc: `${c.count || 0} 款产品 · 官网分类页，可直接发客户`,
+      tags: c.slug,
+    });
+    for (const s of (Array.isArray(c.samples) ? c.samples : []).slice(0, 6)) {
+      if (!s || !s.img) continue;
+      images.push({
+        id: productId('m'),
+        title: String(s.t || s.sku || c.name || '产品实拍').slice(0, 180),
+        url: String(s.img),
+        desc: [s.sku, c.name, (s.colors || []).slice(0, 3).join('/')].filter(Boolean).join(' · ').slice(0, 300),
+        tags: [c.slug, s.sku].filter(Boolean).join(' '),
+      });
+    }
+  }
+  return {
+    version: '2026-12-23-v1',
+    updatedAt: bjMinute(),
+    activeIndustry: industryKey,
+    industries: [{
+      id: industryKey,
+      name: `${String(kb.siteInfo?.brand || '箱包')}（${industryKey}）`,
+      mode: 'web',
+      desc: '网页目录 + 实拍图片双推荐资料；可自由切换当前推荐方式',
+      web,
+      images,
+    }],
+  };
+}
+
+function normalizeProductLibrary(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.industries) || !raw.industries.length) return null;
+  const cleanItem = (it, type) => {
+    if (!it || typeof it !== 'object') return null;
+    const url = String(it.url || '').trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) return null;
+    return {
+      id: String(it.id || productId(type === 'web' ? 'w' : 'm')),
+      title: String(it.title || '').trim().slice(0, 200),
+      url: url.slice(0, 1000),
+      desc: String(it.desc || it.caption || '').trim().slice(0, 600),
+      tags: String(it.tags || '').trim().slice(0, 160),
+    };
+  };
+  const industries = raw.industries.map((ind) => {
+    if (!ind || typeof ind !== 'object') return null;
+    const id = String(ind.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+    if (!id) return null;
+    return {
+      id,
+      name: String(ind.name || id).trim().slice(0, 80) || id,
+      mode: PRODUCT_MODES.includes(ind.mode) ? ind.mode : 'web',
+      desc: String(ind.desc || '').trim().slice(0, 300),
+      web: (Array.isArray(ind.web) ? ind.web : []).map((x) => cleanItem(x, 'web')).filter(Boolean),
+      images: (Array.isArray(ind.images) ? ind.images : []).map((x) => cleanItem(x, 'image')).filter(Boolean),
+    };
+  }).filter(Boolean);
+  if (!industries.length) return null;
+  const active = industries.some((x) => x.id === raw.activeIndustry) ? raw.activeIndustry : industries[0].id;
+  return {
+    version: String(raw.version || '2026-12-23-v1'),
+    updatedAt: String(raw.updatedAt || ''),
+    activeIndustry: active,
+    industries,
+  };
+}
+
+function loadProductLibrary() {
+  const raw = readJson(PRODUCTS_FILE, null);
+  const normalized = normalizeProductLibrary(raw);
+  if (normalized) return normalized;
+  return normalizeProductLibrary(seedProductLibrary());
+}
+
+export function getProductLibraryData() {
+  const doc = loadProductLibrary();
+  return { ok: true, generatedAt: bjMinute(), file: path.basename(PRODUCTS_FILE), ...doc };
+}
+
+function cleanProductUrl(raw, label = '链接') {
+  const url = String(raw ?? '').trim();
+  if (!url) throw new Error(`${label}不能为空`);
+  if (url.length > 1000) throw new Error(`${label}过长`);
+  if (!/^https?:\/\/[^\s]+$/i.test(url)) throw new Error(`${label}需以 http:// 或 https:// 开头`);
+  return url;
+}
+
+function cleanProductItem(input, type) {
+  if (!PRODUCT_TYPES.includes(type)) throw new Error('推荐资料类型不合法');
+  const title = String(input.title ?? '').trim();
+  const url = cleanProductUrl(input.url, type === 'web' ? '网页链接' : '图片链接');
+  const desc = String(input.desc ?? input.caption ?? '').trim();
+  const tags = String(input.tags ?? '').trim();
+  if (!title) throw new Error('标题不能为空');
+  if (title.length > 200) throw new Error('标题最多 200 字');
+  if (desc.length > 600) throw new Error('说明最多 600 字');
+  if (tags.length > 160) throw new Error('分类/标签最多 160 字');
+  return { title, url, desc, tags };
+}
+
+/**
+ * 产品库增删改：行业维护 / 推荐方式切换 / 网页推荐资料与图片推荐资料 CRUD
+ */
+export function mutateProductLibrary(input = {}) {
+  const action = String(input.action || '');
+  const doc = loadProductLibrary();
+  const now = Date.now();
+  const at = bjMinute(now);
+  const findInd = (id) => {
+    const ind = doc.industries.find((x) => x.id === String(id || ''));
+    if (!ind) { const e = new Error('行业不存在，请刷新后重试'); e.status = 404; throw e; }
+    return ind;
+  };
+  if (action === 'active') {
+    const ind = findInd(input.id);
+    doc.activeIndustry = ind.id;
+  } else if (action === 'industry-add') {
+    const name = String(input.name ?? '').trim();
+    if (!name) throw new Error('行业名称不能为空');
+    if (name.length > 80) throw new Error('行业名称最多 80 字');
+    if (doc.industries.length >= 30) throw new Error('行业数量已达上限');
+    let id = String(input.id ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!id) id = `industry_${now.toString(36)}`;
+    if (doc.industries.some((x) => x.id === id)) throw new Error('行业 ID 已存在，请换一个');
+    doc.industries.push({
+      id, name,
+      mode: PRODUCT_MODES.includes(input.mode) ? input.mode : 'web',
+      desc: String(input.desc ?? '').trim().slice(0, 300),
+      web: [], images: [],
+    });
+    doc.activeIndustry = id;
+  } else if (action === 'industry-update') {
+    const ind = findInd(input.id);
+    if (input.name !== undefined) {
+      const name = String(input.name).trim();
+      if (!name) throw new Error('行业名称不能为空');
+      if (name.length > 80) throw new Error('行业名称最多 80 字');
+      ind.name = name;
+    }
+    if (input.mode !== undefined) {
+      if (!PRODUCT_MODES.includes(input.mode)) throw new Error('推荐方式只能是网页推荐或图片推荐');
+      ind.mode = input.mode;
+    }
+    if (input.desc !== undefined) ind.desc = String(input.desc).trim().slice(0, 300);
+  } else if (action === 'industry-delete') {
+    if (doc.industries.length <= 1) throw new Error('至少保留 1 个行业');
+    const ind = findInd(input.id);
+    doc.industries = doc.industries.filter((x) => x.id !== ind.id);
+    if (doc.activeIndustry === ind.id) doc.activeIndustry = doc.industries[0].id;
+  } else if (action === 'item-add' || action === 'item-update' || action === 'item-delete') {
+    const ind = findInd(input.industryId);
+    const type = String(input.type || '');
+    if (!PRODUCT_TYPES.includes(type)) throw new Error('推荐资料类型不合法');
+    const field = type === 'web' ? 'web' : 'images';
+    const arr = ind[field];
+    if (action === 'item-add') {
+      if (arr.length >= MAX_PRODUCT_ITEMS) throw new Error('该行业资料数量已达上限');
+      const item = { id: productId(type === 'web' ? 'w' : 'm'), ...cleanProductItem(input, type) };
+      arr.push(item);
+    } else {
+      const idx = arr.findIndex((x) => x.id === String(input.itemId || ''));
+      if (idx < 0) throw new Error('资料不存在，请刷新后重试');
+      if (action === 'item-delete') arr.splice(idx, 1);
+      else arr[idx] = { ...arr[idx], ...cleanProductItem(input, type) };
+    }
+  } else {
+    throw new Error('操作类型不合法');
+  }
+  doc.updatedAt = at;
+  backupBeforeWrite(PRODUCTS_FILE, 'products');
+  writeJsonAtomic(PRODUCTS_FILE, doc);
+  return { ok: true, action, updatedAt: at, ...getProductLibraryData() };
+}
+
+export const _kbFiles = { playbookFile: PLAYBOOK_FILE, industryFile, productsFile: PRODUCTS_FILE };
 /** 当前生效的知识库原始文件路径（供 GitHub 备份同步读取） */
 export function getKbRawFiles() {
   return { general: PLAYBOOK_FILE, industry: industryFile(), industryKey: activeIndustryKey() };

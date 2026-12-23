@@ -21,6 +21,7 @@
     // 以当前视图（body class）为准重新高亮；团队/设置弹窗打开时高亮对应菜单，关闭后恢复视图菜单
     const viewTab = document.body.classList.contains('view-customers') ? 'tabCustomers'
       : document.body.classList.contains('view-docs') ? 'tabDocs'
+      : document.body.classList.contains('view-products') ? 'tabProducts'
       : document.body.classList.contains('view-kb') ? 'tabKb' : 'tabChats';
     $$('.w-nav-item').forEach((b) => b.classList.remove('active'));
     const teamModal = $('#teamModal');

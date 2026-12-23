@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=e5cd5d6bf9113cd7">
+  <link rel="stylesheet" href="/workbench.css?v=97f0bfd0ba0adca9">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='%2360a5fa'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='22' fill='url(%23g)'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
 <body>
@@ -149,6 +149,7 @@
             <button id="tabDocs" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-file"></use></svg><span class="w-nav-tx">单证与履约</span></button>
             <div class="w-nav-group" id="navMgmtLabel">管理</div>
             <button id="tabKb" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-book"></use></svg><span class="w-nav-tx">知识库</span></button>
+            <button id="tabProducts" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-package"></use></svg><span class="w-nav-tx">产品库</span></button>
           </div>
         </nav>
         <div class="w-top-right">
@@ -402,6 +403,65 @@
       </div>
     </section>
 
+    <!-- 产品库独立页面：按行业维护推荐方式（网页推荐 / 图片推荐）与两种推荐资料 -->
+    <section id="productsView" class="products-view hidden">
+      <div class="prod-head">
+        <button id="btnProductsBack" class="icon-btn mobile-back" title="返回聊天">←</button>
+        <div class="view-title prod-title">
+          <span class="view-title-ic vti-violet"><svg class="ic" aria-hidden="true"><use href="#ic-package"></use></svg></span>
+          <div class="view-title-tx"><b>产品库</b><small>按行业维护推荐方式 · 网页推荐资料 · 图片推荐资料（增删改 / 缩略图预览）</small></div>
+        </div>
+        <div class="prod-head-actions">
+          <button id="btnAddIndustry" class="btn sm">+ 新增行业</button>
+          <button id="btnProdRefresh" class="btn sm" title="重新读取产品库最新内容">刷新</button>
+        </div>
+      </div>
+      <div class="prod-layout">
+        <aside class="prod-side">
+          <div class="prod-side-title"><span>行业</span><i id="prodIndCount"></i></div>
+          <div id="prodIndustries" class="prod-industries"></div>
+          <div class="prod-side-tip"><b>推荐方式</b><small>每个行业可单独选择“网页推荐”或“图片推荐”，两种资料都会保留并展示，可随时切换。</small></div>
+        </aside>
+        <div class="prod-main">
+          <div id="prodHero" class="prod-hero"></div>
+          <div class="prod-toolbar">
+            <div class="prod-mode-wrap">
+              <span class="prod-mode-label">当前行业推荐方式</span>
+              <div class="prod-mode-switch" role="radiogroup" aria-label="当前行业推荐方式">
+                <button type="button" data-prodmode="web" class="prod-mode-btn">网页推荐</button>
+                <button type="button" data-prodmode="image" class="prod-mode-btn">图片推荐</button>
+              </div>
+            </div>
+            <span id="prodStats" class="muted sm"></span>
+            <div class="prod-ind-ops">
+              <button id="btnProdEditIndustry" class="btn sm" type="button">编辑行业</button>
+              <button id="btnProdDelIndustry" class="btn sm kb-del" type="button">删除行业</button>
+            </div>
+          </div>
+          <section class="prod-section" id="prodWebSection">
+            <div class="prod-sec-head">
+              <div class="prod-sec-title">
+                <span class="prod-sec-ic ps-web"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span>
+                <div><b>网页推荐资料</b><small>客户要目录 / 分类页时可直接发送的官网链接</small></div>
+              </div>
+              <button id="btnProdAddWeb" class="btn primary sm" type="button">+ 新增网页资料</button>
+            </div>
+            <div id="prodWebList" class="prod-web-grid"></div>
+          </section>
+          <section class="prod-section" id="prodImgSection">
+            <div class="prod-sec-head">
+              <div class="prod-sec-title">
+                <span class="prod-sec-ic ps-img"><svg class="ic" aria-hidden="true"><use href="#ic-package"></use></svg></span>
+                <div><b>图片推荐资料</b><small>实拍图 / 款式图推荐，卡片直接显示缩略图预览</small></div>
+              </div>
+              <button id="btnProdAddImage" class="btn primary sm" type="button">+ 新增图片资料</button>
+            </div>
+            <div id="prodImageList" class="prod-img-grid"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
     <main id="chatPane" class="chat-pane">
       <div id="emptyChat" class="empty-chat">
         <div class="empty-visual" aria-hidden="true">
@@ -567,6 +627,11 @@
             <span class="sn-tx"><b>AI 模型服务</b><small>主模型 · 兜底 · 供应商</small></span>
             <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
           </button>
+          <button type="button" class="settings-nav-item" data-set-tab="ui">
+            <span class="sn-ic"><svg class="ic" aria-hidden="true"><use href="#ic-eye"></use></svg></span>
+            <span class="sn-tx"><b>界面与显示</b><small>国家名一键显示 / 隐藏</small></span>
+            <svg class="sn-arrow ic" aria-hidden="true"><use href="#ic-chevron"></use></svg>
+          </button>
           <div class="settings-nav-foot">
             <span class="settings-saved-pill"><i class="dot ok"></i> 云端配置 · 加密保存</span>
             <small>保存后下一轮 AI 回复立即生效；Key 只保存在服务器，不会回传浏览器。</small>
@@ -683,6 +748,26 @@
               </div>
             </div>
           </section>
+
+          <section class="settings-pane" data-set-pane="ui">
+            <div class="set-sec"><span class="set-sec-no">05</span><div><b>界面与显示</b><small>只看当前浏览器 UI 的显示偏好，不改底层客户数据</small></div></div>
+            <div class="set-card ui-pref-card">
+              <div class="ui-pref-row">
+                <span class="ui-pref-ic"><svg class="ic" aria-hidden="true"><use href="#ic-globe"></use></svg></span>
+                <div class="ui-pref-tx">
+                  <b>显示客户国家名 / 地区</b>
+                  <small>一键显示或隐藏会话列表、聊天顶部客户信息、右侧客户信息与客户资料中的国家名；仅影响当前浏览器界面，不会修改、删除任何客户资料。</small>
+                </div>
+                <label class="switch ui-pref-switch" title="一键显示 / 隐藏全局 UI 国家名"><input type="checkbox" id="setShowCountry" checked><i></i></label>
+              </div>
+              <div class="ui-pref-preview">
+                <span class="ui-pref-preview-label">界面预览</span>
+                <span class="ui-pref-chip" id="uiCountryPreview"><span class="cc-badge">PK</span> Pakistan</span>
+                <span class="ui-pref-state" id="uiCountryState">当前：全局显示国家名</span>
+              </div>
+              <p class="muted set-tip">切换立即生效并记忆在当前浏览器；隐藏后会话列表、聊天顶部和右侧客户信息里不再展示国家名，底层客户数据、搜索与单证内容完全不受影响。</p>
+            </div>
+          </section>
         </div>
       </div>
       <div class="modal-foot settings-foot">
@@ -712,10 +797,54 @@
     </div>
   </div>
 
+  <!-- 产品库：新增/编辑推荐资料（网页 / 图片，图片带缩略图预览） -->
+  <div id="productEditModal" class="modal hidden">
+    <div class="modal-card prod-edit-card">
+      <div class="modal-head"><b id="productEditTitle">新增推荐资料</b><button class="icon-btn modal-close" data-close="productEditModal">✕</button></div>
+      <div class="modal-body">
+        <div class="prod-edit-grid">
+          <label><span class="prod-label-row">标题<span class="prod-req">*</span></span><input id="prodTitle" maxlength="200" placeholder="例如：女包分类页 / 热销款实拍"></label>
+          <label><span class="prod-label-row"><span id="prodUrlLabelText">网页链接</span><span class="prod-req">*</span></span><input id="prodUrl" maxlength="1000" placeholder="https://..."></label>
+          <label id="prodDescLabel">说明<textarea id="prodDesc" rows="3" maxlength="600" placeholder="给运营/业务员看的推荐说明"></textarea></label>
+          <label>标签 / 分类<input id="prodTags" maxlength="160" placeholder="例如：womens-bags 女包"></label>
+        </div>
+        <div id="prodPreviewWrap" class="prod-edit-preview hidden">
+          <div class="prod-edit-preview-head"><b>缩略图预览</b><small>根据图片链接实时预览，图片加载失败会显示占位提示</small></div>
+          <div class="prod-edit-thumb"><img id="prodPreviewImg" alt="缩略图预览"><i id="prodPreviewEmpty">填写图片链接后显示预览</i></div>
+        </div>
+        <div class="modal-foot">
+          <span id="prodEditMsg" class="muted"></span>
+          <button id="prodEditCancel" class="btn" type="button">取消</button>
+          <button id="prodEditSave" class="btn primary" type="button">保存资料</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 产品库：新增/编辑行业 -->
+  <div id="productIndustryModal" class="modal hidden">
+    <div class="modal-card prod-ind-card">
+      <div class="modal-head"><b id="productIndustryTitle">新增行业</b><button class="icon-btn modal-close" data-close="productIndustryModal">✕</button></div>
+      <div class="modal-body">
+        <label><span class="prod-label-row">行业名称<span class="prod-req">*</span></span><input id="prodIndName" maxlength="80" placeholder="例如：箱包 Bags / 服装 Apparel"></label>
+        <label id="prodIndIdWrap">行业 ID（英文小写，可留空自动生成）<input id="prodIndId" maxlength="40" placeholder="例如：bags / apparel" autocomplete="off"></label>
+        <label>默认推荐方式
+          <select id="prodIndMode"><option value="web">网页推荐（优先发官网分类/目录链接）</option><option value="image">图片推荐（优先发实拍图片资料）</option></select>
+        </label>
+        <label>行业说明<textarea id="prodIndDesc" rows="3" maxlength="300" placeholder="这个行业的产品/客户特点与推荐策略"></textarea></label>
+        <div class="modal-foot">
+          <span id="prodIndMsg" class="muted"></span>
+          <button id="prodIndCancel" class="btn" type="button">取消</button>
+          <button id="prodIndSave" class="btn primary" type="button">保存行业</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=dcb589a0f500a6f9"></script>
-  <script src="/app.js?v=cfc1282727ed52a5"></script>
-  <script src="/workbench.js?v=931e556a959ea0b0"></script>
+  <script src="/app.js?v=99cc24a2119bcce0"></script>
+  <script src="/workbench.js?v=cf0be84e2a632a46"></script>
 </body>
 </html>

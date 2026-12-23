@@ -85,7 +85,8 @@ try{
  for(const [id,phrase] of Object.entries(messages))check(curatedSalesContext(phrase).includes(':'+id+']'),'method '+id);
  const mixed=curatedSalesContext('I want create my brand. What kind of products you have');
  check(mixed.includes('[bags:range]')&&mixed.includes('[bags:launch]')&&mixed.includes('[general:brand]'),'brand + range context');
- check(curatedSalesContext('student school logo laptop private label pictures cheap wholesale sample for my own brand').split('\n').length<=3,'method budget');
+ const budgetCtx=curatedSalesContext('student school logo laptop private label pictures cheap wholesale sample for my own brand');
+ check(budgetCtx.split('\n').filter((l)=>l.startsWith('[')).length<=3&&budgetCtx.length<=1400,'method budget');
  check(curatedSalesContext('laptop logo price',{},'followup')===curatedSalesContext('',{},'followup')&&curatedSalesContext('',{},'followup').includes('replies=[]'),'followup overrides sales');
  const entry={id:'price',text:'按同规格的材质比较。',source:'内部核准测试',reviewer:'QA',status:'approved',expectHash:data.hash};
  const a=updateReceptionMethod(entry,cards);check(curatedSalesContext('too expensive').includes(entry.text),'approved');
