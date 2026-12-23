@@ -179,7 +179,10 @@
     });
     document.addEventListener('focusout', hideNavTip);
     document.addEventListener('click', hideNavTip, true);
-    window.addEventListener('scroll', hideNavTip, true);
+    // 只有导航提示真的显示时才响应滚动，避免会话/消息列表每次滚动都触发主线程回调
+    window.addEventListener('scroll', () => {
+      if (navTipEl && navTipEl.classList.contains('show')) hideNavTip();
+    }, true);
   }
 
   window.addEventListener('wsai:role', (e) => syncRole(e.detail || {}));

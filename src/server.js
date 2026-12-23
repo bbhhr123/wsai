@@ -756,9 +756,10 @@ app.get('/api/contacts/export', (c) => {
 
 app.get('/api/contacts/:jid', (c) => {
   const jid = c.req.param('jid');
+  const peek = c.req.query('peek') === '1'; // 预取只读：不能因为鼠标滑过就把未读清零
   const contact = db.getContact(jid);
   if (!contact || !contactInScope(c, contact)) return c.json({ error: '联系人不存在' }, 404);
-  if (contact.unread) { db.clearUnread(jid); contact.unread = 0; }
+  if (!peek && contact.unread) { db.clearUnread(jid); contact.unread = 0; }
   const etag = `"${sha1(db.threadVersion(jid))}"`;
   if (normEtag(c.req.header('if-none-match')) === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-cache' } });

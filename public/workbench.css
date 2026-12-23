@@ -4276,6 +4276,7 @@ select option { background: #0f1833; color: var(--txt); }
 .prod-img-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-radius: 13px; border: 1px solid rgba(148, 163, 255, .14); background: linear-gradient(165deg, rgba(21, 34, 68, .74), rgba(10, 16, 38, .86)); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; animation: prodCardIn .26s ease both; }
 .prod-thumb { position: relative; aspect-ratio: 4 / 3; overflow: hidden; background: radial-gradient(circle at 50% 35%, rgba(59, 130, 246, .18), rgba(8, 13, 32, .95)); }
 .prod-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .3s var(--ease-out, cubic-bezier(.22, .8, .25, 1)); }
+.prod-thumb img { cursor: zoom-in; }
 .prod-img-card:hover .prod-thumb img { transform: scale(1.045); }
 .prod-thumb-ph { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #7f91ba; font-size: 11px; }
 .prod-thumb-ph .ic { width: 24px; height: 24px; opacity: .55; }
@@ -4516,3 +4517,84 @@ html, body { overscroll-behavior-y: none; }
 #appView .contact-item::before { transition: none !important; }
 #appView .contact-item .tag, #appView .contact-item .stage-tag { box-shadow: none !important; }
 #custBody tr, .cust-table tbody tr { transition: none !important; }
+
+/* ===== v0.15.2 全局零重动画 + 加粗滚动条 + 聊天回到顶部按钮 ===== */
+/* 1) 回到顶部按钮：复用回到底部的圆形按钮样式，固定在聊天区右上角 */
+.scroll-bottom.scroll-top { top: 14px; right: 18px; bottom: auto; }
+@media (max-width: 860px) { .scroll-bottom.scroll-top { top: 10px; right: 12px; } }
+/* 2) 交互控件悬浮不再位移动画/大阴影，按下立即响应 */
+#topBrand { cursor: pointer; user-select: none; }
+#topBrand:focus-visible { outline: 2px solid rgba(129, 140, 248, .8); outline-offset: 2px; border-radius: 10px; }
+.scroll-bottom { transition: none !important; transform: none !important; box-shadow: 0 3px 10px rgba(0, 0, 0, .36) !important; }
+.scroll-bottom:hover, .scroll-bottom:active { transform: none !important; box-shadow: 0 3px 10px rgba(0, 0, 0, .36) !important; background: #21406c; }
+/* 3) 清理界面里一次性与常驻动画：切会话/切页/弹窗/抽屉/菜单/提示全部即时呈现 */
+.chat-view:not(.hidden), #chatView:not(.hidden), .empty-chat:not(.hidden), #infoPanel:not(.hidden), .info-drawer:not(.hidden),
+.modal:not(.hidden), .modal:not(.hidden) > .modal-card, .user-menu-pop:not(.hidden), .pop-menu:not(.hidden), .toast:not(.hidden),
+#attachMenu[data-placement], #emojiPanel[data-placement], #quickPanel[data-placement], .msg-menu:not(.hidden),
+.settings-pane.active, .tm-panel.active, .kpi-card, .prod-web-card, .prod-img-card,
+#appView .customers-view:not(.hidden), #appView .docs-view:not(.hidden), #appView .kb-view:not(.hidden) {
+  animation: none !important;
+}
+.ls-glow.g1, .ls-glow.g2, .ls-float, #emptyChat .ev-ring, #emptyChat .ev-chip,
+#appView .w-topbar::after, #appView .w-nav .w-nav-item::after, #appView .w-nav-item.active::after {
+  animation: none !important;
+}
+.prod-hero::after { display: none !important; animation: none !important; }
+/* 4) 滚动条加粗：全局 12px，聊天记录 / 会话列表 15px，滑块更醒目、拖动更顺手 */
+#appView ::-webkit-scrollbar, ::-webkit-scrollbar { width: 12px; height: 12px; }
+#messages::-webkit-scrollbar, #contactList::-webkit-scrollbar, .contact-list::-webkit-scrollbar { width: 15px; height: 15px; }
+#appView ::-webkit-scrollbar-track, ::-webkit-scrollbar-track { background: rgba(8, 14, 32, .55); border-radius: 999px; }
+#appView ::-webkit-scrollbar-thumb, ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(116, 152, 255, .62), rgba(147, 108, 255, .52)) !important;
+  border-radius: 999px !important; border: 3px solid transparent !important; background-clip: content-box !important; min-height: 46px;
+}
+#appView ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(141, 174, 255, .86), rgba(170, 139, 255, .78)) !important;
+  border: 3px solid transparent !important; background-clip: content-box !important;
+}
+#appView ::-webkit-scrollbar-corner, ::-webkit-scrollbar-corner { background: transparent; }
+
+/* ===== v0.15.3 非聊天/产品/设置页面 UI 轻量化优化（客户管理 / 单证 / 知识库 / 团队 / 登录页） ===== */
+/* 1) 顶栏导航：去掉每次切换标签都会触发的扫光动画、图标发光滤镜和悬浮位移，只保留颜色反馈 */
+#appView .w-nav .side-tab.active::before { display: none !important; animation: none !important; }
+#appView .w-nav .w-nav-ic { transition: none !important; }
+#appView .docs-pane:not(.hidden), #appView .kb-main:not(.hidden), #appView #kbReceptionPane:not(.hidden), #appView #kbNotesPane:not(.hidden), #appView #salesBoard:not(.hidden), #appView .funnel-pane:not(.hidden), #appView .trade-pane:not(.hidden) { animation: none !important; }
+#appView .w-nav .side-tab.active .w-nav-ic { filter: none !important; }
+#appView .w-nav .w-nav-item:hover, #appView .top-btn:hover, #appView .top-select:hover, #appView .top-wa:hover, #appView .side-ctx .side-user:hover { transform: none !important; }
+#appView .w-nav .w-nav-item, #appView .top-btn, #appView .top-select, #appView .top-wa, #appView .side-ctx .side-user {
+  transition: background-color .12s linear, color .12s linear, border-color .12s linear !important;
+}
+/* 2) 客户管理 KPI / 表格 / 文档列表：去掉模糊光斑滤镜、悬浮位移动画，表头吸顶方便长表浏览 */
+#appView .kpi-card { animation: none !important; transition: border-color .12s linear, background-color .12s linear !important; }
+#appView .kpi-card:hover { transform: none !important; }
+#appView .kpi-card::after { filter: none !important; background: radial-gradient(circle, var(--kpi-glow, rgba(109, 141, 255, .12)) 0%, transparent 70%) !important; }
+#appView .kpi-card:hover .kpi-bars i, #appView .kpi-bars i { animation: none !important; }
+#appView .cust-table-wrap, #appView .docs-pane, #appView .kb-main { contain: layout style; }
+#customersView .cust-table thead th, #docsListPane .cust-table thead th, .trade-scroll .cust-table thead th {
+  position: sticky; top: 0; z-index: 2;
+}
+#appView .cust-table thead th { box-shadow: 0 1px 0 rgba(129, 140, 248, .18); }
+#appView .cust-table tbody tr:hover { background: rgba(96, 165, 250, .06) !important; }
+#appView .cust-table-wrap::-webkit-scrollbar, #appView .docs-pane::-webkit-scrollbar,
+#appView .kb-cats-list::-webkit-scrollbar, #appView #kbItems::-webkit-scrollbar { width: 14px; height: 14px; }
+/* 3) 知识库：分类列表长列表按需渲染，去掉悬浮位移/阴影与滤镜，滚动更轻 */
+#appView .kb-cat { animation: none !important; transition: background-color .12s linear, border-color .12s linear, color .12s linear !important; content-visibility: auto; contain-intrinsic-size: auto 32px; }
+#appView .kb-cat:hover { transform: none !important; }
+#appView .kb-cat.active .kb-source-badge { filter: none !important; }
+#appView .kb-item { animation: none !important; transition: border-color .12s linear !important; }
+#appView .kb-item:hover, #appView #kbReceptionPane .kb-item:hover { transform: none !important; box-shadow: none !important; }
+/* 4) 单证与履约 / 商机看板：卡片悬浮不再位移、阴影变化，降低重绘 */
+#appView .fn-sum, #appView .fn-stage, #appView .fn-lost-row, #appView .trade-pane .trade-stat, #appView .tm-ov, #appView .tm-ws-card, #appView .tm-sec, #appView .set-card, #appView .set-flow-step {
+  transition: border-color .12s linear, background-color .12s linear !important;
+}
+#appView .fn-sum:hover, #appView .fn-stage:hover, #appView .fn-lost-row:hover, #appView .trade-pane .trade-stat:hover,
+#appView .tm-ov:hover, #appView .tm-ws-card:hover, #appView .tm-sec:hover { transform: none !important; box-shadow: none !important; }
+#appView .docs-tabs .chip.active, #appView .kb-lib-tabs .chip.active { text-shadow: none !important; }
+#appView .fn-pane, #appView .trade-pane, #appView .fn-card { contain: layout style; }
+/* 5) 团队弹窗与登录页：取消入场位移动画与发光残影，操作即时响应 */
+#teamModal .tm-table tbody tr, #teamModal .tm-acc-pick, #teamModal .tm-tab { transition: none !important; }
+#loginView .login-card, #loginView .ls-brand, #loginView .ls-copy, #loginView .ls-preview,
+#loginView .ls-feats, #loginView .login-submit, #loginView .login-card > * { animation: none !important; }
+#loginView .login-submit .lsb-arrow, #loginView .login-submit .lsb-spin { transition: none !important; }
+/* 6) 弹窗/抽屉背景不再做半透明模糊（统一纯深色遮罩），打开更快 */
+.modal, .trade-dialog::backdrop, dialog::backdrop { backdrop-filter: none !important; }

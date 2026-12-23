@@ -368,6 +368,8 @@ function showLogin() {
   sseConn = null;
   if (sseRetryTimer) { clearTimeout(sseRetryTimer); sseRetryTimer = null; }
   sseRetry = 0;
+  // 会话失效/退出登录：清掉内存与本地会话缓存和联系人缓存，避免换账号登录后看到上一个账号的对话内容
+  try { closeChat(); state.threadCache.clear(); clearThreadPersistCache(); localStorage.removeItem(CACHE_KEY); } catch {}
   resetUiSigs();
   setLoginBusy(false);
   const errEl = $('#loginErr'); if (errEl) errEl.textContent = '';
@@ -1456,9 +1458,16 @@ $('#prodWebList')?.addEventListener('click', (e) => {
 $('#prodImageList')?.addEventListener('click', (e) => {
   const send = e.target.closest('[data-prodsend]'); if (send) { openProductSendModal(send.dataset.prodsend, send.dataset.id); return; }
   const edit = e.target.closest('[data-prodedit]'); if (edit) { openProductEditor('update', edit.dataset.prodedit, edit.dataset.id); return; }
-  const del = e.target.closest('[data-proddel]'); if (del) deleteProductItem(del.dataset.proddel, del.dataset.id); return;
+  const del = e.target.closest('[data-proddel]'); if (del) { deleteProductItem(del.dataset.proddel, del.dataset.id); return; }
+  // 点击“预览”按钮或缩略图本身都能打开大图预览（之前这里多了无条件 return，导致预览永远不触发）
   const view = e.target.closest('[data-prodview]');
-  if (view) { const ind = prodIndustry(); const it = ind && prodItemById(ind, 'image', view.dataset.prodview); if (it?.url) window.open(it.url, '_blank', 'noopener'); }
+  const thumb = e.target.closest('.prod-thumb');
+  if (view || thumb) {
+    const ind = prodIndustry();
+    const id = view?.dataset.prodview || thumb.closest('.prod-img-card')?.dataset.prodid || '';
+    const it = ind && prodItemById(ind, 'image', id);
+    if (it?.url) openLightbox(it.url, it.title || 'product-image');
+  }
 });
 $('#prodUrl')?.addEventListener('input', prodModalSetPreview);
 $('#prodSendSearch')?.addEventListener('input', fillProductSendCustomers);
@@ -1856,6 +1865,24 @@ function renderContacts() {
   syncActiveContact();
 }
 
+// 鼠标滑过会话卡片 80ms 即预取；触摸/按下立即预取，点击时直接命中内存或复用同一请求
+$('#contactList').addEventListener('pointerover', (e) => {
+  const item = e.target.closest?.('.contact-item');
+  const jid = item?.dataset.jid;
+  if (jid) prefetchThread(jid, false);
+});
+$('#contactList').addEventListener('pointerleave', () => {
+  prefetchHoverJid = '';
+  if (prefetchHoverTimer) { clearTimeout(prefetchHoverTimer); prefetchHoverTimer = null; }
+});
+$('#contactList').addEventListener('pointerdown', (e) => {
+  // 仅鼠标左键按下才提前走正式接口；触摸屏按下可能是滑动列表，不能提前清未读
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  if (e.button !== undefined && e.button !== 0) return;
+  const item = e.target.closest?.('.contact-item');
+  const jid = item?.dataset.jid;
+  if (jid) prefetchThread(jid, true);
+}, { passive: true });
 $('#contactList').addEventListener('click', (e) => {
   const item = e.target.closest('.contact-item');
   if (!item) return;
@@ -1894,6 +1921,119 @@ function closePops() {
   $('#quickPanel')?.classList.add('hidden');
   closeMsgMenu();
 }
+// ---------- 会话秒开：本地持久化缓存 + 滑过/按下即预取 + 请求去重 ----------
+// 刷新后打开过的会话直接从浏览器本地缓存同步渲染（0 网络等待），再用 ETag 后台校验增量更新
+const THREAD_CACHE_PREFIX = 'wsai_thread_v3:';
+const THREAD_CACHE_MAX = 24;
+const THREAD_PERSIST_MAX = 10;
+const THREAD_PERSIST_TTL = 3 * 24 * 3600 * 1000;
+const threadInflight = new Map();
+let threadPersistTimer = null;
+const threadPersistDirty = new Set();
+function readPersistedThread(jid) {
+  try {
+    const raw = localStorage.getItem(THREAD_CACHE_PREFIX + jid);
+    if (!raw) return null;
+    const o = JSON.parse(raw);
+    if (!o || !o.contact || !Array.isArray(o.messages)) return null;
+    if (Date.now() - (Number(o.ts) || 0) > THREAD_PERSIST_TTL) { try { localStorage.removeItem(THREAD_CACHE_PREFIX + jid); } catch {} return null; }
+    return o;
+  } catch { return null; }
+}
+function trimThreadCache(keepJid) {
+  while (state.threadCache.size > THREAD_CACHE_MAX) {
+    const first = state.threadCache.keys().next().value;
+    if (first === keepJid && state.threadCache.size <= 1) break;
+    state.threadCache.delete(first);
+  }
+}
+function schedulePersistThread(jid) {
+  if (!jid) return;
+  threadPersistDirty.add(jid);
+  if (threadPersistTimer) return;
+  threadPersistTimer = setTimeout(flushPersistThreads, 350);
+}
+function flushPersistThreads() {
+  threadPersistTimer = null;
+  if (!threadPersistDirty.size) return;
+  let idx = [];
+  try { idx = JSON.parse(localStorage.getItem('wsai_thread_idx') || '[]'); } catch {}
+  const set = new Set((Array.isArray(idx) ? idx : []).filter(Boolean));
+  for (const jid of threadPersistDirty) {
+    const tc = state.threadCache.get(jid);
+    if (!tc) continue;
+    const slim = {
+      contact: tc.contact, messages: tc.messages || [], events: tc.events || [], starred: tc.starred || [], pinned: tc.pinned || [], docs: tc.docs || [],
+      etag: tc.etag || '', threadMsgSig: tc.threadMsgSig || '', infoSig: tc.infoSig || '', ts: Date.now(),
+    };
+    try {
+      localStorage.setItem(THREAD_CACHE_PREFIX + jid, JSON.stringify(slim));
+      set.delete(jid); set.add(jid);
+    } catch {
+      // localStorage 配额满：淘汰最旧的缓存再继续，绝不让保存异常影响界面
+      const oldest = set.values().next().value;
+      if (oldest) { try { localStorage.removeItem(THREAD_CACHE_PREFIX + oldest); } catch {} set.delete(oldest); }
+    }
+  }
+  threadPersistDirty.clear();
+  while (set.size > THREAD_PERSIST_MAX) {
+    const oldest = set.values().next().value;
+    set.delete(oldest);
+    try { localStorage.removeItem(THREAD_CACHE_PREFIX + oldest); } catch {}
+  }
+  try { localStorage.setItem('wsai_thread_idx', JSON.stringify([...set])); } catch {}
+}
+function clearThreadPersistCache() {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(THREAD_CACHE_PREFIX)) localStorage.removeItem(k);
+    }
+    localStorage.removeItem('wsai_thread_idx');
+  } catch {}
+  threadPersistDirty.clear();
+  if (threadPersistTimer) { clearTimeout(threadPersistTimer); threadPersistTimer = null; }
+}
+function fetchThreadOnce(jid, etag = '', peek = false) {
+  const key = `${jid}|${etag || ''}|${peek ? 'p' : 'o'}`;
+  const hit = threadInflight.get(key);
+  if (hit) return hit;
+  const url = `/api/contacts/${encodeURIComponent(jid)}${peek ? '?peek=1' : ''}`;
+  const p = api(url, { etag: etag || '' });
+  threadInflight.set(key, p);
+  p.then((data) => {
+    // 预取只写入缓存，不触碰当前界面；当前会话由 loadThread 处理
+    if (data && !data.__notModified && data.contact && Array.isArray(data.messages) && state.currentJid !== jid) {
+      state.threadCache.delete(jid);
+      state.threadCache.set(jid, {
+        contact: data.contact, messages: data.messages, events: data.events || [], starred: data.starred || [], pinned: data.pinned || [], docs: data.docs || [],
+        etag: data.etag || '', threadMsgSig: '', infoSig: '', ts: Date.now(),
+      });
+      trimThreadCache(jid);
+      schedulePersistThread(jid);
+    }
+  }).catch(() => {}).finally(() => { if (threadInflight.get(key) === p) threadInflight.delete(key); });
+  return p;
+}
+let prefetchHoverTimer = null;
+let prefetchHoverJid = '';
+function prefetchThread(jid, immediate = false) {
+  if (!jid || state.currentJid === jid || state.threadCache.has(jid)) return;
+  // 非点击场景（仅悬停）同时最多 1 个预取，防止快速扫过会话列表时堆积请求；按下/点击不限
+  if (!immediate && threadInflight.size >= 1) return;
+  // 悬停预取走 ?peek=1 只读接口（绝不提前清未读）；按下/点击预取走正式接口，与 openChat 复用同一个在途请求
+  const run = () => {
+    if (!jid || state.currentJid === jid || state.threadCache.has(jid)) return;
+    if (!immediate && threadInflight.size >= 1) return;
+    fetchThreadOnce(jid, '', !immediate).catch(() => {});
+  };
+  if (immediate) { if (prefetchHoverTimer) { clearTimeout(prefetchHoverTimer); prefetchHoverTimer = null; } run(); return; }
+  if (prefetchHoverJid === jid) return;
+  prefetchHoverJid = jid;
+  if (prefetchHoverTimer) clearTimeout(prefetchHoverTimer);
+  prefetchHoverTimer = setTimeout(() => { prefetchHoverTimer = null; run(); }, 120);
+}
+
 async function openChat(jid) {
   if (!jid) return;
   if (state.currentJid === jid && !$('#chatView').classList.contains('hidden')) return;
@@ -1932,9 +2072,17 @@ async function openChat(jid) {
   $('#emptyChat').classList.add('hidden');
   $('#chatView').classList.remove('hidden');
   const input = $('#msgInput'); if (input) { input.value = ''; input.style.height = 'auto'; }
-  const cached = state.threadCache.get(jid);
+  let cached = state.threadCache.get(jid);
+  if (!cached) {
+    const persisted = readPersistedThread(jid);
+    if (persisted) {
+      state.threadCache.set(jid, persisted);
+      trimThreadCache(jid);
+      cached = persisted;
+    }
+  }
   if (cached) {
-    // 有缓存：立刻渲染该客户自己的数据，不在界面上残留上一个客户的内容
+    // 有缓存（内存或上次刷新前落盘的本地缓存）：立刻渲染该客户自己的数据，0 网络等待
     state.contact = cached.contact;
     state.messages = cached.messages || [];
     state.events = cached.events || [];
@@ -2002,6 +2150,20 @@ function closeChat() {
   syncActiveContact();
 }
 $('#btnBack').addEventListener('click', closeChat);
+// 点击左上角 WSAI Logo：回到聊天中心并关闭当前会话，显示工作台首页（与截图一致）
+(() => {
+  const brand = $('#topBrand');
+  if (!brand) return;
+  const goHome = () => {
+    closePops();
+    if (state.view !== 'chats') setView('chats');
+    closeChat();
+  };
+  brand.addEventListener('click', goHome);
+  brand.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goHome(); }
+  });
+})();
 
 // 兜底：任何情况下文档层被浏览器/输入框聚焦/文件选择拉出滚动，立刻归零，只允许消息列表内部滚动
 function lockOuterScroll() {
@@ -2047,6 +2209,8 @@ function resetScrollBottomBtn() {
   lastScrollBtnKey = '';
   const btn = $('#btnScrollBottom');
   if (btn) btn.classList.add('hidden');
+  const topBtn = $('#btnScrollTop');
+  if (topBtn) topBtn.classList.add('hidden');
   const cnt = $('#scrollBottomCount');
   if (cnt) { cnt.textContent = ''; cnt.classList.add('hidden'); }
 }
@@ -2056,15 +2220,19 @@ function updateScrollBottomBtn() {
   const btn = $('#btnScrollBottom');
   if (!box || !btn) return;
   const dist = scrollBottomDistance(box);
-  const show = dist > SCROLL_BOTTOM_SHOW_PX && box.scrollHeight > box.clientHeight + 80;
+  const canScroll = box.scrollHeight > box.clientHeight + 80;
+  const show = dist > SCROLL_BOTTOM_SHOW_PX && canScroll;
+  const showTop = canScroll && box.scrollTop > 260;
   if (!show) state.scrollUnread = 0;
   const n = Math.max(0, Number(state.scrollUnread) || 0);
-  // 滚动每帧都会调用：只有显示状态/未读数/容器高度真正变化时才碰 DOM，避免每帧写 class/title 触发重绘
-  const uiKey = `${show ? 1 : 0}|${n}|${box.clientHeight}`;
+  // 滚动每帧都会调用：只有显示状态/未读数/上下按钮状态/容器高度真正变化时才碰 DOM，避免每帧写 class/title 触发重绘
+  const uiKey = `${show ? 1 : 0}|${showTop ? 1 : 0}|${n}|${box.clientHeight}`;
   if (uiKey === lastScrollBtnKey) return;
   lastScrollBtnKey = uiKey;
   if (!show) btn.classList.add('hidden');
   else btn.classList.remove('hidden');
+  const topBtn = $('#btnScrollTop');
+  if (topBtn) { if (showTop) topBtn.classList.remove('hidden'); else topBtn.classList.add('hidden'); }
   const cnt = $('#scrollBottomCount');
   if (cnt) {
     if (show && n > 0) { const nt = n > 99 ? '99+' : String(n); if (cnt.textContent !== nt) cnt.textContent = nt; cnt.classList.remove('hidden'); }
@@ -2076,27 +2244,22 @@ function updateScrollBottomBtn() {
 function jumpToBottom() {
   const box = $('#messages');
   if (!box) return;
+  // 瞬时跳到底部：去掉长距离平滑滚动动画，点击即到位，避免滚动过程占用主线程
+  jumpingBottom = false;
   stickBottom = true;
-  jumpingBottom = true;
   state.scrollUnread = 0;
-  resetScrollBottomBtn();
-  try { box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' }); }
-  catch { box.scrollTop = box.scrollHeight; }
-  // 平滑滚动完成后校正一次，避免长列表/动态高度导致差几像素仍显示按钮
-  const started = Date.now();
-  const settle = () => {
-    if (!jumpingBottom) return;
-    if (scrollBottomDistance(box) <= 2 || Date.now() - started > 900) {
-      jumpingBottom = false;
-      stickBottom = true;
-      state.scrollUnread = 0;
-      pinToBottom(box);
-      updateScrollBottomBtn();
-    } else {
-      setTimeout(settle, 80);
-    }
-  };
-  setTimeout(settle, 100);
+  pinToBottom(box);
+  updateScrollBottomBtn();
+}
+function jumpToTop() {
+  const box = $('#messages');
+  if (!box) return;
+  // 瞬时回到顶部（长会话平滑滚动要 1 秒以上，改成 0ms 直达）
+  jumpingBottom = false;
+  stickBottom = false;
+  state.scrollUnread = 0;
+  box.scrollTop = 0;
+  updateScrollBottomBtn();
 }
 (function initStickBottom() {
   const box = $('#messages');
@@ -2118,6 +2281,7 @@ function jumpToBottom() {
     });
   }, { passive: true });
   $('#btnScrollBottom')?.addEventListener('click', jumpToBottom);
+  $('#btnScrollTop')?.addEventListener('click', jumpToTop);
   if (window.ResizeObserver) {
     new ResizeObserver(() => {
       if (stickBottom) pinToBottom(box);
@@ -2165,7 +2329,7 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
   state.threadBusyJid = jid;
   try {
     const etag = force ? '' : (state.currentJid === jid ? state.threadEtag : '');
-    const data = await api(`/api/contacts/${encodeURIComponent(jid)}`, { etag });
+    const data = await fetchThreadOnce(jid, etag);
     if (state.currentJid !== jid || reqId !== state.threadReqId) return;
     if (data.__notModified) return;
     if (data.etag) state.threadEtag = data.etag;
@@ -2190,7 +2354,8 @@ async function loadThread(force = false, jidArg = null, seqArg = null) {
       contact: c, messages: state.messages, events: state.events, starred: state.starred, pinned: state.pinned, docs: state.customerDocs,
       etag: state.threadEtag, threadMsgSig: msig, infoSig: infoChanged ? state.infoSig : psig, ts: Date.now(),
     });
-    if (state.threadCache.size > 12) state.threadCache.delete(state.threadCache.keys().next().value);
+    trimThreadCache(jid);
+    schedulePersistThread(jid);
     renderChatHeader();
     if (infoChanged) {
       // 正在资料面板里输入（含刚失焦但未保存的编辑）时不要重绘，避免打断输入/覆盖未保存内容
@@ -4978,13 +5143,11 @@ let audioCtx = null;
 let titleBlinkTimer = null;
 let titleResetTimer = null;
 function startTitleBlink(label, ms) {
-  let on = false;
-  clearInterval(titleBlinkTimer);
+  // 不再 900ms 定时闪烁标题（省掉常驻定时器与整页标题重绘），只静态提示并自动恢复
   clearTimeout(titleResetTimer);
-  titleBlinkTimer = setInterval(() => { on = !on; document.title = on ? label : 'wsai · WhatsApp 接待台'; }, 900);
+  document.title = label || 'wsai · WhatsApp 接待台';
   titleResetTimer = setTimeout(() => {
-    clearInterval(titleBlinkTimer);
-    titleBlinkTimer = null;
+    titleResetTimer = null;
     document.title = 'wsai · WhatsApp 接待台';
   }, ms);
 }
@@ -5126,6 +5289,8 @@ function showHandoffNotify(h) {
 }
 
 async function pollNotify() {
+  if (state.notifyBusy) return; // 网络慢时避免 5 秒轮询叠加堆积
+  state.notifyBusy = true;
   try {
     const since = state.notifySince || 0;
     const data = await api(`/api/notify?since=${since}`);
@@ -5152,7 +5317,7 @@ async function pollNotify() {
       if (Date.now() - h.ts > 10 * 60000) continue;
       showHandoffNotify(h);
     }
-  } catch {}
+  } catch {} finally { state.notifyBusy = false; }
 }
 
 // ---------- SSE 实时事件（毫秒级：来信置顶、气泡直出、回执变绿、译文回填、转人工提醒） ----------
@@ -5161,6 +5326,7 @@ let sseRetryTimer = null;
 let sseRetry = 0;
 let sseRaf = 0;
 function scheduleRenderMessages() {
+  if (state.currentJid) schedulePersistThread(state.currentJid);
   if (sseRaf) return;
   sseRaf = requestAnimationFrame(() => { sseRaf = 0; renderMessages(); renderPinBar(); });
 }
@@ -5170,7 +5336,7 @@ function applyCurrentContactSnapshot(contact) {
   const busyInfo = state.infoDirty || (ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
   state.contact = { ...(state.contact || {}), ...contact };
   const tc = state.threadCache.get(contact.jid);
-  if (tc) tc.contact = state.contact;
+  if (tc) { tc.contact = state.contact; schedulePersistThread(contact.jid); }
   state.headerSig = '';
   if (!busyInfo) { state.infoSig = ''; state.infoRenderSig = ''; }
   try { renderChatHeader(); } catch {}
@@ -5196,7 +5362,7 @@ function mergeSseContact(contact, opts = {}) {
     const busyInfo = state.infoDirty || (ae && $('#infoPanel')?.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName));
     state.contact = { ...(state.contact || {}), ...contact };
     const tc = state.threadCache.get(jid);
-    if (tc) tc.contact = state.contact;
+    if (tc) { tc.contact = state.contact; schedulePersistThread(jid); }
     renderChatHeader();
     if (!busyInfo) renderInfoPanel();
   }
@@ -5214,7 +5380,7 @@ function mergeSseMessage(message, jid) {
   state.threadEtag = '';
   // 不再清空 msgSig：由 renderMessages 的 keyed 对比只更新变化的那一条，避免整屏重绘/气泡重播
   const tc = state.threadCache.get(jid);
-  if (tc) { tc.messages = state.messages; tc.etag = ''; tc.contact = state.contact; }
+  if (tc) { tc.messages = state.messages; tc.etag = ''; tc.contact = state.contact; schedulePersistThread(jid); }
   return true;
 }
 function handleSsePayload(e) {
@@ -5271,7 +5437,7 @@ function connectEvents() {
     const apply = (arr) => { const m = (arr || []).find((x) => x.id === d.id); if (m) { m.ack = d.ack; m.ack_ts = d.ack_ts || m.ack_ts; return true; } return false; };
     let hit = false;
     if (state.currentJid === d.jid) hit = apply(state.messages);
-    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) apply(tc.messages); }
+    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) { apply(tc.messages); schedulePersistThread(d.jid); } }
     if (hit && state.currentJid === d.jid) scheduleRenderMessages();
   });
   sseConn.addEventListener('translate', (e) => {
@@ -5279,7 +5445,7 @@ function connectEvents() {
     const apply = (arr) => { const m = (arr || []).find((x) => x.id === d.id); if (m) { m.translated = d.translated || m.translated; return true; } return false; };
     let hit = false;
     if (state.currentJid === d.jid) { hit = apply(state.messages); if (hit) { state.threadEtag = ''; scheduleRenderMessages(); } }
-    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) apply(tc.messages); }
+    if (!hit) { const tc = state.threadCache.get(d.jid); if (tc) { apply(tc.messages); schedulePersistThread(d.jid); } }
   });
   sseConn.addEventListener('refresh', (e) => {
     const d = handleSsePayload(e); if (!d) return;
@@ -6109,6 +6275,7 @@ $('#btnLogout')?.addEventListener('click', async () => {
   setUserMenu(false);
   if (!confirm('退出登录？')) return;
   try { await api('/api/logout', { method: 'POST', body: {} }); } catch {}
+  try { clearThreadPersistCache(); localStorage.removeItem(CACHE_KEY); } catch {}
   location.reload();
 });
 
