@@ -3,7 +3,7 @@
   "project": "wsai",
   "provider": "github",
   "branch": "kb-backup",
-  "generatedAt": "2026-12-24 01:38",
+  "generatedAt": "2026-12-24 01:54",
   "reason": "kb-edit",
   "reasonLabel": "网页知识库增删改",
   "libraries": [

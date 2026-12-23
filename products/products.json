@@ -1,12 +1,12 @@
 {
   "version": "2026-12-23-v1",
-  "updatedAt": "2026-12-24 01:38",
+  "updatedAt": "2026-12-24 01:54",
   "activeIndustry": "bags",
   "industries": [
     {
       "id": "bags",
       "name": "Orient Carry（bags）",
-      "mode": "image",
+      "mode": "web",
       "desc": "网页目录 + 实拍图片双推荐资料；可自由切换当前推荐方式",
       "web": [
         {
