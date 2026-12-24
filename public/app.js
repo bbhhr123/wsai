@@ -4451,7 +4451,7 @@ async function loadQuickReplies() {
   try { const r = await api('/api/quick-replies'); state.quickReplies = r.items || []; state.quickLoaded = true; } catch {}
 }
 async function openQuickPanel() {
-  // 统一入口：打开左侧“快捷回复”工作台（选卡→预览/改写→确认发送），不再直接插入输入框
+  // 统一入口：打开右侧“快捷回复”工作台（默认全部，推荐按需加载；选卡→预览/改写→确认发送），不再直接插入输入框
   try { window.WSAIReplyLib?.openPanel?.(); } catch {}
   closePops();
 }

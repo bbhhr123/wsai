@@ -16,8 +16,8 @@
   const S = {
     boot: null, cards: [], total: 0, page: 1, pages: 1, pageSize: 30, tab: 'cards', active: null, activeMode: 'edit',
     searchQ: '', preview: null, settingsDraft: null, tasks: [], audit: [], bootLoaded: false,
-    chatJid: '', opportunityId: '', ctx: null, rec: null, draft: null, draftVal: null, draftEdit: null, draftCandidate: null, reqSeq: 0, assistTab: 'recs', assistHidden: false, recMode: 'local', recLoading: false, searchResults: null, entryQ: '', lastCard: null, entryMsg: '',
-    quick: { stageId: '', scope: '', q: '', mode: 'recs', list: [], total: 0, page: 1, pages: 1, loading: false, recLoading: false, rec: null, recError: '', loadError: '', stages: [], bootTried: false, bootAt: 0, loadSeq: 0, recSeq: 0, timer: 0, modal: null, sending: false, translating: '' },
+    chatJid: '', opportunityId: '', ctx: null, rec: null, draft: null, draftVal: null, draftEdit: null, draftCandidate: null, reqSeq: 0, assistTab: 'cards', assistHidden: false, recMode: 'local', recLoading: false, searchResults: null, entryQ: '', lastCard: null, entryMsg: '',
+    quick: { stageId: '', scope: '', q: '', mode: 'all', list: [], total: 0, page: 1, pages: 1, hasMore: false, loading: false, recLoading: false, rec: null, recError: '', loadError: '', stages: [], bootTried: false, bootAt: 0, loadSeq: 0, recSeq: 0, timer: 0, modal: null, sending: false, translating: '' },
   };
   function ensureDraftEdit() {
     if (!S.draft) { S.draftEdit = null; return null; }
@@ -312,7 +312,7 @@
     try { const r = await api(`/api/reply-library/cards?q=${encodeURIComponent(q)}&pageSize=8&customer_id=${encodeURIComponent(S.chatJid)}`); S.searchResults = r; S.assistTab = 'search'; renderAssist(); } catch (e) { toast(e.message); }
   }
 
-  // ================= 简单快捷回复左栏（推荐 / 分类 / 搜索 / 预览 / 弹窗改写 / 确认发送） =================
+  // ================= 简单快捷回复右栏（默认全部 / 推荐按需 / 分类 / 搜索 / 预览 / 弹窗改写 / 确认发送） =================
   const QUICK_PH = /\{\{[^}]+\}\}/;
   function quickEsc(s) { return esc(s); }
   function quickStageLabel(id) {
@@ -334,13 +334,24 @@
     if (S.chatJid && !q.modal) renderAssist(); // 阶段加载完成后刷新下拉选项
   }
   function quickSetTab(tab) {
-    const q = S.quick; q.mode = tab; q.page = 1; q.list = [];
-    if (tab === 'recs') { renderAssist(); if (!q.recLoading) quickLoadRecs(); } // 每次点推荐都取最新对话，避免新消息后仍显示旧推荐
-    else { renderAssist(); quickLoadCards(true); }
+    const q = S.quick;
+    // 切走时立即作废在途请求，避免旧 Tab 的迟到推荐/列表回包覆盖当前视图
+    q.loadSeq += 1; q.recSeq += 1;
+    q.loading = false; q.recLoading = false;
+    q.mode = tab; q.page = 1; q.list = []; q.total = 0; q.pages = 1; q.hasMore = false;
+    q.loadError = ''; q.recError = '';
+    if (tab === 'recs') {
+      q.rec = null; // 不保留旧推荐，点开“推荐”时按当前对话重新匹配
+      quickLoadRecs();
+    } else {
+      renderAssist();
+      quickLoadCards(true);
+    }
   }
   async function quickLoadCards(reset = true) {
     const q = S.quick; const jid = S.chatJid; if (!jid) return;
-    if (reset) { q.page = 1; q.list = []; }
+    if (q.mode === 'recs') return; // 默认“全部”；推荐仅在点开“推荐”Tab 后加载
+    if (reset) { q.page = 1; q.list = []; q.total = 0; q.pages = 1; q.hasMore = false; }
     const seq = ++q.loadSeq;
     q.loading = true; q.loadError = ''; renderAssist();
     const params = new URLSearchParams();
@@ -367,13 +378,13 @@
     finally { if (seq === q.loadSeq) { q.loading = false; renderAssist(); if (q.focusSearch) { q.focusSearch = false; const inp = $('#qrSearch'); if (inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} } } } }
   }
   async function quickLoadRecs() {
-    const q = S.quick; const jid = S.chatJid; if (!jid) return;
+    const q = S.quick; const jid = S.chatJid; if (!jid || q.mode !== 'recs') return;
     const seq = ++q.recSeq; q.recLoading = true; q.recError = ''; renderAssist();
     try {
       const r = await api('/api/reply-library/quick/recommend', { method: 'POST', body: { customer_id: jid, opportunity_id: S.opportunityId || '' } });
-      if (seq !== q.recSeq || S.chatJid !== jid) return;
+      if (seq !== q.recSeq || S.chatJid !== jid || q.mode !== 'recs') return;
       q.rec = r; q.recError = '';
-    } catch (e) { if (seq === q.recSeq && S.chatJid === jid) { q.recError = e.message || '推荐失败'; toast(q.recError, 3600); } }
+    } catch (e) { if (seq === q.recSeq && S.chatJid === jid && q.mode === 'recs') { q.recError = e.message || '推荐失败'; toast(q.recError, 3600); } }
     finally { if (seq === q.recSeq) { q.recLoading = false; renderAssist(); } }
   }
   function quickCardPreview(card, rendered) {
@@ -390,21 +401,25 @@
     </div>`;
   }
 
+  function syncAssistToggle() {
+    const btn = $('#btnReplyAssist'); const p = $('#replyAssistPanel'); if (!btn) return;
+    btn.setAttribute('aria-expanded', p && !S.assistHidden && !p.classList.contains('hidden') ? 'true' : 'false');
+  }
   function renderAssist() {
     const panel = $('#replyAssistPanel'); if (!panel) return;
     const q = S.quick;
-    if (S.assistHidden) { panel.classList.add('hidden'); return; }
+    if (S.assistHidden) { panel.classList.add('hidden'); syncAssistToggle(); return; }
     panel.classList.remove('hidden');
-    if (!S.chatJid) { panel.innerHTML = '<div class="rl-empty">先选择左侧客户会话，再使用快捷回复。</div>'; return; }
+    if (!S.chatJid) { panel.innerHTML = '<div class="rl-empty">先选择左侧客户会话，再使用快捷回复。</div>'; syncAssistToggle(); return; }
     ensureQuickStages(); // 仅在已登录且已进入客户会话后拉取阶段，避免登录前 401
     const c = S.ctx?.contact || H.getContact() || {};
-    const tabs = [['recs', '推荐'], ['all', '全部'], ['general', '通用'], ['bags', '箱包'], ['fav', '★ 收藏'], ['recent', '最近']];
+    const tabs = [['all', '全部'], ['recs', '推荐'], ['general', '通用'], ['bags', '箱包'], ['fav', '★ 收藏'], ['recent', '最近']];
     const recMode = q.mode === 'recs';
     let listHtml = '';
     if (recMode) {
       if (q.recLoading && !q.rec) listHtml = '<div class="qr-loading">正在从快捷回复库匹配最近对话…</div>';
       else if (q.recError && !q.rec) listHtml = `<div class="qr-error">${quickEsc(q.recError)}<div><button type="button" class="btn sm" id="qrRetryRec">重试推荐</button></div></div>`;
-      else if (!q.rec) listHtml = '<div class="qr-empty">暂无推荐，点击重试。</div>';
+      else if (!q.rec) listHtml = '<div class="qr-empty">暂无推荐。<div><button type="button" class="btn sm" id="qrRetryRec">加载推荐</button></div></div>';
       else {
         const items = q.rec.items || [];
         if (q.rec.engine) {
@@ -418,19 +433,22 @@
       else if (q.loadError && !q.list.length) listHtml = `<div class="qr-error">${quickEsc(q.loadError)}<div><button type="button" class="btn sm" id="qrRetryCards">重试加载</button></div></div>`;
       else if (!q.list.length) listHtml = '<div class="qr-empty">没有匹配的快捷回复，换个分类或搜索词。</div>';
       else listHtml = q.list.map((card) => quickCardPreview(card)).join('');
-      if (q.hasMore) listHtml += `<button type="button" class="btn sm qr-more" id="qrMore" ${q.loading ? 'disabled' : ''}>${q.loading ? '加载中…' : '加载更多'}</button>`;
+      if (q.hasMore && !q.loadError) listHtml += `<button type="button" class="btn sm qr-more" id="qrMore" ${q.loading ? 'disabled' : ''}>${q.loading ? '加载中…' : '加载更多'}</button>`;
     }
-    const cnt = recMode ? `${q.rec?.items?.length || 0} 条推荐` : `共 ${q.total || q.list.length} 条`;
+    const cnt = recMode
+      ? (q.recLoading && !q.rec ? '匹配中…' : `${q.rec?.items?.length || 0} 条推荐`)
+      : (q.loading && !q.list.length ? '加载中…' : `共 ${q.total || q.list.length} 条`);
     panel.innerHTML = `<div class="qr-panel">
-      <div class="qr-head"><div class="qr-head-title">⚡ 快捷回复</div><div class="qr-head-sub" title="${quickEsc(c.name || c.phone || '')}">${quickEsc(c.name || c.phone || '未选客户')}</div><button class="qr-icon-btn" id="raToggle" title="收起">«</button></div>
-      <div class="qr-tabs">${tabs.map(([k, l]) => `<button type="button" class="qr-tab ${q.mode === k ? 'active' : ''}" data-qtab="${k}">${l}</button>`).join('')}</div>
-      <div class="qr-search-row"><input id="qrSearch" class="qr-search" placeholder="搜索中英文 / 标题 / 关键词" value="${quickEsc(q.q)}"><button type="button" class="qr-search-clear" id="qrSearchClear" title="清空">×</button></div>
-      <div class="qr-filter"><select id="qrStage" class="qr-stage"><option value="">全部阶段 / 分类</option>${(q.stages || []).map((s) => `<option value="${quickEsc(s.id)}" ${q.stageId === s.id ? 'selected' : ''}>${quickEsc(s.id)} ${quickEsc(s.name)}</option>`).join('')}</select><span class="qr-count">${quickEsc(cnt)}</span></div>
+      <div class="qr-head"><div class="qr-head-title">⚡ 快捷回复</div><div class="qr-head-sub" title="${quickEsc(c.name || c.phone || '')}">${quickEsc(c.name || c.phone || '未选客户')}</div><button class="qr-icon-btn" id="raToggle" type="button" title="收起快捷回复" aria-label="收起快捷回复">»</button></div>
+      <div class="qr-tabs" role="tablist" aria-label="快捷回复分类">${tabs.map(([k, l]) => `<button type="button" role="tab" aria-selected="${q.mode === k}" class="qr-tab ${q.mode === k ? 'active' : ''}" data-qtab="${k}">${l}</button>`).join('')}</div>
+      <div class="qr-search-row"><input id="qrSearch" class="qr-search" placeholder="搜索中英文 / 标题 / 关键词" value="${quickEsc(q.q)}"><button type="button" class="qr-search-clear${q.q ? '' : ' hidden'}" id="qrSearchClear" title="清空搜索" aria-label="清空搜索">×</button></div>
+      <div class="qr-filter"><select id="qrStage" class="qr-stage" aria-label="按阶段筛选"><option value="">全部阶段 / 分类</option>${(q.stages || []).map((s) => `<option value="${quickEsc(s.id)}" ${q.stageId === s.id ? 'selected' : ''}>${quickEsc(s.id)} ${quickEsc(s.name)}</option>`).join('')}</select><span class="qr-count">${quickEsc(cnt)}</span></div>
       <div class="qr-list" id="qrList">${listHtml}</div>
     </div>`;
+    syncAssistToggle();
 
-    const markTab = () => $$('[data-qtab]', panel).forEach((b) => b.classList.toggle('active', b.dataset.qtab === q.mode));
-    $('#raToggle')?.addEventListener('click', () => { S.assistHidden = true; panel.classList.add('hidden'); });
+    const markTab = () => $$('[data-qtab]', panel).forEach((b) => { const on = b.dataset.qtab === q.mode; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    $('#raToggle')?.addEventListener('click', () => { S.assistHidden = true; panel.classList.add('hidden'); syncAssistToggle(); const btn = $('#btnReplyAssist'); if (btn) btn.focus(); });
     $$('[data-qtab]', panel).forEach((b) => b.addEventListener('click', () => quickSetTab(b.dataset.qtab)));
     const inp = $('#qrSearch');
     inp?.addEventListener('input', () => {
@@ -489,7 +507,7 @@
     const meta = [m.scope === 'bags' ? '箱包' : '通用', m.stage_name || quickStageLabel(m.stage_id), m.scene_title].filter(Boolean).map((x) => `<span class="qr-tag">${quickEsc(x)}</span>`).join('');
     el.innerHTML = `<div class="qr-modal-back" data-qrclose></div>
       <div class="qr-modal-card" role="dialog" aria-modal="true" aria-label="改写并确认发送">
-        <div class="qr-modal-head"><div class="qr-modal-title"><b>${quickEsc(m.title || '快捷回复')}</b><span class="qr-modal-meta">${meta}</span></div><button type="button" class="qr-fav-btn" id="qmFav" title="收藏/取消收藏" ${m.sending ? 'disabled' : ''}>${m.favorite ? '★ 已收藏' : '☆ 收藏'}</button><button type="button" class="qr-icon-btn" data-qrclose title="关闭" ${m.sending ? 'disabled' : ''}>×</button></div>
+        <div class="qr-modal-head"><div class="qr-modal-title"><b>${quickEsc(m.title || '快捷回复')}</b><span class="qr-modal-meta">${meta}</span></div><button type="button" class="qr-fav-btn" id="qmFav" title="收藏/取消收藏" ${m.sending || m.favBusy ? 'disabled' : ''}>${m.favBusy ? '处理中…' : (m.favorite ? '★ 已收藏' : '☆ 收藏')}</button><button type="button" class="qr-icon-btn" data-qrclose title="关闭" ${m.sending ? 'disabled' : ''}>×</button></div>
         <div class="qr-modal-body">
           <div class="qr-modal-tip">中文只作内部对照；确认后客户只收到英文文本，不发送任何附件。请人工核对称呼、产品、价格与数量。</div>
           ${m.note ? `<div class="qr-modal-note">${quickEsc(m.note)}</div>` : ''}
@@ -523,26 +541,30 @@
   async function quickToggleFav() {
     const m = S.quick.modal; if (!m || !m.id || m.favBusy || m.loading) return;
     const jid = S.chatJid, seq = S.reqSeq, mid = m.id;
-    m.favBusy = true;
+    m.favBusy = true; m.error = ''; renderQuickModal();
     try {
       const r = await api(`/api/reply-library/cards/${encodeURIComponent(mid)}/favorite`, { method: 'POST', body: {} });
-      if (S.chatJid !== jid || S.reqSeq !== seq || !S.quick.modal || S.quick.modal.id !== mid) return;
-      S.quick.modal.favorite = !!r.favorite; S.quick.modal.favBusy = false; S.quick.modal.error = '';
-      renderQuickModal();
+      if (S.chatJid !== jid || S.reqSeq !== seq || S.quick.modal !== m) return; // 迟到响应不得覆盖重新打开的弹窗
+      m.favorite = !!r.favorite; m.favBusy = false; m.error = '';
+      const q = S.quick;
+      [q.list, q.rec?.items || []].forEach((arr) => (arr || []).forEach((c) => { if (c.id === mid) c.favorite = !!r.favorite; }));
+      if (q.mode === 'fav' && !r.favorite) { q.list = q.list.filter((c) => c.id !== mid); q.total = Math.max(0, q.total - 1); }
+      renderQuickModal(); renderAssist();
       toast(r.favorite ? '已收藏到快捷回复' : '已取消收藏', 1800);
     } catch (e) {
-      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal?.id === mid) { S.quick.modal.favBusy = false; S.quick.modal.error = e.message || '收藏操作失败'; renderQuickModal(); }
+      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === m) { m.favBusy = false; m.error = e.message || '收藏操作失败'; renderQuickModal(); }
     }
   }
 
   async function quickOpenCard(id) {
     const jid = S.chatJid; if (!jid) { toast('请先选择客户会话'); return; }
     const seq = S.reqSeq;
-    S.quick.modal = { id, loading: true, zh: '', en: '', title: '', favorite: false, favBusy: false, sending: false, translating: '', error: '', note: '' };
+    const modal = { id, loading: true, zh: '', en: '', title: '', favorite: false, favBusy: false, sending: false, translating: '', error: '', note: '' };
+    S.quick.modal = modal;
     renderQuickModal();
     try {
       const r = await api(`/api/reply-library/quick/cards/${encodeURIComponent(id)}?customer_id=${encodeURIComponent(jid)}&opportunity_id=${encodeURIComponent(S.opportunityId || '')}`);
-      if (S.chatJid !== jid || S.reqSeq !== seq || !S.quick.modal || S.quick.modal.id !== id) return;
+      if (S.chatJid !== jid || S.reqSeq !== seq || S.quick.modal !== modal) return; // 关闭/重开同一张卡时也要丢弃旧回包
       const ca = r.card || {};
       S.quick.modal = {
         id, title: ca.title_zh || id, scope: ca.scope, stage_id: ca.stage_id, stage_name: ca.stage_name, scene_title: ca.scene_title,
@@ -554,7 +576,7 @@
       renderQuickModal();
       const ta = $('#qmZh'); if (ta) ta.focus();
     } catch (e) {
-      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal?.id === id) { closeQuickModal(true); toast(e.message || '载入快捷回复失败', 4000); }
+      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === modal) { closeQuickModal(true); toast(e.message || '载入快捷回复失败', 4000); }
     }
   }
 
@@ -564,17 +586,17 @@
     const text = String(src || '').trim();
     if (!text) { m.error = '请先填写要翻译的内容'; renderQuickModal(); return; }
     if (QUICK_PH.test(text)) { m.error = '文案里还有未填写的 {{占位符}}，请先填写或删除后再翻译'; renderQuickModal(); return; }
-    const jid = S.chatJid, seq = S.reqSeq, mid = m.id;
+    const jid = S.chatJid, seq = S.reqSeq;
     m.translating = to; m.error = ''; renderQuickModal();
     try {
       const r = await api('/api/reply-library/quick/translate', { method: 'POST', body: { text, from, to } });
-      if (S.chatJid !== jid || S.reqSeq !== seq || !S.quick.modal || S.quick.modal.id !== mid) return;
-      S.quick.modal[to === 'en' ? 'en' : 'zh'] = r.text || '';
-      S.quick.modal.translating = '';
-      S.quick.modal.note = `已${to === 'en' ? '译为英文' : '译为中文'}（${r.provider || '本地'}），请人工核对`;
+      if (S.chatJid !== jid || S.reqSeq !== seq || S.quick.modal !== m) return;
+      m[to === 'en' ? 'en' : 'zh'] = r.text || '';
+      m.translating = '';
+      m.note = `已${to === 'en' ? '译为英文' : '译为中文'}（${r.provider || '本地'}），请人工核对`;
       renderQuickModal();
     } catch (e) {
-      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal?.id === mid) { S.quick.modal.translating = ''; S.quick.modal.error = e.message || '翻译失败，请手动填写'; renderQuickModal(); }
+      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === m) { m.translating = ''; m.error = e.message || '翻译失败，请手动填写'; renderQuickModal(); }
     }
   }
 
@@ -583,7 +605,7 @@
     const zh = String($('#qmZh')?.value ?? m.zh ?? '').trim();
     const en = String($('#qmEn')?.value ?? m.en ?? '').trim();
     m.zh = zh; m.en = en;
-    const fail = (msg) => { if (S.quick.modal) { S.quick.modal.error = msg; renderQuickModal(); } };
+    const fail = (msg) => { if (S.quick.modal === m) { m.error = msg; renderQuickModal(); } };
     if (!zh) return fail('中文内容不能为空');
     if (!en) return fail('英文内容不能为空');
     if (zh.length > 4000) return fail('中文内容过长（最多 4000 字）');
@@ -595,16 +617,16 @@
     m.sending = true; m.error = ''; renderQuickModal();
     try {
       const r = await api('/api/reply-library/quick/send', { method: 'POST', body: { customer_id: jid, card_id: mid, zh_text: zh, en_text: en } });
-      if (S.chatJid !== jid || S.reqSeq !== seq || !S.quick.modal || S.quick.modal.id !== mid) return; // 迟到响应不得污染新客户
+      if (S.chatJid !== jid || S.reqSeq !== seq || S.quick.modal !== m) return; // 迟到响应不得污染新客户
       closeQuickModal(true);
       toast(r.simulated ? '已模拟发送（本地测试通道，未触达真实客户）' : '已发送', 3200);
       try { H.onQuickReplySent?.(r.message); } catch {}
-      S.quick.rec = null; // 已产生新消息，旧推荐作废，回到推荐/最近时自动刷新
+      S.quick.rec = null; // 已产生新消息，旧推荐作废；未点开“推荐”时不自动拉取
       if (S.quick.mode === 'recs') quickLoadRecs();
       else if (S.quick.mode === 'recent') quickLoadCards(true);
       loadContext().then(() => { if (S.chatJid === jid) renderAssist(); }).catch(() => {});
     } catch (e) {
-      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal?.id === mid) { S.quick.modal.sending = false; S.quick.modal.error = e.message || '发送失败'; renderQuickModal(); }
+      if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === m) { m.sending = false; m.error = e.message || '发送失败'; renderQuickModal(); }
     }
   }
 
@@ -915,18 +937,18 @@
 
   async function onChatChange(jid) {
     S.reqSeq += 1; // 切换开始立即作废旧客户所有在途响应
-    S.chatJid = jid || ''; S.opportunityId = ''; S.ctx = null; S.rec = null; clearDraftState(); S.searchResults = null; S.entryQ = ''; S.assistTab = 'recs'; S.recLoading = false;
-    // 切换客户：关闭旧客户弹窗、作废旧列表/推荐请求，避免迟到响应污染新客户
+    S.chatJid = jid || ''; S.opportunityId = ''; S.ctx = null; S.rec = null; clearDraftState(); S.searchResults = null; S.entryQ = ''; S.assistTab = 'cards'; S.recLoading = false;
+    // 切换客户：关闭旧客户弹窗、作废旧列表/推荐请求；默认回到“全部”，不自动加载推荐
     const q = S.quick; q.loadSeq += 1; q.recSeq += 1; clearTimeout(q.timer);
-    q.mode = 'recs'; q.q = ''; q.stageId = ''; q.list = []; q.total = 0; q.page = 1; q.pages = 1; q.loading = false; q.recLoading = false; q.rec = null; q.recError = ''; q.loadError = ''; q.focusSearch = false;
+    q.mode = 'all'; q.q = ''; q.stageId = ''; q.list = []; q.total = 0; q.page = 1; q.pages = 1; q.hasMore = false; q.loading = false; q.recLoading = false; q.rec = null; q.recError = ''; q.loadError = ''; q.focusSearch = false;
     q.bootTried = false; q.bootAt = 0; // 进入客户会话时允许重新拉取阶段（覆盖登录前未授权失败）
     closeQuickModal(true);
     const mySeq = S.reqSeq;
     try { ensureBoot(); if (!S.bootLoaded) await loadBoot(); } catch {}
     if (S.reqSeq !== mySeq) return;
-    renderEntryBar(); renderAssist();
-    if (!jid) return;
-    quickLoadRecs();
+    renderEntryBar();
+    if (!jid) { renderAssist(); return; }
+    quickLoadCards(true);
     await loadContext();
     if (S.reqSeq !== mySeq || S.chatJid !== jid) return;
     renderEntryBar(); renderAssist();
@@ -957,7 +979,16 @@
       const fav = e.target.closest('[data-fav]'); if (fav) { e.stopPropagation(); try { await api(`/api/reply-library/cards/${encodeURIComponent(fav.dataset.fav)}/favorite`, { method: 'POST', body: {} }); await loadBoot(); await loadCards(); if (S.active?.id === fav.dataset.fav) selectCard(fav.dataset.fav); } catch (er) { toast(er.message); } return; }
       const it = e.target.closest('.rl-item'); if (it) selectCard(it.dataset.id);
     });
-    $('#btnReplyAssist')?.addEventListener('click', () => { const p = $('#replyAssistPanel'); if (!p) return; S.assistHidden = !p.classList.contains('hidden'); p.classList.toggle('hidden', S.assistHidden); renderAssist(); });
+    $('#btnReplyAssist')?.addEventListener('click', () => {
+      const p = $('#replyAssistPanel'); if (!p) return;
+      const opening = p.classList.contains('hidden');
+      S.assistHidden = !opening;
+      p.classList.toggle('hidden', S.assistHidden);
+      if (opening) {
+        renderAssist();
+        if (S.chatJid) { const q = $('#qrSearch'); if (q) { q.focus(); q.select(); } }
+      } else syncAssistToggle();
+    });
     document.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (S.quick.modal && e.key === 'Escape') { e.preventDefault(); closeQuickModal(); return; }
@@ -977,8 +1008,8 @@
 
   window.WSAIReplyLib = {
     openView, onChatChange, reloadBoot: loadBoot,
-    openPanel: () => { S.assistHidden = false; renderAssist(); },
-    showQuickPanel: () => { S.assistHidden = false; renderAssist(); const inp = $('#qrSearch'); if (inp) inp.focus(); },
+    openPanel: () => { S.assistHidden = false; renderAssist(); if (S.chatJid) { const q = $('#qrSearch'); if (q) q.focus(); } },
+    showQuickPanel: () => { S.assistHidden = false; renderAssist(); if (S.chatJid) { const inp = $('#qrSearch'); if (inp) { inp.focus(); inp.select(); } } },
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
