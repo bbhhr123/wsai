@@ -12,12 +12,19 @@
     catch (e) { const err = new Error(e.message || '请求失败'); err.status = e.status || 0; err.data = e.data || null; throw err; }
   };
   const pretty = (o) => JSON.stringify(o, null, 2);
+  const QUICK_DEFAULT_STAGE = 'S01'; // 首次接待
+  const QUICK_CACHE_MAX = 32;
 
   const S = {
     boot: null, cards: [], total: 0, page: 1, pages: 1, pageSize: 30, tab: 'cards', active: null, activeMode: 'edit',
     searchQ: '', preview: null, settingsDraft: null, tasks: [], audit: [], bootLoaded: false,
     chatJid: '', opportunityId: '', ctx: null, rec: null, draft: null, draftVal: null, draftEdit: null, draftCandidate: null, reqSeq: 0, assistTab: 'cards', assistHidden: false, recMode: 'local', recLoading: false, searchResults: null, entryQ: '', lastCard: null, entryMsg: '',
-    quick: { stageId: '', scope: '', q: '', mode: 'all', list: [], total: 0, page: 1, pages: 1, hasMore: false, loading: false, recLoading: false, rec: null, recError: '', loadError: '', stages: [], bootTried: false, bootAt: 0, loadSeq: 0, recSeq: 0, timer: 0, modal: null, sending: false, translating: '' },
+    quick: {
+      stageId: QUICK_DEFAULT_STAGE, q: '', mode: 'all', list: [], total: 0, page: 1, pages: 1, hasMore: false,
+      loading: false, recLoading: false, rec: null, recError: '', loadError: '', stages: [], canSend: true,
+      bootLoading: false, bootFailedAt: 0, loadSeq: 0, recSeq: 0, timer: 0, focusSearch: false, modal: null,
+      cache: new Map(), inflight: new Map(), cacheEpoch: 0,
+    },
   };
   function ensureDraftEdit() {
     if (!S.draft) { S.draftEdit = null; return null; }
@@ -35,13 +42,30 @@
   function clearDraftState() { S.draft = null; S.draftVal = null; S.draftEdit = null; S.draftCandidate = null; }
 
   // ================= 管理页 =================
-  function ensureBoot() { if (!S.boot && !S.bootLoading) { S.bootLoading = true; loadBoot().finally(() => { S.bootLoading = false; }); } }
+  let bootPromise = null;
+  function ensureBoot() {
+    if (S.bootLoaded && S.boot) return Promise.resolve(S.boot);
+    if (bootPromise) return bootPromise;
+    S.bootLoading = true;
+    bootPromise = loadBoot().finally(() => { S.bootLoading = false; bootPromise = null; });
+    return bootPromise;
+  }
+  function syncQuickStagesFromBoot(b) {
+    const q = S.quick;
+    if (Array.isArray(b?.stages) && b.stages.length) q.stages = b.stages;
+    if (b?.permissions) q.canSend = b.permissions.send !== false;
+  }
 
   async function loadBoot() {
     const b = await api('/api/reply-library/bootstrap');
     S.boot = b; S.bootLoaded = true;
     const st = $('#rlStage'); if (st) st.innerHTML = '<option value="">全部阶段</option>' + (b.stages || []).map((x) => `<option value="${esc(x.id)}">${esc(x.id)} ${esc(x.name)}</option>`).join('');
     const sub = $('#rlHeadSub'); if (sub) sub.textContent = `人工辅助 · ${b.stats.total} 张卡（通用 ${b.stats.byScope.general || 0} / 箱包 ${b.stats.byScope.bags || 0}）· ${b.stats.stages} 阶段 / ${b.stats.scenes} 场景 · 政策版本 v${b.settings.policy_version}`;
+    syncQuickStagesFromBoot(b);
+    // 回复库卡片/收藏/阶段可能已在管理页修改，清空快捷列表缓存，下次查看按需重取
+    S.quick.cache.clear();
+    S.quick.inflight.clear();
+    S.quick.cacheEpoch += 1;
     return b;
   }
 
@@ -312,29 +336,64 @@
     try { const r = await api(`/api/reply-library/cards?q=${encodeURIComponent(q)}&pageSize=8&customer_id=${encodeURIComponent(S.chatJid)}`); S.searchResults = r; S.assistTab = 'search'; renderAssist(); } catch (e) { toast(e.message); }
   }
 
-  // ================= 简单快捷回复右栏（默认全部 / 推荐按需 / 分类 / 搜索 / 预览 / 弹窗改写 / 确认发送） =================
+  // ================= 简单快捷回复右栏（默认首次接待 / 推荐按需 / 分类 / 搜索 / 会话内缓存 / 预览 / 弹窗改写 / 确认发送） =================
   const QUICK_PH = /\{\{[^}]+\}\}/;
   function quickEsc(s) { return esc(s); }
   function quickStageLabel(id) {
     const s = (S.quick.stages || []).find((x) => x.id === id);
     return s ? `${s.id} ${s.name}` : (id || '');
   }
-  async function ensureQuickStages() {
+  function ensureQuickStages() {
     const q = S.quick;
-    if (q.stages.length || q.bootLoading) return;
-    if (q.bootTried && Date.now() - (q.bootAt || 0) < 4000) return;
-    q.bootLoading = true; q.bootTried = true; q.bootAt = Date.now();
-    try {
-      const r = await api('/api/reply-library/quick/bootstrap');
-      q.stages = r.stages || [];
-      q.canSend = r.permissions ? !!r.permissions.send : true;
-      if (q.stages.length) q.bootTried = false; // 成功后不再重试；失败则 4 秒后允许再次拉取（如登录前 401）
-    } catch {}
-    q.bootLoading = false;
-    if (S.chatJid && !q.modal) renderAssist(); // 阶段加载完成后刷新下拉选项
+    if (q.stages.length) return;
+    if (Array.isArray(S.boot?.stages) && S.boot.stages.length) { syncQuickStagesFromBoot(S.boot); return; }
+    if (q.bootLoading) return;
+    if (q.bootFailedAt && Date.now() - q.bootFailedAt < 4000) return;
+    q.bootLoading = true;
+    ensureBoot().then((b) => {
+      syncQuickStagesFromBoot(b);
+      q.bootLoading = false;
+      if (S.chatJid && !q.modal && q.stages.length) renderAssist(); // 阶段来源与回复库 bootstrap 合并为一次请求
+    }).catch(() => { q.bootLoading = false; q.bootFailedAt = Date.now(); });
+  }
+  function quickKey(mode, stageId, search, page) {
+    return `${mode}|${stageId || ''}|${String(search || '').trim().toLowerCase()}|${page}`;
+  }
+  function quickCacheKey(page) {
+    const q = S.quick;
+    return quickKey(q.mode, q.stageId, q.q, page);
+  }
+  function quickCacheSet(key, data) {
+    const cache = S.quick.cache;
+    cache.delete(key); cache.set(key, data);
+    while (cache.size > QUICK_CACHE_MAX) cache.delete(cache.keys().next().value);
+  }
+  function quickRestoreFocus(q) {
+    if (!q.focusSearch) return;
+    q.focusSearch = false;
+    const inp = $('#qrSearch'); if (!inp) return;
+    inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
+  }
+  function quickInvalidateRecent() {
+    for (const k of [...S.quick.cache.keys()]) if (k.startsWith('recent|')) S.quick.cache.delete(k);
+  }
+  function quickPatchFavorite(id, favorite) {
+    const q = S.quick;
+    for (const [key, val] of [...q.cache.entries()]) {
+      if (key.startsWith('fav|')) { q.cache.delete(key); continue; }
+      val.items = (val.items || []).map((c) => (c.id === id ? { ...c, favorite: !!favorite } : c));
+    }
+  }
+  function quickResetToDefault() {
+    const q = S.quick;
+    q.loadSeq += 1; q.recSeq += 1; clearTimeout(q.timer);
+    q.mode = 'all'; q.q = ''; q.stageId = QUICK_DEFAULT_STAGE;
+    q.list = []; q.total = 0; q.page = 1; q.pages = 1; q.hasMore = false;
+    q.loading = false; q.recLoading = false; q.rec = null; q.recError = ''; q.loadError = ''; q.focusSearch = false;
   }
   function quickSetTab(tab) {
     const q = S.quick;
+    clearTimeout(q.timer);
     // 切走时立即作废在途请求，避免旧 Tab 的迟到推荐/列表回包覆盖当前视图
     q.loadSeq += 1; q.recSeq += 1;
     q.loading = false; q.recLoading = false;
@@ -342,40 +401,62 @@
     q.loadError = ''; q.recError = '';
     if (tab === 'recs') {
       q.rec = null; // 不保留旧推荐，点开“推荐”时按当前对话重新匹配
-      quickLoadRecs();
-    } else {
-      renderAssist();
-      quickLoadCards(true);
-    }
+      if (S.chatJid) quickLoadRecs(); else renderAssist();
+    } else if (S.chatJid) {
+      quickLoadCards(true); // 命中缓存同步渲染，未命中才显示加载态，避免无意义整块重绘
+    } else renderAssist();
   }
   async function quickLoadCards(reset = true) {
-    const q = S.quick; const jid = S.chatJid; if (!jid) return;
-    if (q.mode === 'recs') return; // 默认“全部”；推荐仅在点开“推荐”Tab 后加载
+    const q = S.quick; if (!S.chatJid || q.mode === 'recs') return;
+    const page = reset ? 1 : q.page;
     if (reset) { q.page = 1; q.list = []; q.total = 0; q.pages = 1; q.hasMore = false; }
+    const key = quickCacheKey(page);
+    // 普通卡片列表不依赖客户；跨会话与重复筛选直接复用本次会话内缓存，毫秒级切换
+    const cached = q.cache.get(key);
+    if (cached) {
+      q.loadSeq += 1; q.loading = false; q.loadError = '';
+      q.list = reset ? cached.items.slice() : q.list.concat(cached.items);
+      q.total = cached.total; q.page = cached.page || page; q.pages = cached.pages || 1; q.hasMore = !!cached.hasMore;
+      if (reset) renderAssist(); else renderAssistKeepScroll();
+      quickRestoreFocus(q);
+      return;
+    }
     const seq = ++q.loadSeq;
-    q.loading = true; q.loadError = ''; renderAssist();
-    const params = new URLSearchParams();
-    const mode = q.mode;
-    if (mode === 'general') params.set('scope', 'general');
-    if (mode === 'bags') params.set('scope', 'bags');
-    if (mode === 'fav') params.set('favorite', '1');
-    if (mode === 'recent') params.set('recent', '1');
-    if (q.stageId) params.set('stage_id', q.stageId);
-    if (q.q) params.set('q', q.q);
-    params.set('page', String(q.page)); params.set('pageSize', '30');
+    const epoch = q.cacheEpoch;
+    q.loading = true; q.loadError = '';
+    if (reset) renderAssist(); else renderAssistKeepScroll();
+    let p = q.inflight.get(key);
+    if (!p) {
+      const params = new URLSearchParams();
+      const mode = q.mode;
+      if (mode === 'general') params.set('scope', 'general');
+      if (mode === 'bags') params.set('scope', 'bags');
+      if (mode === 'fav') params.set('favorite', '1');
+      if (mode === 'recent') params.set('recent', '1');
+      if (q.stageId) params.set('stage_id', q.stageId);
+      if (q.q) params.set('q', q.q);
+      params.set('page', String(page)); params.set('pageSize', '30');
+      p = api('/api/reply-library/quick/cards?' + params.toString()).then((r) => {
+        const data = { items: r.items || [], total: r.total || 0, page: r.page || page, pages: r.pages || 1, hasMore: !!r.hasMore };
+        if (epoch === q.cacheEpoch) quickCacheSet(key, data); // 管理页刷新后旧请求不得回填缓存
+        return data;
+      }).finally(() => { if (q.inflight.get(key) === p) q.inflight.delete(key); });
+      q.inflight.set(key, p);
+    }
     try {
-      const r = await api('/api/reply-library/quick/cards?' + params.toString());
-      if (seq !== q.loadSeq || S.chatJid !== jid) return; // 切客户/新请求后丢弃迟到响应
-      q.list = reset ? (r.items || []) : q.list.concat(r.items || []);
-      q.total = r.total || q.list.length; q.page = r.page || q.page; q.pages = r.pages || 1;
+      const r = await p;
+      if (seq !== q.loadSeq) return; // 新请求/切换视图后丢弃迟到响应；列表与客户无关，切客户不重复拉取
+      if (epoch !== q.cacheEpoch) { quickLoadCards(reset); return; } // 缓存代次已更新，按新数据重取一次
+      q.list = reset ? r.items.slice() : q.list.concat(r.items);
+      q.total = r.total || q.list.length; q.page = r.page || page; q.pages = r.pages || 1;
       q.hasMore = !!r.hasMore; q.loadError = '';
     } catch (e) {
-      if (seq === q.loadSeq && S.chatJid === jid) {
-        if (!reset) q.page = Math.max(1, q.page - 1); // 加载更多失败回退页码，避免重试跳页
+      if (seq === q.loadSeq) {
+        if (!reset) q.page = Math.max(1, page - 1); // 加载更多失败回退页码，避免重试跳页
         q.loadError = e.message || '加载快捷回复失败'; toast(q.loadError, 3600);
       }
     }
-    finally { if (seq === q.loadSeq) { q.loading = false; renderAssist(); if (q.focusSearch) { q.focusSearch = false; const inp = $('#qrSearch'); if (inp) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {} } } } }
+    finally { if (seq === q.loadSeq) { q.loading = false; if (reset) renderAssist(); else renderAssistKeepScroll(); quickRestoreFocus(q); } }
   }
   async function quickLoadRecs() {
     const q = S.quick; const jid = S.chatJid; if (!jid || q.mode !== 'recs') return;
@@ -488,6 +569,17 @@
       e.preventDefault(); quickOpenCard(card.dataset.qcard);
     });
   }
+  function renderAssistKeepScroll() {
+    const top = $('#qrList')?.scrollTop || 0;
+    renderAssist();
+    const next = $('#qrList'); if (next && top) next.scrollTop = top;
+  }
+  function syncAssistHeader() {
+    const sub = $('#replyAssistPanel .qr-head-sub'); if (!sub) return;
+    const c = S.ctx?.contact || H.getContact() || {};
+    const label = c.name || c.phone || '未选客户';
+    if (sub.textContent !== label) { sub.textContent = label; sub.title = label; }
+  }
 
   function renderQuickModal() {
     const m = S.quick.modal;
@@ -548,8 +640,9 @@
       m.favorite = !!r.favorite; m.favBusy = false; m.error = '';
       const q = S.quick;
       [q.list, q.rec?.items || []].forEach((arr) => (arr || []).forEach((c) => { if (c.id === mid) c.favorite = !!r.favorite; }));
+      quickPatchFavorite(mid, r.favorite);
       if (q.mode === 'fav' && !r.favorite) { q.list = q.list.filter((c) => c.id !== mid); q.total = Math.max(0, q.total - 1); }
-      renderQuickModal(); renderAssist();
+      renderQuickModal(); renderAssistKeepScroll();
       toast(r.favorite ? '已收藏到快捷回复' : '已取消收藏', 1800);
     } catch (e) {
       if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === m) { m.favBusy = false; m.error = e.message || '收藏操作失败'; renderQuickModal(); }
@@ -622,9 +715,10 @@
       toast(r.simulated ? '已模拟发送（本地测试通道，未触达真实客户）' : '已发送', 3200);
       try { H.onQuickReplySent?.(r.message); } catch {}
       S.quick.rec = null; // 已产生新消息，旧推荐作废；未点开“推荐”时不自动拉取
+      quickInvalidateRecent(); // “最近”顺序已变化，其它分类列表内容未变，不整库重载
       if (S.quick.mode === 'recs') quickLoadRecs();
       else if (S.quick.mode === 'recent') quickLoadCards(true);
-      loadContext().then(() => { if (S.chatJid === jid) renderAssist(); }).catch(() => {});
+      loadContext().then(() => { if (S.chatJid === jid) syncAssistHeader(); }).catch(() => {});
     } catch (e) {
       if (S.chatJid === jid && S.reqSeq === seq && S.quick.modal === m) { m.sending = false; m.error = e.message || '发送失败'; renderQuickModal(); }
     }
@@ -938,20 +1032,18 @@
   async function onChatChange(jid) {
     S.reqSeq += 1; // 切换开始立即作废旧客户所有在途响应
     S.chatJid = jid || ''; S.opportunityId = ''; S.ctx = null; S.rec = null; clearDraftState(); S.searchResults = null; S.entryQ = ''; S.assistTab = 'cards'; S.recLoading = false;
-    // 切换客户：关闭旧客户弹窗、作废旧列表/推荐请求；默认回到“全部”，不自动加载推荐
-    const q = S.quick; q.loadSeq += 1; q.recSeq += 1; clearTimeout(q.timer);
-    q.mode = 'all'; q.q = ''; q.stageId = ''; q.list = []; q.total = 0; q.page = 1; q.pages = 1; q.hasMore = false; q.loading = false; q.recLoading = false; q.rec = null; q.recError = ''; q.loadError = ''; q.focusSearch = false;
-    q.bootTried = false; q.bootAt = 0; // 进入客户会话时允许重新拉取阶段（覆盖登录前未授权失败）
+    // 切换客户：关闭旧客户弹窗、作废旧推荐/搜索请求；默认回到“首次接待”，公共卡片列表复用缓存不重复加载
+    quickResetToDefault();
     closeQuickModal(true);
     const mySeq = S.reqSeq;
-    try { ensureBoot(); if (!S.bootLoaded) await loadBoot(); } catch {}
+    if (!jid) { renderEntryBar(); renderAssist(); return; } // 登录页/关闭会话不拉取鉴权数据，避免未登录 401
+    if (!S.bootLoaded) { try { await ensureBoot(); } catch { S.quick.bootFailedAt = Date.now(); } } // 与快捷阶段共用同一次 bootstrap，避免并发重复请求
     if (S.reqSeq !== mySeq) return;
     renderEntryBar();
-    if (!jid) { renderAssist(); return; }
     quickLoadCards(true);
     await loadContext();
     if (S.reqSeq !== mySeq || S.chatJid !== jid) return;
-    renderEntryBar(); renderAssist();
+    renderEntryBar(); syncAssistHeader();
   }
 
   // ================= 事件绑定与初始化 =================

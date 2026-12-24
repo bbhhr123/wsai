@@ -1,6 +1,6 @@
 {
   "name": "wsai",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "description": "WhatsApp 询盘 AI 初筛与接待台（Baileys 协议层 + 网页后台）",
