@@ -223,7 +223,7 @@ async function api(path, opts = {}) {
   let data = {};
   try { data = await res.json(); } catch {}
   if (res.status === 401) { showLogin(); throw new Error('未登录'); }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) { const err = new Error(data.error || `HTTP ${res.status}`); err.status = res.status; err.data = data; throw err; }
   return data;
 }
 
@@ -598,15 +598,18 @@ function setView(v, fromPop = false) {
   $('#tabDocs').classList.toggle('active', v === 'docs');
   $('#tabKb').classList.toggle('active', v === 'kb');
   $('#tabProducts')?.classList.toggle('active', v === 'products');
+  $('#tabReplyLib')?.classList.toggle('active', v === 'replylib');
   $('#customersView').classList.toggle('hidden', v !== 'customers');
   $('#docsView').classList.toggle('hidden', v !== 'docs');
   $('#kbView').classList.toggle('hidden', v !== 'kb');
   $('#productsView')?.classList.toggle('hidden', v !== 'products');
-  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs' || v === 'kb' || v === 'products');
+  $('#replyLibView')?.classList.toggle('hidden', v !== 'replylib');
+  $('#chatPane').classList.toggle('hidden', v === 'customers' || v === 'docs' || v === 'kb' || v === 'products' || v === 'replylib');
   document.body.classList.toggle('view-customers', v === 'customers');
   document.body.classList.toggle('view-docs', v === 'docs');
   document.body.classList.toggle('view-kb', v === 'kb');
   document.body.classList.toggle('view-products', v === 'products');
+  document.body.classList.toggle('view-replylib', v === 'replylib');
   if (v !== 'chats' && !fromPop && window.matchMedia('(max-width: 900px)').matches) pushUi();
   if (v === 'customers') {
     // 先用本地缓存秒开表格，再后台校验最新数据，切换视图不再白屏等待网络
@@ -625,6 +628,7 @@ function setView(v, fromPop = false) {
   }
   if (v === 'kb') openKbView();
   if (v === 'products') openProductsView();
+  if (v === 'replylib') window.WSAIReplyLib?.openView?.();
   if (v === 'chats') requestAnimationFrame(updateContactScrollTopBtn);
 }
 $('#tabChats').addEventListener('click', () => setView('chats'));
@@ -632,6 +636,8 @@ $('#tabCustomers').addEventListener('click', () => setView('customers'));
 $('#tabDocs').addEventListener('click', () => setView('docs'));
 $('#tabKb').addEventListener('click', () => setView('kb'));
 $('#tabProducts')?.addEventListener('click', () => setView('products'));
+$('#tabReplyLib')?.addEventListener('click', () => setView('replylib'));
+$('#btnReplyLibBack')?.addEventListener('click', () => setView('chats'));
 $('#btnKbBack').addEventListener('click', () => setView('chats'));
 $('#btnProductsBack')?.addEventListener('click', () => setView('chats'));
 
@@ -2114,7 +2120,7 @@ async function openChat(jid) {
   // 桌面端默认右侧常驻客户资料栏（记住用户的收起/展开选择）；窄屏仍保持抽屉式
   let infoPref = '';
   try { infoPref = localStorage.getItem('wsai_info_open') || ''; } catch {}
-  state.infoOpen = window.innerWidth >= 1400 && infoPref !== '0';
+  state.infoOpen = window.innerWidth >= 1000 && infoPref !== '0';
   if (state.infoOpen && !state.infoTab) state.infoTab = 'info';
   closePops();
   document.body.classList.add('chat-open');
@@ -2172,6 +2178,7 @@ async function openChat(jid) {
   renderSuggestBar();
   // 有缓存时带 ETag 校验（内容没变直接 304，切换会话秒开）；仅在缓存不在时才强制拉取
   await loadThread(!cached, jid, mySeq);
+  try { window.WSAIReplyLib?.onChatChange?.(jid); } catch {}
 }
 
 function closeChat() {
@@ -2202,6 +2209,7 @@ function closeChat() {
   renderSuggestBar();
   renderReplyBar();
   syncActiveContact();
+  try { window.WSAIReplyLib?.onChatChange?.(null); } catch {}
 }
 $('#btnBack').addEventListener('click', closeChat);
 // 点击左上角 WSAI Logo：回到聊天中心并关闭当前会话，显示工作台首页（与截图一致）
@@ -4443,11 +4451,9 @@ async function loadQuickReplies() {
   try { const r = await api('/api/quick-replies'); state.quickReplies = r.items || []; state.quickLoaded = true; } catch {}
 }
 async function openQuickPanel() {
-  if (!state.quickLoaded) await loadQuickReplies();
-  const p = $('#quickPanel');
-  p.classList.remove('hidden');
-  renderQuickPanel();
-  positionComposerPop(p, $('#btnAttach'));
+  // 统一入口：打开左侧“快捷回复”工作台（选卡→预览/改写→确认发送），不再直接插入输入框
+  try { window.WSAIReplyLib?.openPanel?.(); } catch {}
+  closePops();
 }
 function renderQuickPanel() {
   const p = $('#quickPanel'); if (!p || p.classList.contains('hidden')) return;
@@ -6579,9 +6585,16 @@ function restoreSidebarWidth() {
     setSidebarWidth(next, true);
   });
   let rzTimer = 0;
+  let wasMobileInfo = window.innerWidth <= 900;
   window.addEventListener('resize', () => {
     clearTimeout(rzTimer);
     rzTimer = setTimeout(restoreSidebarWidth, 140);
+    const mobileInfo = window.innerWidth <= 900;
+    if (mobileInfo !== wasMobileInfo) {
+      wasMobileInfo = mobileInfo;
+      // 从桌面缩到手机宽度时，客户资料会变成全屏浮层，自动收起，避免遮住聊天区与快捷回复
+      if (mobileInfo && state.infoOpen) { state.infoOpen = false; try { renderInfoPanel(); } catch {} }
+    }
   }, { passive: true });
 })();
 restoreSidebarWidth();
@@ -6929,4 +6942,37 @@ const __origRenderTeamBody = renderTeamBody;
 renderTeamBody = function (team = {}) {
   state.tmSig = JSON.stringify((state.waAccounts || []).map((a) => [a.id, a.enabled, a.wa?.state, a.wa?.me, !!a.wa?.qrDataUrl, a.wa?.qrDataUrl ? String(a.wa.qrDataUrl).length : 0]));
   return __origRenderTeamBody(team);
+};
+
+// 销售回复库前端（reply-library.js）与现有工作台的只读桥接：不改动原发送/权限链路
+window.WSAIReplyHost = {
+  api, toast,
+  can: (perm) => { try { return can(perm); } catch { return false; } },
+  setView: (v) => setView(v),
+  getJid: () => state.currentJid || '',
+  getContact: () => state.contact || null,
+  getUser: () => state.me || null,
+  getView: () => state.view,
+  onQuickReplySent: (msg) => {
+    if (!msg || !state.currentJid || String(msg.jid) !== String(state.currentJid)) return;
+    const nowTs = msg.ts || Date.now();
+    const optMsg = {
+      ...msg, jid: state.currentJid, dir: 'out', sender: 'human', type: msg.type || 'text',
+      text: msg.text || msg.en_text || '', translated: msg.translated || msg.zh_text || '',
+      media: '', ts: nowTs, wa_ts: nowTs, ack: 1, ack_ts: nowTs, reply_to: msg.reply_to || '',
+      meta: msg.meta || JSON.stringify({ human: 1, translated: 1, quick_reply: 1 }),
+    };
+    stickBottom = true; state.scrollUnread = 0;
+    const existing = msg.id ? state.messages.find((x) => x.id === msg.id) : null;
+    if (existing) Object.assign(existing, optMsg);
+    else state.messages.push(optMsg);
+    renderMessages();
+    state.threadSig = '';
+    // 本地模拟发送不会落真实聊天库：保留本地气泡即可；真实发送仍重新拉取回执
+    const simulated = /"simulated":1/.test(String(msg.meta || ''));
+    if (!simulated) {
+      loadThread(true);
+      try { fastPollThread(45000); } catch {}
+    }
+  },
 };

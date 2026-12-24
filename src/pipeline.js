@@ -109,6 +109,15 @@ export function cancelAllScheduledAi() {
   for (const t of aiReplyTimers.values()) { try { clearTimeout(t); } catch {} }
   aiReplyTimers.clear();
 }
+// 仅取消指定客户的待发 AI 回复（客户明确停联/要求真人时使用，不影响其他会话）
+export function cancelScheduledAiFor(jid) {
+  const k = String(jid || '');
+  const t = aiReplyTimers.get(k);
+  if (!t) return 0;
+  try { clearTimeout(t); } catch {}
+  aiReplyTimers.delete(k);
+  return 1;
+}
 function scheduleAiReply(jid, attempt = 0, delayOverride = 0) {
   cancelScheduledAi(jid);
   // 合并客户连发消息的防抖窗口：1.5 秒足够合并连续短句，又不会让客户觉得 AI 迟迟不回

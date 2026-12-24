@@ -7,7 +7,7 @@
   <title>wsai · WhatsApp 外贸 AI 工作台</title>
   <link rel="stylesheet" href="/style.css?v=6e17b3ea928078a1">
   <link rel="stylesheet" href="/trade.css?v=ff8f6f94c8ebab37">
-  <link rel="stylesheet" href="/workbench.css?v=20261224i">
+  <link rel="stylesheet" href="/workbench.css?v=20261224m">
   <link rel="stylesheet" href="/whatsapp.css?v=20261223e">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop stop-color='%2360a5fa'/><stop offset='1' stop-color='%238b5cf6'/></linearGradient></defs><rect width='100' height='100' rx='22' fill='url(%23g)'/><text x='50' y='68' font-size='52' text-anchor='middle' font-family='Arial' font-weight='bold' fill='%23ffffff'>w</text></svg>">
 </head>
@@ -151,6 +151,7 @@
             <div class="w-nav-group" id="navMgmtLabel">管理</div>
             <button id="tabKb" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-book"></use></svg><span class="w-nav-tx">知识库</span></button>
             <button id="tabProducts" class="w-nav-item side-tab" type="button"><svg class="w-nav-ic ic" aria-hidden="true"><use href="#ic-package"></use></svg><span class="w-nav-tx">产品库</span></button>
+            <button id="tabReplyLib" class="w-nav-item side-tab" type="button" title="销售回复库 · 人工辅助"><span class="w-nav-ic" aria-hidden="true">💬</span><span class="w-nav-tx">销售回复库</span></button>
           </div>
         </nav>
         <div class="w-top-right">
@@ -467,6 +468,42 @@
       </div>
     </section>
 
+    <!-- 销售回复库独立管理页：不占用旧快捷回复，与聊天页并列 -->
+    <section id="replyLibView" class="replylib-view hidden">
+      <header class="rl-head">
+        <button id="btnReplyLibBack" class="btn sm" type="button">← 返回聊天</button>
+        <div class="rl-title"><b>销售回复库</b><small id="rlHeadSub">人工辅助 · 正式回复卡与内部动作卡独立管理</small></div>
+        <div class="rl-head-actions">
+          <button id="rlBtnReload" class="btn sm" type="button">刷新</button>
+          <button id="rlBtnExportCsv" class="btn sm" type="button">⬇ 导出 CSV</button>
+          <button id="rlBtnExportJson" class="btn sm" type="button">⬇ 导出 JSON</button>
+        </div>
+      </header>
+      <div class="rl-tabs" id="rlTabs">
+        <button data-rltab="cards" class="chip active" type="button">回复卡</button>
+        <button data-rltab="actions" class="chip" type="button">内部动作卡</button>
+        <button data-rltab="settings" class="chip" type="button">经营设置</button>
+        <button data-rltab="import" class="chip" type="button">导入 / 回滚</button>
+        <button data-rltab="tasks" class="chip" type="button">报价待办与审计</button>
+      </div>
+      <div class="rl-body">
+        <aside class="rl-side" id="rlSide">
+          <div class="rl-search"><input id="rlSearch" type="search" placeholder="中文/英文/SKU/关键词搜索…" autocomplete="off"><button id="rlSearchBtn" class="btn primary sm" type="button">搜索</button></div>
+          <div class="rl-filters">
+            <select id="rlScope" title="分类"><option value="">全部分类</option><option value="general">通用行业</option><option value="bags">箱包行业</option></select>
+            <select id="rlStage" title="阶段"><option value="">全部阶段</option></select>
+            <select id="rlStatus" title="状态"><option value="">全部状态</option><option value="seed_review">待复核</option><option value="active">已启用</option><option value="disabled">已停用</option></select>
+            <label class="rl-favonly"><input type="checkbox" id="rlFavOnly"> 仅收藏</label>
+          </div>
+          <div class="rl-side-actions"><button id="rlBtnNew" class="btn primary sm" type="button">＋ 新建回复卡</button><span id="rlCount" class="muted"></span></div>
+          <div id="rlList" class="rl-list"></div>
+          <div class="rl-pager"><button id="rlPrev" class="btn sm" type="button">上一页</button><span id="rlPageInfo" class="muted"></span><button id="rlNext" class="btn sm" type="button">下一页</button></div>
+        </aside>
+        <main class="rl-main" id="rlMain"></main>
+        <aside class="rl-editor" id="rlEditor"><div class="rl-empty">从左侧选择一张回复卡查看/编辑，或点击“新建回复卡”。</div></aside>
+      </div>
+    </section>
+
     <main id="chatPane" class="chat-pane">
       <div id="emptyChat" class="empty-chat">
         <div class="empty-visual" aria-hidden="true">
@@ -498,6 +535,7 @@
             </div>
             <div class="chat-actions">
               <button id="btnFollowToggle" class="btn sm" type="button" title="切换该客户的自动沉默跟进开关">沉默跟进: 开</button>
+              <button id="btnReplyAssist" class="btn sm" type="button" title="显示/隐藏快捷回复左栏">快捷回复</button>
               <button id="btnTakeover" class="btn sm">人工接管</button>
               <button id="btnResume" class="btn sm primary-ghost">交还 AI</button>
               <button id="btnOlderHistory" class="icon-btn hidden" type="button" title="从手机加载更早聊天记录" aria-label="从手机加载更早聊天记录">⏳</button>
@@ -519,6 +557,7 @@
             </button>
           </div>
           <div id="suggestBar" class="suggest-bar hidden"></div>
+          <div id="replyEntryBar" class="reply-entry-bar"></div>
           <div id="replyBar" class="reply-bar hidden"></div>
           <footer class="composer">
             <div class="composer-main">
@@ -551,6 +590,7 @@
           </footer>
         </div>
         <aside id="infoPanel" class="info-drawer hidden"></aside>
+        <aside id="replyAssistPanel" class="reply-assist" aria-label="快捷回复"></aside>
       </div>
     </main>
       </div>
@@ -907,7 +947,8 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/trade.js?v=d24a1bcb946107cd"></script>
   <script src="/reception.js?v=dcb589a0f500a6f9"></script>
-  <script src="/app.js?v=20261224i"></script>
+  <script src="/app.js?v=20261224m"></script>
+  <script src="/reply-library.js?v=20261224m"></script>
   <script src="/workbench.js?v=20261224g"></script>
 </body>
 </html>

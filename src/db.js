@@ -1011,6 +1011,8 @@ export function hasMessage(id) {
   return !!stmtHasMsg.get(id);
 }
 
+const inboundHooks = [];
+export function registerInboundHook(fn) { if (typeof fn === 'function' && !inboundHooks.includes(fn)) inboundHooks.push(fn); }
 export function addMessage(m) {
   stmtAddMsg.run({
     id: m.id, jid: m.jid, dir: m.dir, sender: m.sender, type: m.type || 'text',
@@ -1026,6 +1028,10 @@ export function addMessage(m) {
       pendingMsgAcks.delete(String(m.id));
       try { setMessageAck(m.id, p.ack, p.ts); } catch {}
     }
+  }
+  // 入站消息即时处理停联/语言/真人/付款投诉（销售回复库注册的同步钩子；失败不影响收信）
+  if (m.dir === 'in') {
+    for (const fn of inboundHooks) { try { fn({ ...m }); } catch {} }
   }
 }
 

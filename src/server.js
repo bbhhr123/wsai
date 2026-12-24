@@ -17,9 +17,11 @@ import { config, DATA_DIR } from './config.js';
 import * as db from './db.js';
 import { getWaState, listWaStates, getQr, startWa, startAllWa, stopWa, removeAccountAuth, requestPairing, resetAuth, fetchWaAbout, checkWaNumber, syncContactsNow, proxyAgentFor } from './wa.js';
 import net from 'node:net';
-import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, translateOutgoingText, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, requestOlderHistory, loadMessageMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh, cancelAllScheduledAi } from './pipeline.js';
+import { humanSend, humanSendMedia, humanSendContact, humanSendPoll, humanSendLocation, mediaMaxBytes, reactToMessage, forwardMessage, resumeAi, sendPaced, translateMessageById, translateOutgoingText, cleanupMedia, migrateLidContacts, refreshContactName, requestChatHistoryForMedia, requestOlderHistory, loadMessageMedia, saveContactToWa, resolveQuickName, requestWaContactRefresh, cancelAllScheduledAi, cancelScheduledAiFor } from './pipeline.js';
+import { initReplyConfig, seedReplyIfEmpty } from './replystore.js';
+import { mountReplyLibrary } from './reply-api.js';
 import { runAiFollowups, suggestReplies, STAGE_LABELS } from './screen.js';
-import { primeTranslateCache, chatDirect, chat, translateToLang } from './llm.js';
+import { primeTranslateCache, chatDirect, chat, translateToLang, translateToZh } from './llm.js';
 import { fullTranscriptWithStats } from './sales-history.js';
 import { loadKb, salesPlaybookStats } from './kb.js';
 import { getKbManageData, mutateKb, exportKbDownload, getProductLibraryData, mutateProductLibrary } from './kbmanage.js';
@@ -1347,6 +1349,35 @@ app.post('/api/quick-replies', async (c) => {
 });
 app.delete('/api/quick-replies/:id', (c) => {
   return db.deleteQuickReply(c.req.param('id')) ? c.json({ ok: true }) : c.json({ error: '不存在' }, 404);
+});
+
+// ---------- 销售回复库（人工辅助；独立表，不占用旧快捷回复 200 条） ----------
+try { initReplyConfig(); } catch (e) { console.warn('[reply-lib] 配置初始化失败:', e.message); }
+try { const seeded = seedReplyIfEmpty('default', 0); if (seeded && !seeded.skipped) console.log('[reply-lib] 已从正式交付 JSON 导入：', JSON.stringify(seeded)); }
+catch (e) { console.warn('[reply-lib] 种子导入跳过:', e.message); }
+mountReplyLibrary(app, {
+  curUser, contactInScope, waAccInScope,
+  onStopContact: async (jid) => ({ canceled: cancelScheduledAiFor(jid) }),
+  onPauseContact: (jid) => { cancelScheduledAiFor(jid); },
+  // 简单快捷回复：人工点击“确认发送”后才直发已确认英文；本地模拟模式不触达真实 WhatsApp
+  sendQuickReply: async (jid, text, extra = {}) => {
+    if (['1', 'true'].includes(String(process.env.WSAI_SIM_ONLY || '').toLowerCase()) || ['1', 'true'].includes(String(process.env.WSAI_UI_FIXTURE || '').toLowerCase())) {
+      return { id: 'sim_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7), sent: text, original: extra.zh_text || text, simulated: true };
+    }
+    const r = await humanSend(jid, text, { direct: true });
+    // 快捷回复由人工确认过中英对照：落库后保留中文原文与 quick_reply 标记，刷新后气泡仍与发送时一致
+    try {
+      if (r?.id) db.updateMessage(r.id, {
+        translated: extra.zh_text || '',
+        meta: JSON.stringify({ human: 1, translated: 1, srcLang: 'zh', tgtLang: 'en', quick_reply: 1, card_id: extra.card_id || '', simulated: 0 }),
+      });
+    } catch {}
+    return r;
+  },
+  translateText: async (text, { from, to } = {}) => {
+    if (to === 'en') return await translateToLang(text, 'en', { priority: true });
+    return await translateToZh(text, { priority: true });
+  },
 });
 
 // ---------- 知识库状态（官网产品目录 + FAQ + 老板补充资料） ----------
