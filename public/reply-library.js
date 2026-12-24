@@ -18,7 +18,7 @@
   const S = {
     boot: null, cards: [], total: 0, page: 1, pages: 1, pageSize: 30, tab: 'cards', active: null, activeMode: 'edit',
     searchQ: '', preview: null, settingsDraft: null, tasks: [], audit: [], bootLoaded: false,
-    chatJid: '', opportunityId: '', ctx: null, rec: null, draft: null, draftVal: null, draftEdit: null, draftCandidate: null, reqSeq: 0, assistTab: 'cards', assistHidden: false, recMode: 'local', recLoading: false, searchResults: null, entryQ: '', lastCard: null, entryMsg: '',
+    chatJid: '', opportunityId: '', ctx: null, rec: null, draft: null, draftVal: null, draftEdit: null, draftCandidate: null, reqSeq: 0, assistTab: 'cards', assistHidden: true, recMode: 'local', recLoading: false, searchResults: null, entryQ: '', lastCard: null, entryMsg: '',
     quick: {
       stageId: QUICK_DEFAULT_STAGE, q: '', mode: 'all', list: [], total: 0, page: 1, pages: 1, hasMore: false,
       loading: false, recLoading: false, rec: null, recError: '', loadError: '', stages: [], canSend: true,
@@ -57,15 +57,18 @@
   }
 
   async function loadBoot() {
+    const hadBoot = S.bootLoaded; // 首次启动保留并行预加载的快捷列表缓存；后续刷新才失效旧缓存
     const b = await api('/api/reply-library/bootstrap');
     S.boot = b; S.bootLoaded = true;
     const st = $('#rlStage'); if (st) st.innerHTML = '<option value="">全部阶段</option>' + (b.stages || []).map((x) => `<option value="${esc(x.id)}">${esc(x.id)} ${esc(x.name)}</option>`).join('');
     const sub = $('#rlHeadSub'); if (sub) sub.textContent = `人工辅助 · ${b.stats.total} 张卡（通用 ${b.stats.byScope.general || 0} / 箱包 ${b.stats.byScope.bags || 0}）· ${b.stats.stages} 阶段 / ${b.stats.scenes} 场景 · 政策版本 v${b.settings.policy_version}`;
     syncQuickStagesFromBoot(b);
-    // 回复库卡片/收藏/阶段可能已在管理页修改，清空快捷列表缓存，下次查看按需重取
-    S.quick.cache.clear();
-    S.quick.inflight.clear();
-    S.quick.cacheEpoch += 1;
+    if (hadBoot) {
+      // 回复库卡片/收藏/阶段可能已在管理页修改，清空快捷列表缓存，下次查看按需重取
+      S.quick.cache.clear();
+      S.quick.inflight.clear();
+      S.quick.cacheEpoch += 1;
+    }
     return b;
   }
 
@@ -372,7 +375,7 @@
     if (!q.focusSearch) return;
     q.focusSearch = false;
     const inp = $('#qrSearch'); if (!inp) return;
-    inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
+    inp.focus({ preventScroll: true }); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch {}
   }
   function quickInvalidateRecent() {
     for (const k of [...S.quick.cache.keys()]) if (k.startsWith('recent|')) S.quick.cache.delete(k);
@@ -486,6 +489,24 @@
     const btn = $('#btnReplyAssist'); const p = $('#replyAssistPanel'); if (!btn) return;
     btn.setAttribute('aria-expanded', p && !S.assistHidden && !p.classList.contains('hidden') ? 'true' : 'false');
   }
+  function openQuickAssist(focusSelect = false) {
+    S.assistHidden = false;
+    const p = $('#replyAssistPanel'); if (p) p.classList.remove('hidden');
+    const q = S.quick;
+    // 折叠期间已预加载默认列表则直接渲染缓存；未加载/加载失败才重新请求
+    if (S.chatJid && q.mode !== 'recs' && !q.list.length && !q.loading && !q.loadError) quickLoadCards(true);
+    else renderAssist();
+    if (S.chatJid) {
+      const inp = $('#qrSearch');
+      if (inp) { inp.focus({ preventScroll: true }); if (focusSelect) inp.select(); }
+    }
+  }
+  function closeQuickAssist() {
+    S.assistHidden = true;
+    const p = $('#replyAssistPanel'); if (p) p.classList.add('hidden');
+    syncAssistToggle();
+    const btn = $('#btnReplyAssist'); if (btn) btn.focus({ preventScroll: true });
+  }
   function renderAssist() {
     const panel = $('#replyAssistPanel'); if (!panel) return;
     const q = S.quick;
@@ -529,7 +550,7 @@
     syncAssistToggle();
 
     const markTab = () => $$('[data-qtab]', panel).forEach((b) => { const on = b.dataset.qtab === q.mode; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
-    $('#raToggle')?.addEventListener('click', () => { S.assistHidden = true; panel.classList.add('hidden'); syncAssistToggle(); const btn = $('#btnReplyAssist'); if (btn) btn.focus(); });
+    $('#raToggle')?.addEventListener('click', () => closeQuickAssist());
     $$('[data-qtab]', panel).forEach((b) => b.addEventListener('click', () => quickSetTab(b.dataset.qtab)));
     const inp = $('#qrSearch');
     inp?.addEventListener('input', () => {
@@ -1037,10 +1058,17 @@
     closeQuickModal(true);
     const mySeq = S.reqSeq;
     if (!jid) { renderEntryBar(); renderAssist(); return; } // 登录页/关闭会话不拉取鉴权数据，避免未登录 401
-    if (!S.bootLoaded) { try { await ensureBoot(); } catch { S.quick.bootFailedAt = Date.now(); } } // 与快捷阶段共用同一次 bootstrap，避免并发重复请求
-    if (S.reqSeq !== mySeq) return;
     renderEntryBar();
+    // 无论快捷栏是否折叠都立即预加载默认“首次接待”列表；展开时直接命中缓存，不需要先等 bootstrap
     quickLoadCards(true);
+    if (!S.bootLoaded) {
+      ensureQuickStages(); // 与快捷阶段共用同一次 bootstrap，避免并发重复请求
+      try { await ensureBoot(); } catch { S.quick.bootFailedAt = Date.now(); }
+      if (S.reqSeq !== mySeq) return;
+      renderEntryBar();
+    } else {
+      syncQuickStagesFromBoot(S.boot);
+    }
     await loadContext();
     if (S.reqSeq !== mySeq || S.chatJid !== jid) return;
     renderEntryBar(); syncAssistHeader();
@@ -1048,12 +1076,14 @@
 
   // ================= 事件绑定与初始化 =================
   function init() {
-    if (window.innerWidth <= 1180) S.assistHidden = true;
+    S.assistHidden = true; // 默认折叠；仅由用户主动点击“快捷回复”展开
     let wasNarrow = window.innerWidth <= 1180;
     window.addEventListener('resize', () => {
       const narrow = window.innerWidth <= 1180;
       if (narrow === wasNarrow) return;
-      wasNarrow = narrow; S.assistHidden = narrow; renderAssist();
+      wasNarrow = narrow;
+      // 进入窄屏自动收起，避免抽屉遮挡聊天；离开窄屏不自动弹出，避免界面来回跳
+      if (narrow && !S.assistHidden) { S.assistHidden = true; renderAssist(); }
     });
     $('#rlSearchBtn')?.addEventListener('click', () => { S.page = 1; loadCards(); });
     $('#rlSearch')?.addEventListener('input', debounceLoad);
@@ -1073,13 +1103,8 @@
     });
     $('#btnReplyAssist')?.addEventListener('click', () => {
       const p = $('#replyAssistPanel'); if (!p) return;
-      const opening = p.classList.contains('hidden');
-      S.assistHidden = !opening;
-      p.classList.toggle('hidden', S.assistHidden);
-      if (opening) {
-        renderAssist();
-        if (S.chatJid) { const q = $('#qrSearch'); if (q) { q.focus(); q.select(); } }
-      } else syncAssistToggle();
+      const opening = p.classList.contains('hidden') || S.assistHidden;
+      if (opening) openQuickAssist(false); else closeQuickAssist();
     });
     document.addEventListener('keydown', (e) => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -1091,7 +1116,7 @@
         e.preventDefault(); quickOpenCard(S.quick.rec.items[Number(e.key) - 1].id); return;
       }
       if (e.key === '/' && ae && ae.id === 'msgInput' && !ae.value && S.chatJid) {
-        e.preventDefault(); S.assistHidden = false; renderAssist(); const q = $('#qrSearch'); if (q) { q.focus(); q.select(); }
+        e.preventDefault(); openQuickAssist(true);
       }
     });
     if (H.getJid && H.getJid()) onChatChange(H.getJid());
@@ -1100,8 +1125,8 @@
 
   window.WSAIReplyLib = {
     openView, onChatChange, reloadBoot: loadBoot,
-    openPanel: () => { S.assistHidden = false; renderAssist(); if (S.chatJid) { const q = $('#qrSearch'); if (q) q.focus(); } },
-    showQuickPanel: () => { S.assistHidden = false; renderAssist(); if (S.chatJid) { const inp = $('#qrSearch'); if (inp) { inp.focus(); inp.select(); } } },
+    openPanel: () => openQuickAssist(false),
+    showQuickPanel: () => openQuickAssist(true),
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

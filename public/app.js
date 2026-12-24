@@ -2176,9 +2176,10 @@ async function openChat(jid) {
   renderReplyBar();
   renderPinBar();
   renderSuggestBar();
+  // 先同步切换快捷回复栏到当前客户，再等待聊天记录加载；避免等待期间仍显示上一客户，以及快速切换时旧会话的异步步骤回写界面
+  try { window.WSAIReplyLib?.onChatChange?.(jid); } catch {}
   // 有缓存时带 ETag 校验（内容没变直接 304，切换会话秒开）；仅在缓存不在时才强制拉取
   await loadThread(!cached, jid, mySeq);
-  try { window.WSAIReplyLib?.onChatChange?.(jid); } catch {}
 }
 
 function closeChat() {
