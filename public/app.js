@@ -4068,6 +4068,47 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', repositionOpenComposerPops, { passive: true });
   window.visualViewport.addEventListener('scroll', repositionOpenComposerPops, { passive: true });
 }
+// 移动端软键盘适配：把应用外壳与全屏聊天层贴合 visualViewport 的可视区域。
+// iOS Safari 键盘只缩小 visualViewport 而不改 100dvh，Android Chrome 默认也只缩可视视口；
+// 因此用可视视口高度/偏移驱动 CSS 变量，并在键盘动画各阶段补一次同步，确保底部输入框始终可见。
+let appViewportRaf = 0;
+let appViewportTimers = [];
+let lastAppViewport = { h: 0, top: 0, kb: false };
+function syncAppViewportHeight() {
+  const root = document.documentElement;
+  if (!root) return;
+  const vv = window.visualViewport;
+  const layoutH = window.innerHeight || root.clientHeight || 0;
+  const rawH = vv && vv.height ? vv.height : layoutH;
+  const visibleH = Math.max(1, Math.round(rawH || 1));
+  const visibleTop = Math.max(0, Math.round(vv && vv.offsetTop ? vv.offsetTop : 0));
+  const keyboardInset = vv ? Math.max(0, layoutH - vv.height) : 0;
+  const kbOpen = keyboardInset > 100;
+  if (lastAppViewport.h === visibleH && lastAppViewport.top === visibleTop && lastAppViewport.kb === kbOpen) return;
+  lastAppViewport = { h: visibleH, top: visibleTop, kb: kbOpen };
+  root.style.setProperty('--wsai-app-h', visibleH + 'px');
+  root.style.setProperty('--wsai-app-top', visibleTop + 'px');
+  root.classList.toggle('wsai-kb-open', kbOpen);
+}
+function scheduleAppViewportSync() {
+  if (appViewportRaf) cancelAnimationFrame(appViewportRaf);
+  appViewportRaf = requestAnimationFrame(() => { appViewportRaf = 0; syncAppViewportHeight(); });
+  for (const timer of appViewportTimers) clearTimeout(timer);
+  appViewportTimers = [120, 320].map((ms) => setTimeout(syncAppViewportHeight, ms));
+}
+function isEditableFocusTarget(target) {
+  return !!(target && target.matches && target.matches('input, textarea, select, [contenteditable="true"]'));
+}
+syncAppViewportHeight();
+window.addEventListener('resize', scheduleAppViewportSync, { passive: true });
+window.addEventListener('orientationchange', scheduleAppViewportSync, { passive: true });
+window.addEventListener('pageshow', scheduleAppViewportSync, { passive: true });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', scheduleAppViewportSync, { passive: true });
+  window.visualViewport.addEventListener('scroll', scheduleAppViewportSync, { passive: true });
+}
+document.addEventListener('focusin', (e) => { if (isEditableFocusTarget(e.target)) scheduleAppViewportSync(); }, true);
+document.addEventListener('focusout', (e) => { if (isEditableFocusTarget(e.target)) scheduleAppViewportSync(); }, true);
 if (window.ResizeObserver) {
   const cm = document.querySelector('#chatView .composer-main');
   if (cm) new ResizeObserver(repositionOpenComposerPops).observe(cm);

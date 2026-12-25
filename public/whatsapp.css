@@ -1,6 +1,6 @@
 /* 应用外壳锁定在视口内：文档层永不滚动，避免发图/键盘/文件选择后整页上移 */
 html, body { overscroll-behavior: none; }
-#appView.app { position: fixed !important; inset: 0 !important; width: 100% !important; height: 100dvh !important; max-height: 100dvh !important; overflow: hidden; }
+#appView.app { position: fixed !important; left: 0 !important; right: 0 !important; top: var(--wsai-app-top, 0px) !important; bottom: auto !important; width: 100% !important; height: var(--wsai-app-h, 100dvh) !important; max-height: var(--wsai-app-h, 100dvh) !important; overflow: hidden; }
 .messages { overflow-anchor: none; }
 
 /* WhatsApp Web 对齐能力：多文件发送 / 文件卡片 / 拖拽 / 联系人 / 投票 / 位置 */
@@ -126,4 +126,25 @@ html, body { overscroll-behavior: none; }
   .file-card { max-width: 260px; min-width: 170px; }
   #waSendModal .loc-row { flex-wrap: wrap; }
   #waSendModal .loc-row input { flex: 1 1 40%; }
+}
+
+/* 移动端软键盘适配：应用外壳与全屏聊天层、客户资料抽屉、弹窗跟随 visualViewport 可视区，
+   避免键盘弹出后仍按整屏 100dvh 布局而把底部输入框压在键盘下面（iOS Safari / Android Chrome）。 */
+@media (max-width: 900px) {
+  .chat-pane,
+  body.chat-open .chat-pane,
+  .info-drawer,
+  body.chat-open .info-drawer,
+  .modal {
+    top: var(--wsai-app-top, 0px) !important;
+    bottom: auto !important;
+    height: var(--wsai-app-h, 100dvh) !important;
+    max-height: var(--wsai-app-h, 100dvh) !important;
+  }
+  .modal-card {
+    max-height: calc(var(--wsai-app-h, 100dvh) - 20px) !important;
+  }
+  html.wsai-kb-open #chatView .composer {
+    padding-bottom: 8px !important;
+  }
 }
